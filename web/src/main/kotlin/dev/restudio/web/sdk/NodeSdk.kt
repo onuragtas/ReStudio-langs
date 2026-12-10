@@ -1,16 +1,20 @@
 package dev.restudio.web.sdk
 
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import dev.restudio.core.lsp.ManagedServers
+import dev.restudio.core.sdk.SdkTools
+import dev.restudio.core.sdk.Tool
 import dev.restudio.core.sdk.ToolLocator
+import dev.restudio.core.sdk.install.ToolInstaller
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
 /** Finds Node.js, the package manager of a project and the frontend tools. */
 object NodeSdk {
-  private val tools: Path = Path.of(System.getProperty("user.home"), ".restudio-dev/tools")
-
-  fun node(): Path? = ToolLocator.find("node")
+  /** The `node` command. When it is missing, the install starts in the background. */
+  fun node(): Path? = ToolInstaller.findOrInstall(null, SdkTools.NODE)
 
   /** The nearest directory with `package.json` at or above [file]. */
   fun packageRoot(file: VirtualFile): VirtualFile? =
@@ -24,14 +28,8 @@ object NodeSdk {
     else -> "npm"
   }
 
-  /** The vscode-js-debug DAP server script in the newest `~/.restudio-dev/tools/js-debug/<version>`. */
-  fun jsDebugServer(): Path? {
-    val directory = tools.resolve("js-debug")
-    if (!Files.isDirectory(directory)) return null
-    return Files.list(directory).use { versions ->
-      versions.sorted(Comparator.reverseOrder()).map { it.resolve("js-debug/src/dapDebugServer.js") }.filter { Files.isRegularFile(it) }.findFirst().orElse(null)
-    }
-  }
+  /** The vscode-js-debug DAP server script. When it is missing, the install starts in the background. */
+  fun jsDebugServer(): Path? = ToolInstaller.findOrInstall(null, WebTools.JS_DEBUG)
 
   /** The `node_modules/.bin` directory of [root]. The package managers install the project tools there. */
   fun binDirectory(root: Path): Path = root.resolve("node_modules/.bin")
@@ -42,6 +40,14 @@ object NodeSdk {
 
   /** Finds [name] like [findTool]. Returns the bare name when the tool is not installed. */
   fun command(name: String, root: String?): String = findTool(name, root?.let { Path.of(it) })?.toString() ?: name
+
+  /**
+   * Returns the command of the language server [tool]: the `node_modules/.bin` of [project] first, then the pinned server.
+   * When the server is missing, the install starts, and the server [serverId] starts after the install.
+   */
+  fun serverCommand(project: Project, tool: Tool, serverId: String): String =
+    project.basePath?.let { binDirectory(Path.of(it)).resolve(tool.executable) }?.takeIf { Files.isExecutable(it) }?.toString()
+    ?: ManagedServers.require(project, tool, serverId).toString()
 
   /** The environment of a child process. When [root] is set, `node_modules/.bin` of [root] comes first in the PATH. */
   fun environment(root: Path? = null): Map<String, String> {

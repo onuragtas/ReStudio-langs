@@ -25,7 +25,8 @@ import com.intellij.openapi.util.io.NioFiles
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.ui.dsl.builder.Panel
-import dev.restudio.core.sdk.ToolLocator
+import dev.restudio.core.sdk.SdkTools
+import dev.restudio.core.sdk.install.ToolInstaller
 import dev.restudio.web.WebBundle
 import dev.restudio.web.ide.PrettierFormattingService
 import dev.restudio.web.sdk.NodeSdk
@@ -123,7 +124,7 @@ object WebProjectGenerator {
 
   /** Makes the project files in [directory]. Returns the error text, or `null` when the CLI succeeds. */
   fun generate(template: WebTemplate, name: String, directory: Path): String? {
-    val npm = ToolLocator.find("npm") ?: return WebBundle.message("tool.not.found", "npm")
+    val npm = ToolInstaller.findOrInstall(null, SdkTools.NPM) ?: return WebBundle.message("tool.not.found", "npm")
     Files.createDirectories(directory)
     // A Vite template needs an empty target. The project directory can already hold `.idea` or `.git`.
     // The temporary directory is next to the project, so a move stays on the same file system.

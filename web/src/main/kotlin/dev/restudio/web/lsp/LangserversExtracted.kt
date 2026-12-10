@@ -10,6 +10,8 @@ import com.redhat.devtools.lsp4ij.client.LanguageClientImpl
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider
 import dev.restudio.core.lsp.TracingClientFeatures
+import dev.restudio.web.sdk.NodeSdk
+import dev.restudio.web.sdk.WebTools
 
 /*
  * The HTML, CSS and JSON language servers of vscode-langservers-extracted. Each one runs with `--stdio`.
@@ -20,7 +22,7 @@ import dev.restudio.core.lsp.TracingClientFeatures
 /** Starts `vscode-html-language-server`. It also serves the CSS and the JavaScript in an HTML file. */
 class HtmlServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider =
-    connectionFor(project, listOf(toolCommand(project, "vscode-html-language-server"), "--stdio"))
+    connectionFor(project, listOf(NodeSdk.serverCommand(project, WebTools.HTML, "restudio.html"), "--stdio"))
 
   override fun createClientFeatures(): LSPClientFeatures = TracingClientFeatures()
 }
@@ -28,7 +30,7 @@ class HtmlServerFactory : LanguageServerFactory {
 /** Starts `vscode-css-language-server` for CSS, SCSS and Less files. */
 class CssServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider =
-    connectionFor(project, listOf(toolCommand(project, "vscode-css-language-server"), "--stdio"))
+    connectionFor(project, listOf(NodeSdk.serverCommand(project, WebTools.CSS, "restudio.css"), "--stdio"))
 
   override fun createClientFeatures(): LSPClientFeatures = TracingClientFeatures()
 }
@@ -36,7 +38,7 @@ class CssServerFactory : LanguageServerFactory {
 /** Starts `vscode-json-language-server`. Its client gives the schemas of [JsonSchemas]. */
 class JsonServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider =
-    connectionFor(project, listOf(toolCommand(project, "vscode-json-language-server"), "--stdio"))
+    connectionFor(project, listOf(NodeSdk.serverCommand(project, WebTools.JSON, "restudio.json"), "--stdio"))
 
   override fun createLanguageClient(project: Project): LanguageClientImpl = JsonLanguageClient(project)
 

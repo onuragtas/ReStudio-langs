@@ -9,6 +9,7 @@ import com.redhat.devtools.lsp4ij.client.LanguageClientImpl
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider
 import dev.restudio.core.sdk.ToolLocator
 import dev.restudio.web.sdk.NodeSdk
+import dev.restudio.web.sdk.WebTools
 
 /**
  * Starts the ESLint language server of vscode-langservers-extracted for the projects that have ESLint installed.
@@ -18,7 +19,7 @@ import dev.restudio.web.sdk.NodeSdk
  */
 class EslintServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider =
-    connectionFor(project, listOf(ToolLocator.find("vscode-eslint-language-server")?.toString() ?: "vscode-eslint-language-server", "--stdio"))
+    connectionFor(project, listOf(NodeSdk.serverCommand(project, WebTools.ESLINT, "restudio.eslint"), "--stdio"))
 
   override fun createLanguageClient(project: Project): LanguageClientImpl = EslintLanguageClient(project)
 }

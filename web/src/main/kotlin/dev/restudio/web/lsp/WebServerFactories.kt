@@ -12,13 +12,11 @@ import com.redhat.devtools.lsp4ij.server.OSProcessStreamConnectionProvider
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider
 import dev.restudio.core.sdk.ToolLocator
 import dev.restudio.web.sdk.NodeSdk
+import dev.restudio.web.sdk.WebTools
 import org.eclipse.lsp4j.services.LanguageServer
 import java.nio.file.Path
 
 internal fun connectionFor(project: Project, command: List<String>): StreamConnectionProvider = connection(project, command)
-
-/** Finds [name] in `node_modules/.bin` of the project, then on the PATH. */
-internal fun toolCommand(project: Project, name: String): String = NodeSdk.command(name, project.basePath)
 
 private fun connection(project: Project, command: List<String>): StreamConnectionProvider {
   val root = project.basePath?.let { Path.of(it) }
@@ -36,7 +34,7 @@ private fun connection(project: Project, command: List<String>): StreamConnectio
 class VtslsServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider =
     connection(project, TypeScriptServer.projectTsc(project)?.let { listOf(it.toString(), "--lsp", "--stdio") }
-                        ?: listOf(toolCommand(project, "vtsls"), "--stdio"))
+                        ?: listOf(NodeSdk.serverCommand(project, WebTools.VTSLS, "restudio.vtsls"), "--stdio"))
 
   override fun createLanguageClient(project: Project): LanguageClientImpl =
     if (TypeScriptServer.projectTsc(project) != null) LanguageClientImpl(project) else VtslsLanguageClient(project)
@@ -65,7 +63,7 @@ object TypeScriptServer {
 /** Starts the Vue language server. It sends its TypeScript work to vtsls through [VueLanguageClient]. */
 class VueServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider {
-    val command = listOf(ToolLocator.find("vue-language-server")?.toString() ?: "vue-language-server", "--stdio")
+    val command = listOf(NodeSdk.serverCommand(project, WebTools.VUE, "restudio.vue"), "--stdio")
     return connection(project, StdioTee.wrap("restudio.vue", command))
   }
 
@@ -84,13 +82,17 @@ class VueServerFactory : LanguageServerFactory {
  */
 class AngularServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider {
-    val ngserver = NodeSdk.findTool("ngserver", project.basePath?.let { Path.of(it) })
-    val serverModules = ngserver?.toRealPath()?.parent?.parent?.resolve("node_modules")?.toString()
+    val ngserver = Path.of(NodeSdk.serverCommand(project, WebTools.ANGULAR, "restudio.angular"))
+    // A global install keeps the dependencies in the package. An npm prefix install keeps them next to `.bin`.
+    val serverModules = listOfNotNull(
+      runCatching { ngserver.toRealPath() }.getOrNull()?.parent?.parent?.resolve("node_modules"),
+      ngserver.parent?.parent?.takeIf { ngserver.parent?.fileName?.toString() == ".bin" },
+    ).map { it.toString() }
     val projectModules = project.basePath?.let { Path.of(it, "node_modules").toString() }
     return connection(project, listOf(
-      ngserver?.toString() ?: "ngserver", "--stdio",
-      "--tsProbeLocations", listOfNotNull(projectModules, serverModules).joinToString(","),
-      "--ngProbeLocations", listOfNotNull(serverModules, projectModules).joinToString(","),
+      ngserver.toString(), "--stdio",
+      "--tsProbeLocations", (listOfNotNull(projectModules) + serverModules).joinToString(","),
+      "--ngProbeLocations", (serverModules + listOfNotNull(projectModules)).joinToString(","),
     ))
   }
 }
@@ -98,7 +100,7 @@ class AngularServerFactory : LanguageServerFactory {
 /** Starts the Tailwind CSS language server. It finds the Tailwind 4 entry CSS file by itself. */
 class TailwindServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider =
-    connection(project, listOf(toolCommand(project, "tailwindcss-language-server"), "--stdio"))
+    connection(project, listOf(NodeSdk.serverCommand(project, WebTools.TAILWIND, "restudio.tailwind"), "--stdio"))
 }
 
 /** Matches the files of a project that has [marker] in its root, for example `angular.json`. */
