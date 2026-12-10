@@ -20,8 +20,13 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * - The `initialize` request gives the language of the IDE ([RoslynLocale]).
  * - A rename of a type also renames the file of the type ([TypeFileRename]).
+ * - The diagnostics of an open document come from all the providers of the server ([RoslynDiagnosticFeature]).
  */
 class RoslynClientFeatures : TracingClientFeatures() {
+  init {
+    diagnosticFeature = RoslynDiagnosticFeature()
+  }
+
   /** The new names of the `textDocument/rename` requests that wait for a response, by request ID. */
   private val renames = ConcurrentHashMap<String, String>()
 
