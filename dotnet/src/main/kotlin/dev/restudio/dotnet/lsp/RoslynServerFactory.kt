@@ -8,7 +8,6 @@ import com.redhat.devtools.lsp4ij.client.LanguageClientImpl
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures
 import com.redhat.devtools.lsp4ij.server.OSProcessStreamConnectionProvider
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider
-import dev.restudio.core.lsp.TracingClientFeatures
 import dev.restudio.core.lsp.ManagedServers
 import dev.restudio.core.sdk.ToolLocator
 import dev.restudio.dotnet.sdk.DotnetSdk
@@ -46,7 +45,7 @@ class RoslynServerFactory : LanguageServerFactory {
 
   override fun getServerInterface(): Class<out LanguageServer> = RoslynLanguageServer::class.java
 
-  override fun createClientFeatures(): LSPClientFeatures = TracingClientFeatures()
+  override fun createClientFeatures(): LSPClientFeatures = RoslynClientFeatures()
 
   private fun csharpLsCommandLine(project: Project): GeneralCommandLine {
     val server = ManagedServers.require(project, DotnetTools.CSHARP_LS, SERVER_ID)
