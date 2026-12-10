@@ -104,41 +104,89 @@ module cache, NuGet metadata as source, `vendor/`, `node_modules`).
 
 ## IDE level (LSP4IJ)
 
-`tools/quality/ide/kotlin/dev/restudio/quality/LspQualityIdeTest.kt` runs the definition, references, hover and
-completion cases of a suite through LSP4IJ (`LSPFileSupport`) and the plugin in a heavy platform test. The project
-directory is the real project. Each file opens in an editor. A case with `type` types the text into the document (LSP4IJ
-sends `didChange`) and removes it after the request. Before the cases, the runner waits as the probe does: the `ready`
-definition gives a location, then no `$/progress` task runs (up to `settleMs`). The go and web modules compile the
-runner into their tests (`sourceSets.test`). The test fails for a failed case that is not in `baseline.json`.
+`tools/quality/ide/kotlin/dev/restudio/quality/LspQualityIdeTest.kt` runs the cases of a suite through LSP4IJ and the
+plugin in a heavy platform test. The project directory is the real project. Each file opens in an editor. The four
+language modules compile the runner into their tests (`sourceSets.test`). The test fails for a failed case that is not
+in `baseline.json`.
 
 ```
 ./gradlew :go:test -Prestudio.quality=true --tests '*GoQualityIdeTest*'
+./gradlew :dotnet:test -Prestudio.quality=true --tests '*DotnetQualityIdeTest*'
+./gradlew :php:test -Prestudio.quality=true --tests '*PhpQualityIdeTest*'
 ./gradlew :web:test -Prestudio.quality=true --tests '*WebQualityIdeTest*'
 ```
 
-The results go to `.quality/go-ide.json` and `.quality/web-ide.json`.
+The results go to `.quality/<suite>-ide.json`.
+
+How the runner sends each case kind:
+
+| Kind | Through |
+|---|---|
+| definition, typeDefinition, implementation, references, hover, signatureHelp, completion, documentSymbol | the `LSPFileSupport` feature of LSP4IJ, as an editor action does |
+| rename | `LSPRenameSupport` with the servers that can rename the file (as `LSPRenameHandler`). The plugin wrappers (library edit filter, rename reasons) see the response. The rename preview is off (registry `restudio.lsp.rename.preview`), so the result is the edit that LSP4IJ would apply. The test does not apply it. |
+| renameRejected | `LSPPrepareRenameSupport`, then the rename as above |
+| diagnostics | the diagnostics that LSP4IJ stores for the open document (push and pull), after a new update and a quiet time of `diagnosticsQuietMs` |
+
+A case with `type` types the text into the document, a case with `edit` changes the text. LSP4IJ sends `didChange`; the
+old text comes back after the case. Before the cases, the runner waits as the probe does: the `ready` definition gives a
+location, then no progress task runs for 3 s (up to `settleMs`).
+
+Not run at the IDE level: `formatting` (LSP4IJ formats through the platform reformat action, which changes the file;
+the platform tests of core cover the formatting options) and `workspaceSymbol` (LSP4IJ gives the symbols only to Go to
+Symbol). That is 3 cases for go, dotnet and web and 1 for php.
 
 ### Results (10 December 2026)
 
-| Suite | Cases at the IDE level | Pass | Probe result for the same cases | Ready + settle | All cases |
+| Suite | Cases at the IDE level | IDE pass | Probe pass (same cases) | Ready + settle | All cases |
 |---|---|---|---|---|---|
-| go (gopls) | 18 (8 definition, 4 references, 2 hover, 4 completion) | 18 | 18 | 1.8 s | 2.3 s |
-| web (vtsls) | 16 (7 definition, 3 references, 2 hover, 4 completion) | 16 | 16 | 2.5 s | 0.9 s |
+| go (gopls) | 31 | 30 | 30 | 4.6 s | 8.8 s |
+| dotnet (Roslyn LS) | 27 | 27 | 27 | 7.5 s | 14 s |
+| php (Phpactor) | 31 | 25 | 24 | 71 s (index of 24,780 files) | 30 s |
+| web (vtsls) | 29 | 29 | 29 | 7.2 s | 9.7 s |
 
-Differences between the IDE and the probe:
+The failures are the ones in `baseline.json` (go 1, php 6). Differences between the IDE and the probe:
 
-- Pass or fail: none. The targets (file and line), the reference counts and files, the hover text and the completion
-  labels are the same.
+- `php/diag-clean-model` passes at the IDE level and fails at the probe level. The probe opens 5 files in 0.4 s, and
+  Phpactor publishes nothing for them until they change. The IDE runner opens one file for each case.
+- `go/rename-reject-stdlib` (`fmt.Println`) fails at both levels, but the result is different. The probe gets edits in
+  GOROOT (`testing.go`) and in 4 project files. In the IDE the library filter removes the GOROOT edits, and the edits
+  in the 4 project files stay: with the preview off, LSP4IJ would apply a rename that breaks the code. With the preview
+  on, the user sees the edits and the skipped GOROOT files.
+- `php/rename-reject-vendor-method` (`Str::uuid`): the same. The filter removes the 18 `vendor/` edits, and 10 project
+  files stay. Both results are the reason for the decision "block the whole rename when it edits a library file" (on
+  the rename-safety branch, not on this branch).
+- The rejected renames give a reason in the IDE. The probe gets `null` from `prepareRename` (Phpactor, Roslyn LS) or an
+  error without details (vtsls). In the IDE `PrepareRenameReasons` gives "… cannot rename this element. The server
+  found no symbol that it can rename at this position."
 - The IDE results give 0-based lines (LSP4IJ `Location`), the probe gives 1-based lines.
 - Time per request: the IDE level is slower, usually 2 to 10 times (for example `refs-parseoptions` 415 ms against
   43 ms, `def-module-cache` 1277 ms against 45 ms: the first open of a module cache file in the VFS). One run each, not
   a benchmark.
-- Without the ready wait, vtsls answers from its syntax server while it loads the project. Then 11 of the 16 web cases
-  fail (definitions go to the import line, hover shows `(loading...)`). The probe has the same wait. A user can see this
-  in the first seconds after the project opens.
 
-Not covered at the IDE level: the other case kinds (rename, diagnostics, formatting, signature help, symbols, type
-definition, implementation), the dotnet and php suites.
+### Bugs and traps that the IDE level found
+
+- **Roslyn LS diagnostics in the editor (fixed in the dotnet plugin).** Roslyn LS registers about ten
+  `textDocument/diagnostic` providers (`DocumentCompilerSemantic`, `DocumentAnalyzerSyntax`, `XamlDiagnostics`, ...).
+  The order is not the same in each start (two recorded orders in the diagnostics recordings, a third in this test).
+  LSP4IJ 0.21 keeps one identifier only, from the first registration (`LSPDiagnosticFeature.getDiagnosticIdentifier`),
+  and pulls only that provider. In one run the first one was `XamlDiagnostics`: all 31 pulls had that identifier, and
+  the edits with CS0029, CS0103 and CS1061 showed no error. In another run the first one was
+  `DocumentCompilerSemantic` and the compiler errors came. Thus the problems that a C# editor shows depended on the
+  start. Fix:
+  `RoslynDiagnosticFeature` pulls without an identifier. Then Roslyn LS gives the compiler and the analyzer diagnostics
+  together (recorded with the LSP probe, and in this test: CS0029, CS0103, CS1061). Not checked in the fork IDE by hand.
+- **Pull before change (test only).** In unit test mode LSP4IJ sends `textDocument/diagnostic` at once on the calling
+  thread and `didChange` on another thread. The trace shows the pull before the change and no pull after it, so the
+  stored diagnostics are those of the previous text. The IDE (not unit test mode) pulls after the change future with a
+  delay of 500 ms. The runner sends the change and pulls again (`DocumentContentSynchronizer.refreshPullDiagnostic`).
+- **More servers for one file.** A `.tsx` file has vtsls and the Tailwind server. A rename request to all the servers
+  fails with "Unhandled method textDocument/rename" from Tailwind. LSP4IJ itself asks only the servers that can rename;
+  the runner does the same. The diagnostics are read for each server.
+- **Phpactor index.** Phpactor starts "Indexing workspace" (24,780 files, about 60 s) just after the first answer.
+  Before the index is complete, renames fail with "Dirty index file path … cannot be created" and references find
+  nothing. A user sees the same in the first minute of a new Laravel project.
+- Without the ready wait, vtsls answers from its syntax server while it loads the project (definitions go to the
+  import line, hover shows `(loading...)`). A user can see this in the first seconds after the project opens.
 
 ### Cause of the old block (futures did not complete)
 
@@ -175,8 +223,8 @@ can differ from macOS.
 
 ## Not checked
 
-- The IDE level for the dotnet and php suites, and for the case kinds other than definition, references, hover and
-  completion (see "IDE level"). Thus the rename preview and the library edit filter are not in these numbers.
+- The IDE level for `formatting` and `workspaceSymbol` (see "IDE level"), and the rename preview dialog (the IDE runner
+  turns it off).
 - Other servers of the same plugins: csharp-ls, Intelephense, `tsc --lsp`, Vue, Angular, Tailwind, ESLint.
 - A second run of each case for flakiness, except `diag-clean-model` (fails in 2 of 2 full runs, passes alone).
 - Large files for .NET and web: the projects have none.

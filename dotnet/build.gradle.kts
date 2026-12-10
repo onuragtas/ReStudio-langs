@@ -61,7 +61,14 @@ intellijPlatformTesting.runIde.register("runFork") {
   }
 }
 
+// The IDE-level quality runner (LspQualityIdeTest) is shared by the language modules.
+sourceSets.test {
+  kotlin.srcDir(rootProject.file("tools/quality/ide/kotlin"))
+}
+
 tasks.test {
   // A platform test can wait for a language server forever. Stop it early.
   timeout.set(Duration.ofMinutes(15))
+  // -Prestudio.quality=true runs DotnetQualityIdeTest (LspQualityIdeTest) against the real project in testdata/real.
+  systemProperty("restudio.quality", providers.gradleProperty("restudio.quality").getOrElse("false"))
 }
