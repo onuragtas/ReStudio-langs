@@ -395,5 +395,202 @@
     "warmupMs": 90000,
     "initTimeoutMs": 90000,
     "codeLens": true
+  },
+  "gopls-unimported": {
+    "root": "go",
+    "file": "api/cmd/server/main.go",
+    "languageId": "go",
+    "command": [
+      "gopls",
+      "serve"
+    ],
+    "symbol": {
+      "find": "greet.Hello",
+      "offset": 6
+    },
+    "renameTo": "Greet",
+    "settleMs": 15000,
+    "completions": [
+      {
+        "name": "unimported-member",
+        "insertAt": {
+          "find": "func main() {",
+          "offset": 13
+        },
+        "text": "\n\tstrings.ToUpp",
+        "expect": "ToUpper"
+      },
+      {
+        "name": "unimported-package",
+        "insertAt": {
+          "find": "func main() {",
+          "offset": 13
+        },
+        "text": "\n\tstrcon",
+        "expect": "strconv"
+      }
+    ],
+    "initializationOptions": {
+      "completeUnimported": true
+    }
+  },
+  "roslyn-unimported": {
+    "root": "dotnet",
+    "file": "src/Shop.Application/ProductService.cs",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "symbol": {
+      "find": "List<Product>",
+      "offset": 5
+    },
+    "renameTo": "Item",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000,
+    "completions": [
+      {
+        "name": "unimported-type",
+        "insertAt": {
+          "find": "decimal rate)\n    {",
+          "offset": 19
+        },
+        "text": "\n        StringBuild",
+        "expect": "StringBuilder",
+        "retries": 5,
+        "retryMs": 3000
+      }
+    ],
+    "settings": {
+      "csharp|completion": {
+        "dotnet_show_completion_items_from_unimported_namespaces": true
+      },
+      "projects": {
+        "dotnet_enable_automatic_restore": true
+      }
+    }
+  },
+  "vtsls-unimported": {
+    "root": "web/react",
+    "file": "src/App.tsx",
+    "languageId": "typescriptreact",
+    "command": [
+      "vtsls",
+      "--stdio"
+    ],
+    "symbol": {
+      "find": "useState",
+      "occurrence": 2
+    },
+    "renameTo": "useStateRenamed",
+    "settleMs": 10000,
+    "completions": [
+      {
+        "name": "unimported-export",
+        "insertAt": {
+          "find": "function App() {",
+          "offset": 16
+        },
+        "text": "\n  createRoo",
+        "expect": "createRoot",
+        "retries": 3
+      }
+    ],
+    "settings": {
+      "typescript": {
+        "suggest": {
+          "autoImports": true
+        }
+      },
+      "javascript": {
+        "suggest": {
+          "autoImports": true
+        }
+      }
+    }
+  },
+  "tsgo-unimported": {
+    "root": "web/react",
+    "file": "src/App.tsx",
+    "languageId": "typescriptreact",
+    "command": [
+      "${root}/node_modules/.bin/tsc",
+      "--lsp",
+      "--stdio"
+    ],
+    "symbol": {
+      "find": "useState",
+      "occurrence": 2
+    },
+    "renameTo": "useStateRenamed",
+    "settleMs": 10000,
+    "completions": [
+      {
+        "name": "unimported-export",
+        "insertAt": {
+          "find": "function App() {",
+          "offset": 16
+        },
+        "text": "\n  createRoo",
+        "expect": "createRoot",
+        "retries": 3
+      }
+    ]
+  },
+  "tailwind-large-list": {
+    "root": "web/tailwind",
+    "file": "index.html",
+    "languageId": "html",
+    "command": [
+      "tailwindcss-language-server",
+      "--stdio"
+    ],
+    "symbol": {
+      "find": "bg-gray-100",
+      "offset": 3
+    },
+    "settleMs": 8000,
+    "warmupMs": 3000,
+    "completions": [
+      {
+        "name": "empty-prefix",
+        "insertAt": {
+          "find": "min-h-screen ",
+          "offset": 13
+        },
+        "text": ""
+      },
+      {
+        "name": "prefix-bg",
+        "insertAt": {
+          "find": "min-h-screen ",
+          "offset": 13
+        },
+        "text": "bg-",
+        "resolveAll": 20
+      },
+      {
+        "name": "prefix-bg-red",
+        "insertAt": {
+          "find": "min-h-screen ",
+          "offset": 13
+        },
+        "text": "bg-red-"
+      }
+    ]
   }
 }

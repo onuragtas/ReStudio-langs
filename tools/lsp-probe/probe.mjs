@@ -154,9 +154,9 @@ try {
       capabilities: {
         workspace: { configuration: true, workspaceFolders: true, applyEdit: false, didChangeConfiguration: { dynamicRegistration: true } },
         textDocument: {
-          synchronization: { didSave: true },
+          synchronization: { didSave: true, dynamicRegistration: true },
           hover: { contentFormat: ['markdown', 'plaintext'] },
-          completion: { completionItem: { snippetSupport: true, resolveSupport: { properties: ['documentation', 'detail'] } } },
+          completion: { completionItem: { snippetSupport: true, resolveSupport: { properties: ['documentation', 'detail', 'additionalTextEdits', 'command'] }, labelDetailsSupport: true, insertReplaceSupport: true } },
           definition: { linkSupport: true }, references: {}, rename: { prepareSupport: true },
           formatting: {}, publishDiagnostics: { relatedInformation: true }, diagnostic: {},
         },
@@ -166,6 +166,7 @@ try {
     const caps = r.capabilities ?? {};
     return {
       serverInfo: r.serverInfo ? { name: r.serverInfo.name, version: String(r.serverInfo.version ?? '').slice(0, 60) } : null,
+      resolveProvider: !!caps.completionProvider?.resolveProvider,
       capabilities: ['hoverProvider', 'completionProvider', 'definitionProvider', 'referencesProvider', 'renameProvider', 'documentFormattingProvider', 'diagnosticProvider']
         .filter(k => caps[k]),
     };
@@ -206,6 +207,57 @@ try {
     const r = ok(await request('textDocument/completion', { textDocument: td, position: p }));
     const items = Array.isArray(r) ? r : r?.items ?? [];
     return { count: items.length, sample: items.slice(0, 5).map(i => i.label?.label ?? i.label) };
+  });
+  // completions: type a text into the open file, ask for completion at its end, and record the size and time of the list.
+  // With "expect", find the item with this label, resolve it when it has no import edit, and record the edits that
+  // the item adds on accept. The file on the disk does not change. The probe restores the text after each entry.
+  let version = 1;
+  for (const [i, e] of (c.completions ?? []).entries()) await run(`completion:${e.name ?? i}`, async () => {
+    const at = positionOf(e.insertAt.find, e.insertAt.occurrence, e.insertAt.offset);
+    const lines = text.split('\n');
+    const line = lines[at.line];
+    lines[at.line] = line.slice(0, at.character) + e.text + line.slice(at.character);
+    const edited = lines.join('\n');
+    const typed = e.text.split('\n');
+    const p = { line: at.line + typed.length - 1, character: (typed.length === 1 ? at.character : 0) + typed[typed.length - 1].length };
+    notify('textDocument/didChange', { textDocument: { uri: fileUri, version: ++version }, contentChanges: [{ text: edited }] });
+    const attempts = [];
+    let items = [], item = null, raw = 0;
+    try {
+      for (let a = 0; a < (e.retries ?? 1); a++) {
+        if (a > 0) await sleep(e.retryMs ?? 2000);
+        const t = Date.now();
+        const r = await request('textDocument/completion', { textDocument: td, position: p, context: { triggerKind: 1 } });
+        const result = ok(r);
+        raw = JSON.stringify(result ?? null).length;
+        items = Array.isArray(result) ? result : result?.items ?? [];
+        item = e.expect ? items.find(x => (x.label?.label ?? x.label) === e.expect && (!e.expectDetail || JSON.stringify(x).includes(e.expectDetail))) : null;
+        attempts.push({ ms: Date.now() - t, count: items.length, incomplete: !Array.isArray(result) && !!result?.isIncomplete, found: !!item });
+        if (!e.expect || item) break;
+      }
+      const res = { position: p, attempts, count: items.length, bytes: raw, sample: items.slice(0, 5).map(x => x.label?.label ?? x.label) };
+      if (e.expect) {
+        res.matches = items.filter(x => (x.label?.label ?? x.label) === e.expect).slice(0, 5)
+          .map(x => ({ detail: x.detail, labelDetails: x.labelDetails, hasEdits: !!x.additionalTextEdits?.length, data: !!x.data }));
+        if (item) {
+          res.item = { label: item.label, detail: item.detail, labelDetails: item.labelDetails, additionalTextEdits: item.additionalTextEdits ?? null, command: item.command ?? null };
+          if (!item.additionalTextEdits?.length && out.initialize.resolveProvider) {
+            const t = Date.now();
+            const full = ok(await request('completionItem/resolve', item));
+            res.resolved = { ms: Date.now() - t, additionalTextEdits: full?.additionalTextEdits ?? null, command: full?.command ?? null, detail: full?.detail };
+          }
+        }
+      }
+      if (e.resolveAll) {
+        // Resolve the first N items one after another, as a client that resolves each item it shows.
+        const t = Date.now();
+        for (const x of items.slice(0, e.resolveAll)) ok(await request('completionItem/resolve', x));
+        res.resolveAll = { n: Math.min(e.resolveAll, items.length), ms: Date.now() - t };
+      }
+      return res;
+    } finally {
+      notify('textDocument/didChange', { textDocument: { uri: fileUri, version: ++version }, contentChanges: [{ text }] });
+    }
   });
   await run('references', async () => {
     const r = ok(await request('textDocument/references', { textDocument: td, position: sym, context: { includeDeclaration: true } }));
