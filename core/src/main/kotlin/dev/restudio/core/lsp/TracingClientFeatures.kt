@@ -4,8 +4,10 @@ import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.diagnostic.logger
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures
 import com.redhat.devtools.lsp4ij.server.DefaultLauncherBuilder
+import dev.restudio.core.CoreBundle
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer
+import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint
 import org.eclipse.lsp4j.jsonrpc.messages.Message
 import org.eclipse.lsp4j.services.LanguageServer
 import java.io.PrintWriter
@@ -60,10 +62,29 @@ class FilteringLauncherBuilder<S : LanguageServer>(features: TracingClientFeatur
     MessageConsumer { message -> consumer.consume(features.filterMessage(message)) }
   }
 
+  /** Gives the reason when the server rejects a rename. It applies to all the servers of ReStudio. */
+  private val renameReasons = PrepareRenameReasons({ serverName(features) })
+
   init {
     super.wrapMessages(filter)
   }
 
   override fun wrapMessages(wrapper: Function<MessageConsumer, MessageConsumer>): Launcher.Builder<S> =
     super.wrapMessages { consumer -> wrapper.apply(filter.apply(consumer)) }
+
+  /**
+   * lsp4j calls this method one time for each direction. The incoming consumer is the [RemoteEndpoint]. The outgoing
+   * consumer writes to the server. [PrepareRenameReasons] goes next to these consumers, after all the other wrappers.
+   */
+  override fun wrapMessageConsumer(consumer: MessageConsumer): MessageConsumer {
+    if (consumer is RemoteEndpoint) return super.wrapMessageConsumer(renameReasons.toClient(consumer))
+    val chain = super.wrapMessageConsumer(renameReasons.toServer(consumer))
+    renameReasons.setOutput(chain)
+    return chain
+  }
+
+  private companion object {
+    fun serverName(features: TracingClientFeatures): String =
+      runCatching { features.serverDefinition.displayName }.getOrNull() ?: CoreBundle.message("lsp.rename.server")
+  }
 }
