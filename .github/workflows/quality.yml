@@ -57,6 +57,12 @@ jobs:
         shell: bash
         run: tools/quality/fetch.sh
 
+      # Phpactor answers references, rename, workspace symbols and class completion from its index. On a new runner the
+      # index does not exist yet: the requests fail with "Dirty index file path ... cannot be created" until it is built.
+      - name: Build the Phpactor index
+        shell: bash
+        run: php "$HOME/.restudio-dev/tools/phpactor/2026.10.07.0/phpactor.phar" index:build --working-dir=testdata/real/php-laravelio
+
       - name: Run the cases
         shell: bash
         run: |

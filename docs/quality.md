@@ -236,6 +236,11 @@ runs the four suites and fails only for a failure that `tools/quality/baseline.j
 Not verified: the workflow did not run on GitHub yet (no push). The Linux paths of GOROOT and the NuGet metadata files
 can differ from macOS.
 
+A new runner has no Phpactor index. Then references, rename, workspace symbols and class completion fail with
+"Dirty index file path ... cannot be created" or give no target, and a rejected rename looks like a pass. The workflow
+builds the index first (`phpactor index:build`). The IDE has the same state on a new computer until Phpactor ends its
+first index of the project (101 s for laravel.io on a Mac). Not handled in the plugin yet.
+
 ## Not checked
 
 - The IDE level for `formatting` and `workspaceSymbol` (see "IDE level"), and the rename preview dialog (the IDE runner
