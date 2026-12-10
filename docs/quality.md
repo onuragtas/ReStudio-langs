@@ -102,21 +102,68 @@ Two more problems showed only in the runner, not in the IDE path, and the runner
 The earlier small-sample results stay true: the definitions into libraries work for all four servers (GOROOT, Go
 module cache, NuGet metadata as source, `vendor/`, `node_modules`).
 
-## IDE level (LSP4IJ): blocked
+## IDE level (LSP4IJ)
 
-`go/src/test/kotlin/dev/restudio/go/quality/GoQualityIdeTest.kt` runs the Go definition, references, hover and
-completion cases through LSP4IJ (`LSPFileSupport`) in a heavy platform test. The project directory is the real project.
-Run it with `./gradlew :go:test -Prestudio.quality=true --tests '*GoQualityIdeTest*'`.
+`tools/quality/ide/kotlin/dev/restudio/quality/LspQualityIdeTest.kt` runs the definition, references, hover and
+completion cases of a suite through LSP4IJ (`LSPFileSupport`) and the plugin in a heavy platform test. The project
+directory is the real project. Each file opens in an editor. A case with `type` types the text into the document (LSP4IJ
+sends `didChange`) and removes it after the request. Before the cases, the runner waits as the probe does: the `ready`
+definition gives a location, then no `$/progress` task runs (up to `settleMs`). The go and web modules compile the
+runner into their tests (`sourceSets.test`). The test fails for a failed case that is not in `baseline.json`.
 
-Result: blocked. LSP4IJ starts gopls through the plugin server definition, and the server status is `started`.
-But each feature future does not complete in 60 s, also when the file is open in an editor and the test does not run
-on the EDT. The log shows `Unmatched response message` for the `initialize` response in
-`TracingMessageConsumer`. This is the same symptom as the Faz 1 note ("LSP4IJ waits for the gopls answer forever in
-the test environment"). Not found: the cause. Next steps: run LSP4IJ's own test fixture
-(`LSPCodeInsightFixtureTestCase`) with a real server, or drive the fork IDE from outside (Starter / Driver) and send
-the same cases.
+```
+./gradlew :go:test -Prestudio.quality=true --tests '*GoQualityIdeTest*'
+./gradlew :web:test -Prestudio.quality=true --tests '*WebQualityIdeTest*'
+```
 
-The probe level is the only level with results. Differences between the probe and the IDE are not measured.
+The results go to `.quality/go-ide.json` and `.quality/web-ide.json`.
+
+### Results (10 December 2026)
+
+| Suite | Cases at the IDE level | Pass | Probe result for the same cases | Ready + settle | All cases |
+|---|---|---|---|---|---|
+| go (gopls) | 18 (8 definition, 4 references, 2 hover, 4 completion) | 18 | 18 | 1.8 s | 2.3 s |
+| web (vtsls) | 16 (7 definition, 3 references, 2 hover, 4 completion) | 16 | 16 | 2.5 s | 0.9 s |
+
+Differences between the IDE and the probe:
+
+- Pass or fail: none. The targets (file and line), the reference counts and files, the hover text and the completion
+  labels are the same.
+- The IDE results give 0-based lines (LSP4IJ `Location`), the probe gives 1-based lines.
+- Time per request: the IDE level is slower, usually 2 to 10 times (for example `refs-parseoptions` 415 ms against
+  43 ms, `def-module-cache` 1277 ms against 45 ms: the first open of a module cache file in the VFS). One run each, not
+  a benchmark.
+- Without the ready wait, vtsls answers from its syntax server while it loads the project. Then 11 of the 16 web cases
+  fail (definitions go to the import line, hover shows `(loading...)`). The probe has the same wait. A user can see this
+  in the first seconds after the project opens.
+
+Not covered at the IDE level: the other case kinds (rename, diagnostics, formatting, signature help, symbols, type
+definition, implementation), the dotnet and php suites.
+
+### Cause of the old block (futures did not complete)
+
+The block was a deadlock in the test environment, not a bug of the plugins:
+
+1. gopls sends `$/progress` "begin" ("Setting up workspace") after `initialized`.
+2. LSP4IJ 0.21 (`LSPProgressManager.createTask`) starts a `Task.Backgroundable` on the thread that gives the server
+   messages to LSP4IJ. The task waits in `LSPProgressInfo.getNextProgressNotification` for the next `$/progress`.
+3. In a headless or unit test application, `CoreProgressManager.run` runs a backgroundable task synchronously in the
+   current thread, unless the system property `intellij.progress.task.ignoreHeadless` is `true`.
+4. Thus the message thread waits for a message that only it can give. No server message goes on: no `$/progress`
+   "end", no responses. All the futures stay open. The thread dump shows this stack.
+
+`LspQualityIdeTest` sets `intellij.progress.task.ignoreHeadless=true`. The normal IDE is not headless, so the users do
+not see this. A headless run of the IDE (for example an inspection run from the command line) can see it.
+Possible upstream issue for LSP4IJ: "LSPProgressManager blocks the message thread in a headless application:
+`ProgressManager.run(Task.Backgroundable)` runs synchronously there, and the task waits for the next `$/progress` of
+the same thread".
+
+The `Unmatched response message` warning in the old note was a second, separate bug in core: see
+`FilteringLauncherBuilder`. The lsp4j tracer found the direction of a message from the type of the consumer that it
+wraps (`RemoteEndpoint` means "received"). The ReStudio consumers were between the tracer and the `RemoteEndpoint`, so
+the trace (`<log>/restudio-lsp/<server>.log`, debug level) wrote all the messages as "Sending" and wrote a warning
+for each response. Also the trace did not get the JSON handler of the connection. The builder now puts the tracer
+directly around the two consumers of the connection. `FilteringLauncherTraceTest` checks it.
 
 ## CI
 
@@ -128,8 +175,8 @@ can differ from macOS.
 
 ## Not checked
 
-- The IDE level (see above). The code paths of the plugins on top of LSP4IJ (filters, rename preview) are not in these
-  numbers, except the server settings that the suites copy.
+- The IDE level for the dotnet and php suites, and for the case kinds other than definition, references, hover and
+  completion (see "IDE level"). Thus the rename preview and the library edit filter are not in these numbers.
 - Other servers of the same plugins: csharp-ls, Intelephense, `tsc --lsp`, Vue, Angular, Tailwind, ESLint.
 - A second run of each case for flakiness, except `diag-clean-model` (fails in 2 of 2 full runs, passes alone).
 - Large files for .NET and web: the projects have none.
