@@ -760,5 +760,461 @@
         "text": "bg-red-"
       }
     ]
+  },
+  "roslyn-closed-default": {
+    "root": "dotnet",
+    "file": "src/Shop.Domain/OpenSample.cs",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "writeFiles": {
+      "src/Shop.Domain/OpenSample.cs": [
+        "namespace Shop.Domain;",
+        "",
+        "public static class OpenSample",
+        "{",
+        "    public static int Value()",
+        "    {",
+        "        int unused = 1;",
+        "        return 2;",
+        "    }",
+        "}"
+      ],
+      "src/Shop.Domain/ClosedSample.cs": [
+        "namespace Shop.Domain;",
+        "",
+        "public static class ClosedSample",
+        "{",
+        "    public static int Value()",
+        "    {",
+        "        int unused = 1;",
+        "        return MissingCall();",
+        "    }",
+        "}"
+      ]
+    },
+    "symbol": {
+      "find": "Value()",
+      "offset": 0
+    },
+    "renameTo": "Number",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000,
+    "closedFiles": [
+      "src/Shop.Domain/ClosedSample.cs",
+      "src/Shop.Domain/Product.cs"
+    ],
+    "closedWaitMs": 10000,
+    "workspaceDiagnosticMs": 20000,
+    "codeActions": {
+      "max": 3,
+      "resolveNested": true
+    },
+    "settings": {
+      "projects": {
+        "dotnet_enable_automatic_restore": true
+      }
+    },
+    "workspaceDiagnosticRounds": 2
+  },
+  "roslyn-closed-full": {
+    "root": "dotnet",
+    "file": "src/Shop.Domain/OpenSample.cs",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "writeFiles": {
+      "src/Shop.Domain/OpenSample.cs": [
+        "namespace Shop.Domain;",
+        "",
+        "public static class OpenSample",
+        "{",
+        "    public static int Value()",
+        "    {",
+        "        int unused = 1;",
+        "        return 2;",
+        "    }",
+        "}"
+      ],
+      "src/Shop.Domain/ClosedSample.cs": [
+        "namespace Shop.Domain;",
+        "",
+        "public static class ClosedSample",
+        "{",
+        "    public static int Value()",
+        "    {",
+        "        int unused = 1;",
+        "        return MissingCall();",
+        "    }",
+        "}"
+      ]
+    },
+    "symbol": {
+      "find": "Value()",
+      "offset": 0
+    },
+    "renameTo": "Number",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000,
+    "closedFiles": [
+      "src/Shop.Domain/ClosedSample.cs",
+      "src/Shop.Domain/Product.cs"
+    ],
+    "closedWaitMs": 10000,
+    "workspaceDiagnosticMs": 20000,
+    "codeActions": {
+      "max": 4
+    },
+    "settings": {
+      "projects": {
+        "dotnet_enable_automatic_restore": true
+      },
+      "csharp|background_analysis": {
+        "dotnet_analyzer_diagnostics_scope": "fullSolution",
+        "dotnet_compiler_diagnostics_scope": "fullSolution"
+      }
+    },
+    "workspaceDiagnosticRounds": 2
+  },
+  "csharp-ls-closed": {
+    "root": "dotnet",
+    "file": "src/Shop.Domain/OpenSample.cs",
+    "languageId": "csharp",
+    "command": [
+      "csharp-ls",
+      "--solution",
+      "Shop.sln"
+    ],
+    "writeFiles": {
+      "src/Shop.Domain/OpenSample.cs": [
+        "namespace Shop.Domain;",
+        "",
+        "public static class OpenSample",
+        "{",
+        "    public static int Value()",
+        "    {",
+        "        int unused = 1;",
+        "        return 2;",
+        "    }",
+        "}"
+      ],
+      "src/Shop.Domain/ClosedSample.cs": [
+        "namespace Shop.Domain;",
+        "",
+        "public static class ClosedSample",
+        "{",
+        "    public static int Value()",
+        "    {",
+        "        int unused = 1;",
+        "        return MissingCall();",
+        "    }",
+        "}"
+      ]
+    },
+    "symbol": {
+      "find": "Value()",
+      "offset": 0
+    },
+    "renameTo": "Number",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000,
+    "closedFiles": [
+      "src/Shop.Domain/ClosedSample.cs",
+      "src/Shop.Domain/Product.cs"
+    ],
+    "closedWaitMs": 10000,
+    "workspaceDiagnosticMs": 30000,
+    "codeActions": {
+      "max": 3
+    }
+  },
+  "gopls-closed": {
+    "root": "go",
+    "file": "lib/check/check.go",
+    "languageId": "go",
+    "command": [
+      "gopls",
+      "serve"
+    ],
+    "writeFiles": {
+      "lib/broken/broken.go": [
+        "// Package broken has a type error. Only the probe writes this file.",
+        "package broken",
+        "",
+        "// Broken returns a text as an int.",
+        "func Broken() int {",
+        "\treturn \"text\"",
+        "}"
+      ]
+    },
+    "symbol": {
+      "find": "Upper(",
+      "offset": 0
+    },
+    "renameTo": "ToUpper",
+    "settleMs": 15000,
+    "settings": {
+      "gopls": {
+        "staticcheck": true,
+        "analyses": {
+          "unusedparams": true,
+          "shadow": true,
+          "nilness": true,
+          "unusedwrite": true
+        }
+      }
+    },
+    "diagnosticsWaitMs": 8000,
+    "closedFiles": [
+      "lib/broken/broken.go",
+      "api/cmd/server/main.go"
+    ],
+    "closedWaitMs": 2000,
+    "codeActions": {
+      "max": 5
+    }
+  },
+  "phpactor-closed": {
+    "root": "php",
+    "file": "app/OpenSample.php",
+    "languageId": "php",
+    "command": [
+      "php",
+      "${home}/.restudio-dev/tools/phpactor/2026.10.07.0/phpactor.phar",
+      "language-server"
+    ],
+    "writeFiles": {
+      "app/OpenSample.php": [
+        "<?php",
+        "",
+        "namespace App;",
+        "",
+        "class OpenSample",
+        "{",
+        "    public function run(): int",
+        "    {",
+        "        return $missing + MissingClass::VALUE;",
+        "    }",
+        "}"
+      ],
+      "app/ClosedSample.php": [
+        "<?php",
+        "",
+        "namespace App;",
+        "",
+        "class ClosedSample",
+        "{",
+        "    public function run(): int",
+        "    {",
+        "        return $missing + MissingClass::VALUE;",
+        "    }",
+        "}"
+      ]
+    },
+    "symbol": {
+      "find": "OpenSample",
+      "offset": 0
+    },
+    "renameTo": "OpenSample2",
+    "settleMs": 30000,
+    "warmupMs": 30000,
+    "diagnosticsWaitMs": 5000,
+    "closedFiles": [
+      "app/ClosedSample.php"
+    ],
+    "closedWaitMs": 5000,
+    "codeActions": {
+      "max": 3
+    }
+  },
+  "vtsls-closed": {
+    "root": "web/react",
+    "file": "src/OpenSample.ts",
+    "languageId": "typescript",
+    "command": [
+      "vtsls",
+      "--stdio"
+    ],
+    "writeFiles": {
+      "src/OpenSample.ts": [
+        "const n: number = \"text\";",
+        "export const value = n;"
+      ],
+      "src/ClosedSample.ts": [
+        "const n: number = \"text\";",
+        "export const value = n;"
+      ]
+    },
+    "symbol": {
+      "find": "value",
+      "offset": 0
+    },
+    "renameTo": "value2",
+    "settleMs": 10000,
+    "diagnosticsWaitMs": 3000,
+    "closedFiles": [
+      "src/ClosedSample.ts"
+    ],
+    "closedWaitMs": 5000,
+    "codeActions": {
+      "max": 3
+    }
+  },
+  "vtsls-closed-project": {
+    "root": "web/react",
+    "file": "src/OpenSample.ts",
+    "languageId": "typescript",
+    "command": [
+      "vtsls",
+      "--stdio"
+    ],
+    "writeFiles": {
+      "src/OpenSample.ts": [
+        "const n: number = \"text\";",
+        "export const value = n;"
+      ],
+      "src/ClosedSample.ts": [
+        "const n: number = \"text\";",
+        "export const value = n;"
+      ]
+    },
+    "symbol": {
+      "find": "value",
+      "offset": 0
+    },
+    "renameTo": "value2",
+    "settleMs": 10000,
+    "diagnosticsWaitMs": 3000,
+    "closedFiles": [
+      "src/ClosedSample.ts"
+    ],
+    "closedWaitMs": 10000,
+    "codeActions": {
+      "max": 3
+    },
+    "settings": {
+      "typescript": {
+        "tsserver": {
+          "experimental": {
+            "enableProjectDiagnostics": true
+          }
+        }
+      },
+      "vtsls": {
+        "experimental": {}
+      }
+    }
+  },
+  "vtsls-closed-js": {
+    "root": "web/react",
+    "file": "src/OpenSample.js",
+    "languageId": "javascript",
+    "command": [
+      "vtsls",
+      "--stdio"
+    ],
+    "writeFiles": {
+      "src/OpenSample.js": [
+        "// @ts-check",
+        "/** @type {number} */",
+        "const n = \"text\";",
+        "export const value = n;"
+      ]
+    },
+    "symbol": {
+      "find": "value",
+      "offset": 0
+    },
+    "renameTo": "value2",
+    "settleMs": 10000,
+    "diagnosticsWaitMs": 3000,
+    "closedFiles": [],
+    "closedWaitMs": 5000,
+    "codeActions": {
+      "max": 3
+    }
+  },
+  "phpactor-ignore-codes": {
+    "root": "php",
+    "file": "app/OpenSample.php",
+    "languageId": "php",
+    "command": [
+      "php",
+      "${home}/.restudio-dev/tools/phpactor/2026.10.07.0/phpactor.phar",
+      "language-server"
+    ],
+    "writeFiles": {
+      "app/OpenSample.php": [
+        "<?php",
+        "",
+        "namespace App;",
+        "",
+        "class OpenSample",
+        "{",
+        "    public function run(): int",
+        "    {",
+        "        return $missing + MissingClass::VALUE;",
+        "    }",
+        "}"
+      ],
+      "app/ClosedSample.php": [
+        "<?php",
+        "",
+        "namespace App;",
+        "",
+        "class ClosedSample",
+        "{",
+        "    public function run(): int",
+        "    {",
+        "        return $missing + MissingClass::VALUE;",
+        "    }",
+        "}"
+      ]
+    },
+    "symbol": {
+      "find": "OpenSample",
+      "offset": 0
+    },
+    "renameTo": "OpenSample2",
+    "settleMs": 30000,
+    "warmupMs": 30000,
+    "diagnosticsWaitMs": 12000,
+    "closedWaitMs": 5000,
+    "initializationOptions": {
+      "language_server.diagnostic_ignore_codes": [
+        "worse.undefined_variable"
+      ]
+    }
   }
 }

@@ -81,6 +81,10 @@
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
+    <applicationConfigurable parentId="language"
+                             id="dev.restudio.web"
+                             key="settings.display.name"
+                             instance="dev.restudio.web.settings.WebSettingsConfigurable"/>
     <!-- package.json is JSON. *.ts and *.tsx go to TextMate. The platform maps *.js to a custom file type (TEXT). -->
     <codeInsight.lineMarkerProvider language="JSON" implementationClass="dev.restudio.web.run.NpmScriptLineMarkerProvider"/>
     <codeInsight.lineMarkerProvider language="textmate" implementationClass="dev.restudio.web.run.VitestLineMarkerProvider"/>

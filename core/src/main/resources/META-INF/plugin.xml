@@ -9,6 +9,8 @@
 
   <depends>com.intellij.modules.platform</depends>
   <depends>com.redhat.devtools.lsp4ij</depends>
+  <!-- The Problems tool window. LanguageServerProblems adds the diagnostics of the closed files to it. -->
+  <depends>com.intellij.problemsView</depends>
 
   <resource-bundle>messages.ReStudioCoreBundle</resource-bundle>
 

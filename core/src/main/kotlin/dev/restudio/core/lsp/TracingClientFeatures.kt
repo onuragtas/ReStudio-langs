@@ -5,6 +5,7 @@ import com.intellij.openapi.diagnostic.logger
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures
 import com.redhat.devtools.lsp4ij.server.DefaultLauncherBuilder
 import dev.restudio.core.CoreBundle
+import dev.restudio.core.lsp.diagnostics.DiagnosticsBridge
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer
 import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint
@@ -24,13 +25,19 @@ import java.util.function.Function
  * A subclass can also change the messages in [filterMessage].
  *
  * The formatting requests get the indent of the code style of the file ([CodeStyleFormattingFeature]).
+ *
+ * [diagnosticsBridge] shows the diagnostics of the files that are not open in the Problems tool window.
  */
 open class TracingClientFeatures : LSPClientFeatures() {
   init {
     formattingFeature = CodeStyleFormattingFeature()
   }
 
+  /** Reads all the messages (after [filterMessage]) and collects the diagnostics of the closed files. */
+  val diagnosticsBridge: DiagnosticsBridge = DiagnosticsBridge(this)
+
   override fun <S : LanguageServer> createLauncherBuilder(): Launcher.Builder<S> {
+    diagnosticsBridge.reset()
     val builder = FilteringLauncherBuilder<S>(this)
     if (!LOG.isDebugEnabled) return builder
     val file = traceFile(serverDefinition.id)
@@ -65,7 +72,11 @@ open class TracingClientFeatures : LSPClientFeatures() {
  */
 class FilteringLauncherBuilder<S : LanguageServer>(features: TracingClientFeatures) : DefaultLauncherBuilder<S>(features) {
   private val filter = Function<MessageConsumer, MessageConsumer> { consumer ->
-    MessageConsumer { message -> consumer.consume(features.filterMessage(message)) }
+    MessageConsumer { message ->
+      val filtered = features.filterMessage(message)
+      features.diagnosticsBridge.onMessage(filtered)
+      consumer.consume(filtered)
+    }
   }
 
   /** Gives the reason when the server rejects a rename. It applies to all the servers of ReStudio. */

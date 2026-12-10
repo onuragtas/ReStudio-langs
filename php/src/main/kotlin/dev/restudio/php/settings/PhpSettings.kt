@@ -16,7 +16,17 @@ enum class PhpLanguageServer { PHPACTOR, INTELEPHENSE }
 class PhpSettings : SimplePersistentStateComponent<PhpSettings.Options>(Options()) {
   class Options : BaseState() {
     var languageServer: PhpLanguageServer by enum(PhpLanguageServer.PHPACTOR)
+
+    /** The Phpactor diagnostic codes that the server does not report, separated by commas or spaces. */
+    var ignoredDiagnosticCodes: String? by string("")
   }
+
+  /** The codes of [Options.ignoredDiagnosticCodes] as a list. */
+  var ignoredDiagnosticCodes: List<String>
+    get() = state.ignoredDiagnosticCodes.orEmpty().split(',', ' ', '\n').map(String::trim).filter(String::isNotEmpty).distinct()
+    set(value) {
+      state.ignoredDiagnosticCodes = value.joinToString(", ")
+    }
 
   var languageServer: PhpLanguageServer
     get() = state.languageServer

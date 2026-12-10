@@ -7,15 +7,20 @@ import com.google.gson.JsonObject
 import com.intellij.openapi.diagnostic.debug
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.ProjectManager
+import com.redhat.devtools.lsp4ij.LanguageServerManager
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor
+import com.redhat.devtools.lsp4ij.ServerStatus
 import com.redhat.devtools.lsp4ij.client.LanguageClientImpl
 import dev.restudio.core.sdk.ToolLocator
-import org.eclipse.lsp4j.ExecuteCommandParams
-import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
-import org.eclipse.lsp4j.services.LanguageServer
+import dev.restudio.web.settings.WebSettings
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import org.eclipse.lsp4j.DidChangeConfigurationParams
+import org.eclipse.lsp4j.ExecuteCommandParams
+import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
+import org.eclipse.lsp4j.services.LanguageServer
 
 /**
  * The bridge between the Vue language server and vtsls.
@@ -126,7 +131,7 @@ class VueLanguageClient(project: Project) : LanguageClientImpl(project) {
 /** Gives vtsls the settings of [VtslsLanguageClient.settings]. */
 class VtslsLanguageClient(project: Project) : LanguageClientImpl(project) {
   override fun createSettings(): Any {
-    val settings = settings(VueBridge.vtslsSettings())
+    val settings = settings(VueBridge.vtslsSettings(), WebSettings.getInstanceOrNull()?.projectDiagnostics ?: false)
     LOG.debug { "vtsls settings: $settings" }
     return settings
   }
@@ -150,11 +155,36 @@ class VtslsLanguageClient(project: Project) : LanguageClientImpl(project) {
       }
     }
 
-    /** The settings that the client sends to vtsls: [completionSettings] and [vue], when the project has Vue LS. */
-    fun settings(vue: JsonObject?): JsonObject {
+    /**
+     * The settings that the client sends to vtsls: [completionSettings], [projectDiagnostics] and [vue], when the
+     * project has Vue LS.
+     *
+     * With [projectDiagnostics], vtsls pushes the errors of the closed files of the TypeScript project
+     * (`typescript.tsserver.experimental.enableProjectDiagnostics`, LSP probe, case vtsls-closed-project). Without it,
+     * vtsls pushes only for the open files (case vtsls-closed).
+     */
+    fun settings(vue: JsonObject?, projectDiagnostics: Boolean = false): JsonObject {
       val settings = completionSettings()
+      settings.getAsJsonObject("typescript").add("tsserver", JsonObject().apply {
+        add("experimental", JsonObject().apply { addProperty("enableProjectDiagnostics", projectDiagnostics) })
+      })
       vue?.entrySet()?.forEach { (key, value) -> settings.add(key, value) }
       return settings
     }
+
+    /** Tells each running vtsls that the settings changed. The function does not start a server. */
+    fun settingsChanged() {
+      for (project in ProjectManager.getInstance().openProjects) {
+        val manager = LanguageServerManager.getInstance(project)
+        if (manager.getServerStatus(VTSLS_SERVER_ID) != ServerStatus.started) continue
+        val settings = settings(VueBridge.vtslsSettings(), WebSettings.getInstanceOrNull()?.projectDiagnostics ?: false)
+        manager.getLanguageServer(VTSLS_SERVER_ID).thenAccept { item ->
+          item?.workspaceService?.didChangeConfiguration(DidChangeConfigurationParams(settings))
+        }
+      }
+    }
+
+    /** The `id` of the vtsls `server` entry in `plugin.xml`. */
+    const val VTSLS_SERVER_ID: String = "restudio.vtsls"
   }
 }

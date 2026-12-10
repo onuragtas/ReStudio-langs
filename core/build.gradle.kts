@@ -18,6 +18,7 @@ dependencies {
   intellijPlatform {
     intellijIdea(providers.gradleProperty("restudio.platformVersion"))
     plugin("com.redhat.devtools.lsp4ij", providers.gradleProperty("restudio.lsp4ijVersion").get())
+    bundledPlugin("com.intellij.problemsView")
     bundledModule("intellij.platform.smRunner")
     bundledModule("intellij.platform.testRunner")
     bundledModule("intellij.libraries.teamcity.service.messages")
