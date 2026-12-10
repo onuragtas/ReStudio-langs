@@ -7,6 +7,7 @@ import com.redhat.devtools.lsp4ij.DocumentMatcher
 import com.redhat.devtools.lsp4ij.LanguageServerFactory
 import com.redhat.devtools.lsp4ij.client.LanguageClientImpl
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures
+import dev.restudio.core.lsp.LimitedCompletionFeature
 import dev.restudio.core.lsp.TracingClientFeatures
 import com.redhat.devtools.lsp4ij.server.OSProcessStreamConnectionProvider
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider
@@ -97,10 +98,17 @@ class AngularServerFactory : LanguageServerFactory {
   }
 }
 
-/** Starts the Tailwind CSS language server. It finds the Tailwind 4 entry CSS file by itself. */
+/**
+ * Starts the Tailwind CSS language server. It finds the Tailwind 4 entry CSS file by itself.
+ *
+ * The server sends all the classes for each completion request (23 632 items). [LimitedCompletionFeature] shows only a
+ * part of them while the prefix is short.
+ */
 class TailwindServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider =
     connection(project, listOf(NodeSdk.serverCommand(project, WebTools.TAILWIND, "restudio.tailwind"), "--stdio"))
+
+  override fun createClientFeatures(): LSPClientFeatures = TracingClientFeatures().setCompletionFeature(LimitedCompletionFeature())
 }
 
 /** Matches the files of a project that has [marker] in its root, for example `angular.json`. */

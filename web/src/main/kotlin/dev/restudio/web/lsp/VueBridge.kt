@@ -123,15 +123,38 @@ class VueLanguageClient(project: Project) : LanguageClientImpl(project) {
   }
 }
 
-/** Gives vtsls the settings of [VueBridge.vtslsSettings]. */
+/** Gives vtsls the settings of [VtslsLanguageClient.settings]. */
 class VtslsLanguageClient(project: Project) : LanguageClientImpl(project) {
-  override fun createSettings(): Any? {
-    val settings = VueBridge.vtslsSettings()
+  override fun createSettings(): Any {
+    val settings = settings(VueBridge.vtslsSettings())
     LOG.debug { "vtsls settings: $settings" }
-    return settings ?: super.createSettings()
+    return settings
   }
 
-  private companion object {
-    val LOG = logger<VtslsLanguageClient>()
+  companion object {
+    private val LOG = logger<VtslsLanguageClient>()
+
+    /**
+     * The completion settings of vtsls.
+     *
+     * `suggest.autoImports` adds the exports of the modules that the file does not import to the completion list.
+     * vtsls sends it to tsserver as `includeCompletionsForModuleExports`. The resolved item adds the import (LSP probe,
+     * case vtsls-unimported). vtsls 0.3.0 has `true` as the default, but not with `false`. The client sets `true` so
+     * that a change of the default does not remove these items.
+     */
+    fun completionSettings(): JsonObject {
+      val language = { JsonObject().apply { add("suggest", JsonObject().apply { addProperty("autoImports", true) }) } }
+      return JsonObject().apply {
+        add("typescript", language())
+        add("javascript", language())
+      }
+    }
+
+    /** The settings that the client sends to vtsls: [completionSettings] and [vue], when the project has Vue LS. */
+    fun settings(vue: JsonObject?): JsonObject {
+      val settings = completionSettings()
+      vue?.entrySet()?.forEach { (key, value) -> settings.add(key, value) }
+      return settings
+    }
   }
 }

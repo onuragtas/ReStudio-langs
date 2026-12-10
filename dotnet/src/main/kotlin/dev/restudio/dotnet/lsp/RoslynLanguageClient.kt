@@ -46,8 +46,7 @@ class RoslynLanguageClient(project: Project) : LanguageClientImpl(project) {
     }
   }
 
-  override fun findSettings(section: String?): Any? =
-    if (section == AUTOMATIC_RESTORE_SECTION) true else super.findSettings(section)
+  override fun findSettings(section: String?): Any? = fixedSetting(section) ?: super.findSettings(section)
 
   override fun logMessage(message: MessageParams) {
     super.logMessage(message)
@@ -82,13 +81,29 @@ class RoslynLanguageClient(project: Project) : LanguageClientImpl(project) {
 
   private fun escape(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
-  private companion object {
-    val LOG = logger<RoslynLanguageClient>()
-    const val AUTOMATIC_RESTORE_SECTION = "projects.dotnet_enable_automatic_restore"
-    const val MAX_ERRORS = 10
+  companion object {
+    private val LOG = logger<RoslynLanguageClient>()
+    private const val MAX_ERRORS = 10
+
+    /**
+     * The `workspace/configuration` answers that the client sets, by section.
+     *
+     * `dotnet_show_completion_items_from_unimported_namespaces` adds the types of the namespaces without a `using`
+     * to the completion list. The resolved item adds the `using` (LSP probe, case roslyn-unimported). Roslyn LS 5.13
+     * shows these items also without an answer, but not with `false`. The client sets `true` so that a change of the
+     * default does not remove them.
+     */
+    private val FIXED_SETTINGS: Map<String, Any> = mapOf(
+      "projects.dotnet_enable_automatic_restore" to true,
+      "csharp|completion.dotnet_show_completion_items_from_unimported_namespaces" to true,
+      "visual_basic|completion.dotnet_show_completion_items_from_unimported_namespaces" to true,
+    )
+
+    /** The answer of the client for [section], or `null` when the client has no fixed value for it. */
+    fun fixedSetting(section: String?): Any? = FIXED_SETTINGS[section]
 
     /** The server puts the name of the request and of the component before the text: `[solution/open] [LanguageServerProjectSystem] ...`. */
-    fun isProjectMessage(text: String): Boolean =
+    private fun isProjectMessage(text: String): Boolean =
       text.startsWith("[solution/open]") || text.startsWith("[project/open]") || text.contains("[LanguageServerProjectSystem]")
   }
 }
