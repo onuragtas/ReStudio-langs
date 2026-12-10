@@ -61,7 +61,7 @@ jobs:
       # index does not exist yet: the requests fail with "Dirty index file path ... cannot be created" until it is built.
       - name: Build the Phpactor index
         shell: bash
-        run: php "$HOME/.restudio-dev/tools/phpactor/2026.10.07.0/phpactor.phar" index:build --working-dir=testdata/real/php-laravelio
+        run: php "$HOME/.restudio-dev/tools/phpactor/2026.10.07.0/phpactor.phar" index:build --working-dir="$PWD/testdata/real/php-laravelio"
 
       - name: Run the cases
         shell: bash
