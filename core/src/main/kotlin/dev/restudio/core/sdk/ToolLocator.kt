@@ -22,6 +22,7 @@ import kotlin.io.path.name
  * 4. The newest version under `~/.restudio-dev/tools/<tool id>/`.
  *
  * Steps 3 and 4 skip a path that [Tool.accepts] rejects, for example a .NET SDK that is too old.
+ * When [Tool.systemFirst] is `true`, step 3 comes before step 2.
  */
 object ToolLocator {
   /** The root of the tools that [ToolInstaller] installs: `<root>/<tool id>/<version>/`. */
@@ -54,12 +55,13 @@ object ToolLocator {
 
   /** Returns the path of [tool] without the user override. The settings page shows it. */
   fun detect(tool: Tool): Path? {
-    tool.recipe?.let { recipe -> ToolInstaller.installedPath(tool, recipe)?.let { return it } }
+    val pinned = tool.recipe?.let { ToolInstaller.installedPath(tool, it) }
+    if (pinned != null && !tool.systemFirst) return pinned
     val candidates = tool.preferred().asSequence() +
                      (pathDirectories() + extraDirectories).asSequence().map { it.resolve(tool.executable) } +
                      tool.fallbacks().asSequence()
     candidates.firstOrNull { Files.isExecutable(it) && tool.accepts(it) }?.let { return it }
-    return newestManaged(tool)
+    return pinned ?: newestManaged(tool)
   }
 
   /**

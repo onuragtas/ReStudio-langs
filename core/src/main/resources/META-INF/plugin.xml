@@ -9,6 +9,7 @@
 
   <depends>com.intellij.modules.platform</depends>
   <depends>com.redhat.devtools.lsp4ij</depends>
+  <depends optional="true" config-file="restudio-flutter.xml">io.flutter</depends>
 
   <resource-bundle>messages.ReStudioCoreBundle</resource-bundle>
 

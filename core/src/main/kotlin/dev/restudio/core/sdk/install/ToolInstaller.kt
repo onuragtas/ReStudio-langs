@@ -98,6 +98,23 @@ object ToolInstaller {
   }
 
   /**
+   * Returns the path of [tool]. When the tool is missing and has an install, it installs the tool in the current thread first.
+   * Call it only in a background thread, for example in a task that needs the tool now.
+   *
+   * The result is `null` when the tool is missing and has no install.
+   */
+  fun findOrInstallNow(tool: Tool, indicator: ProgressIndicator): Path? {
+    ToolLocator.find(tool)?.let { return it }
+    val installer = installerOf(tool) ?: return null
+    val recipe = installer.recipe ?: return null
+    val text = indicator.text
+    indicator.text = CoreBundle.message("tool.install.progress", installer.displayName, recipe.version)
+    installNow(installer, recipe, indicator)
+    indicator.text = text
+    return ToolLocator.find(tool)
+  }
+
+  /**
    * Installs the pinned version of [tool] in a background task. It does nothing when the same tool installs already.
    *
    * For a tool without a recipe, it installs [Tool.providedBy].
@@ -213,17 +230,24 @@ object ToolInstaller {
   private fun download(recipe: InstallRecipe.Download, directory: Path, indicator: ProgressIndicator) {
     val file = directory.resolve(recipe.fileName)
     indicator.text2 = recipe.url
+    // The download sets the fraction of the indicator. A large archive, for example the Flutter SDK, shows its progress.
+    indicator.isIndeterminate = false
     HttpRequests.request(recipe.url).productNameAsUserAgent().saveToFile(file, indicator)
+    indicator.isIndeterminate = true
+    indicator.text2 = CoreBundle.message("tool.install.verifying", recipe.fileName)
     val expected = recipe.checksum.trim()
     val actual = checksum(file, if (expected.length == 128) "SHA-512" else "SHA-256")
     if (!actual.equals(expected, ignoreCase = true)) {
       throw ToolInstallException(CoreBundle.message("tool.install.checksum", recipe.fileName, expected, actual))
     }
-    when (recipe.archive) {
+    val decompressor = when (recipe.archive) {
       InstallRecipe.Archive.NONE -> return
-      InstallRecipe.Archive.ZIP -> Decompressor.Zip(file).extract(directory)
-      InstallRecipe.Archive.TAR -> Decompressor.Tar(file).extract(directory)
+      // The ZIP extensions keep the executable bits and the symbolic links, for example in the Flutter SDK.
+      InstallRecipe.Archive.ZIP -> Decompressor.Zip(file).withZipExtensions()
+      InstallRecipe.Archive.TAR -> Decompressor.Tar(file)
     }
+    indicator.text2 = CoreBundle.message("tool.install.unpacking", recipe.fileName)
+    decompressor.filter { indicator.checkCanceled(); true }.extract(directory)
     Files.delete(file)
   }
 
