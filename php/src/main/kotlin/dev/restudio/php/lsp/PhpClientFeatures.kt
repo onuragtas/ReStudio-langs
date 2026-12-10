@@ -10,6 +10,9 @@ import dev.restudio.php.docker.ContainerUris
 import dev.restudio.php.docker.PhpDocker
 import dev.restudio.php.docker.PhpDockerTarget
 import dev.restudio.php.docker.fileUri
+import dev.restudio.php.settings.IntelephenseLicence
+import dev.restudio.php.settings.PhpLanguageServer
+import dev.restudio.php.settings.PhpSettings
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.ApplyWorkspaceEditParams
@@ -53,6 +56,9 @@ class PhpClientFeatures : TracingClientFeatures() {
 
   override fun initializeParams(initializeParams: InitializeParams) {
     super.initializeParams(initializeParams)
+    if (PhpSettings.getInstance().languageServer == PhpLanguageServer.INTELEPHENSE) {
+      initializeParams.initializationOptions = IntelephenseLicence.initializationOptions(initializeParams.initializationOptions, IntelephenseLicence.get())
+    }
     val target = dockerTarget ?: return
     val rootUri = fileUri(target.containerRoot).toString()
     initializeParams.rootUri = rootUri

@@ -50,6 +50,20 @@ object PhpTools {
     recipe = InstallRecipe.Npm("intelephense", "1.18.5", "intelephense"),
   )
 
+  /**
+   * The PHPStan PHAR. The IDE uses it only when the project has no `vendor/bin/phpstan`.
+   * The executable name is `phpstan`, so that a `phpstan` on the PATH also counts. [dev.restudio.php.analysis.PhpStanTool] runs a PHAR with PHP.
+   */
+  val PHPSTAN: Tool = Tool(
+    "phpstan",
+    PhpBundle.message("tool.phpstan"),
+    recipe = InstallRecipe.Download(
+      url = "https://github.com/phpstan/phpstan/releases/download/2.3.7/phpstan.phar",
+      checksum = "87fa9aa451bb9b61d7c65d40ec7d14d5bab67e3ad74ce75a09b3140d6f22631a",
+      version = "2.3.7",
+    ),
+  )
+
   private fun phpRuntime(name: String, checksum: String) = InstallRecipe.Download(
     url = "https://dl.static-php.dev/static-php-cli/common/php-$PHP_RUNTIME_VERSION-cli-$name.tar.gz",
     checksum = checksum,
@@ -61,5 +75,5 @@ object PhpTools {
 
 /** Registers [PhpTools] on the ReStudio Tools settings page. */
 class PhpToolProvider : ToolProvider {
-  override fun tools(): List<Tool> = listOf(PhpTools.PHPACTOR, PhpTools.PHP_RUNTIME, PhpTools.INTELEPHENSE)
+  override fun tools(): List<Tool> = listOf(PhpTools.PHPACTOR, PhpTools.PHP_RUNTIME, PhpTools.INTELEPHENSE, PhpTools.PHPSTAN)
 }

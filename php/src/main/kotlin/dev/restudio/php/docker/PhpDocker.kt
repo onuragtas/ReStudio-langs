@@ -113,16 +113,24 @@ object PhpDocker {
    * The command is returned all the same, so that LSP4IJ shows the server as failed.
    */
   fun phpactorCommand(project: Project, target: PhpDockerTarget, phar: Path, version: String): List<String> {
-    val docker = ToolLocator.find("docker")?.toString() ?: "docker"
     val inContainer = pharInContainer(version)
-    val copy = GeneralCommandLine(docker, "cp", phar.toString(), "${target.container}:$inContainer")
+    copy(target, phar, inContainer)?.let { reason -> notify(project, PhpBundle.message("docker.copy.failed", target.container, reason)) }
+    return execCommand(docker(), target, inContainer)
+  }
+
+  /** The `docker` command: the one that [ToolLocator] finds, else the bare name. */
+  fun docker(): String = ToolLocator.find("docker")?.toString() ?: "docker"
+
+  /**
+   * Copies the host file [file] to [inContainer] in the container of [target] with `docker cp`.
+   * Returns `null` on success, else the error text of Docker. Call it only in a background thread.
+   */
+  fun copy(target: PhpDockerTarget, file: Path, inContainer: String): String? {
+    val copy = GeneralCommandLine(docker(), "cp", file.toString(), "${target.container}:$inContainer")
       .withEnvironment("PATH", ToolLocator.childPath())
     val output = runCatching { CapturingProcessHandler(copy).runProcess(COPY_TIMEOUT_MS) }.getOrNull()
-    if (output == null || output.exitCode != 0 || output.isTimeout) {
-      val reason = output?.stderr?.trim()?.takeLast(500).orEmpty()
-      notify(project, PhpBundle.message("docker.copy.failed", target.container, reason))
-    }
-    return execCommand(docker, target, inContainer)
+    if (output != null && output.exitCode == 0 && !output.isTimeout) return null
+    return output?.stderr?.trim()?.takeLast(500).orEmpty()
   }
 
   private fun notify(project: Project, content: String) {
