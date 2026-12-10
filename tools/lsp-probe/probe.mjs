@@ -245,6 +245,8 @@ try {
     return { count: lenses.length, commands };
   });
   await run('diagnostics', async () => {
+    // A server can publish the diagnostics of its analyzers some seconds after the type check, for example gopls.
+    if (c.diagnosticsWaitMs) await sleep(c.diagnosticsWaitMs);
     let pull = null;
     if (out.initialize.capabilities.includes('diagnosticProvider')) {
       const r = await request('textDocument/diagnostic', { textDocument: td });

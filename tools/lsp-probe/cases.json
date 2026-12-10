@@ -520,5 +520,48 @@
         "offset": 2
       }
     ]
+  },
+  "gopls-analyses-default": {
+    "root": "go",
+    "file": "lib/check/check.go",
+    "languageId": "go",
+    "command": [
+      "gopls",
+      "serve"
+    ],
+    "symbol": {
+      "find": "Upper(",
+      "offset": 0
+    },
+    "renameTo": "ToUpper",
+    "settleMs": 15000,
+    "diagnosticsWaitMs": 8000
+  },
+  "gopls-analyses": {
+    "root": "go",
+    "file": "lib/check/check.go",
+    "languageId": "go",
+    "command": [
+      "gopls",
+      "serve"
+    ],
+    "symbol": {
+      "find": "Upper(",
+      "offset": 0
+    },
+    "renameTo": "ToUpper",
+    "settleMs": 15000,
+    "settings": {
+      "gopls": {
+        "staticcheck": true,
+        "analyses": {
+          "unusedparams": true,
+          "shadow": true,
+          "nilness": true,
+          "unusedwrite": true
+        }
+      }
+    },
+    "diagnosticsWaitMs": 8000
   }
 }
