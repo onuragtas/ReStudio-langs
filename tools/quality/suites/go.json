@@ -1,0 +1,56 @@
+{
+  "name": "go",
+  "project": "junegunn/fzf (Go CLI, 22k lines in src/)",
+  "root": "go-fzf",
+  "languageId": "go",
+  "command": ["gopls", "serve"],
+  "initializationOptions": { "completeUnimported": true },
+  "ready": { "file": "main.go", "at": { "find": "fzf.ParseOptions", "offset": 4 } },
+  "perf": {
+    "completion": {
+      "runs": 10,
+      "points": [
+        { "file": "src/core.go", "at": { "find": "defer util.RunAtExitFuncs()" }, "type": "opts." },
+        { "file": "src/terminal.go", "at": { "find": "func (t *Terminal) printPrompt() {\n", "offset": 34 }, "type": "\tt.p" },
+        { "file": "main.go", "at": { "find": "protector.Protect()\n", "offset": 20 }, "type": "\tstrings." }
+      ]
+    },
+    "largeFile": { "file": "src/terminal.go", "errorAt": { "find": "func (t *Terminal) printPrompt() {\n", "offset": 34 }, "errorInsert": "\tundefinedName()\n" }
+  },
+  "cases": [
+    { "id": "def-main-parseoptions", "kind": "definition", "file": "main.go", "at": { "find": "fzf.ParseOptions", "offset": 4 }, "expect": { "file": "src/options.go", "lineContains": "func ParseOptions(" } },
+    { "id": "def-main-run", "kind": "definition", "file": "main.go", "at": { "find": "fzf.Run(options)", "offset": 4 }, "expect": { "file": "src/core.go", "lineContains": "func Run(" } },
+    { "id": "def-other-package", "kind": "definition", "file": "main.go", "at": { "find": "protector.Protect()", "offset": 10 }, "expect": { "file": "src/protector/protector.go", "lineContains": "func Protect(" } },
+    { "id": "def-stdlib", "kind": "definition", "file": "main.go", "at": { "find": "strings.TrimSpace", "offset": 8 }, "feature": "definition (library)", "expect": { "file": "re:/src/strings/strings\\.go$", "lineContains": "func TrimSpace(" } },
+    { "id": "def-module-cache", "kind": "definition", "file": "src/terminal.go", "at": { "find": "uniseg.StringWidth(*opts.Pointer)", "offset": 8 }, "feature": "definition (library)", "expect": { "file": "re:rivo/uniseg@v0\\.4\\.7/", "lineContains": "func StringWidth(" } },
+    { "id": "def-same-package-other-file", "kind": "definition", "file": "src/core.go", "at": { "find": "NewTerminal(opts, eventBox", "offset": 2 }, "expect": { "file": "src/terminal.go", "lineContains": "func NewTerminal(" } },
+    { "id": "def-unexported", "kind": "definition", "file": "src/core.go", "at": { "find": "postProcessOptions(opts)", "offset": 3 }, "expect": { "file": "src/options.go", "lineContains": "func postProcessOptions(" } },
+    { "id": "def-generic", "kind": "definition", "file": "src/core.go", "at": { "find": "util.Constrain(", "offset": 6 }, "expect": { "file": "src/util/util.go", "lineContains": "func Constrain[" } },
+    { "id": "typedef-terminal", "kind": "typeDefinition", "file": "src/core.go", "at": { "find": "terminal, err = NewTerminal", "offset": 2 }, "feature": "definition", "expect": { "file": "src/terminal.go", "lineContains": "type Terminal struct" } },
+    { "id": "impl-renderer", "kind": "implementation", "file": "src/tui/tui.go", "at": { "find": "type Renderer interface", "offset": 6 }, "feature": "definition", "expect": { "files": ["src/tui/light.go", "src/tui/tui.go"] } },
+    { "id": "refs-parseoptions", "kind": "references", "file": "src/options.go", "at": { "find": "func ParseOptions(", "offset": 6 }, "expect": { "files": ["main.go", "src/options.go"], "minCount": 2 } },
+    { "id": "refs-exiterror", "kind": "references", "file": "src/constants.go", "at": { "find": "ExitError ", "offset": 1 }, "expect": { "files": ["main.go", "src/core.go", "src/proxy.go", "src/terminal.go", "src/winpty.go", "src/constants.go"], "minCount": 12 } },
+    { "id": "refs-method", "kind": "references", "file": "src/item.go", "at": { "find": "func (item *Item) TrimLength", "offset": 19 }, "expect": { "files": ["src/result.go", "src/item.go"], "minCount": 3 } },
+    { "id": "refs-generic-func", "kind": "references", "file": "src/util/util.go", "at": { "find": "func Constrain[", "offset": 6 }, "expect": { "files": ["src/core.go", "src/terminal.go", "src/util/util.go"], "minCount": 26 } },
+    { "id": "rename-unexported-func", "kind": "rename", "file": "src/options.go", "at": { "find": "func postProcessOptions(", "offset": 6 }, "newName": "finishOptions", "expect": { "files": ["src/options.go", "src/core.go", "src/options_test.go"], "exactFiles": true, "minEdits": 7 } },
+    { "id": "rename-exported-const", "kind": "rename", "file": "src/constants.go", "at": { "find": "ExitError ", "offset": 1 }, "newName": "ExitFailure", "expect": { "files": ["main.go", "src/constants.go", "src/core.go", "src/proxy.go", "src/terminal.go", "src/winpty.go"], "exactFiles": true } },
+    { "id": "rename-local-var", "kind": "rename", "file": "main.go", "at": { "find": "options, err := fzf.ParseOptions" }, "newName": "opts", "expect": { "files": ["main.go"], "exactFiles": true, "minEdits": 8 } },
+    { "id": "rename-reject-stdlib", "kind": "renameRejected" , "note": "fmt.Println is in GOROOT. A rename must not edit library files.", "file": "main.go", "at": { "find": "fmt.Println(", "offset": 5 }, "feature": "rename (rejected)" },
+    { "id": "rename-reject-keyword", "kind": "renameRejected", "file": "main.go", "at": { "find": "func main()", "offset": 1 }, "feature": "rename (rejected)" },
+    { "id": "hover-func-signature", "kind": "hover", "file": "main.go", "at": { "find": "fzf.ParseOptions", "offset": 6 }, "expect": { "contains": ["ParseOptions(useDefaults bool, args []string) (*fzf.Options, error)"] } },
+    { "id": "hover-library", "kind": "hover", "file": "src/terminal.go", "at": { "find": "uniseg.StringWidth(*opts.Pointer)", "offset": 9 }, "expect": { "contains": ["StringWidth(s string) (width int)"] } },
+    { "id": "sighelp-second-arg", "kind": "signatureHelp", "file": "main.go", "at": { "find": "fzf.ParseOptions(true, ", "offset": 23 }, "expect": { "contains": ["ParseOptions(useDefaults bool, args []string)"] } },
+    { "id": "compl-package-member", "kind": "completion", "file": "main.go", "at": { "find": "protector.Protect()\n", "offset": 20 }, "type": "\tfzf.Pars", "expect": { "labels": ["ParseOptions"] } },
+    { "id": "compl-struct-field", "kind": "completion", "file": "src/core.go", "at": { "find": "defer util.RunAtExitFuncs()" }, "type": "opts.Mul", "expect": { "labels": ["Multi"] } },
+    { "id": "compl-unimported", "kind": "completion", "file": "main.go", "at": { "find": "protector.Protect()\n", "offset": 20 }, "type": "\tfilepath.Jo", "expect": { "labels": ["Join"] } },
+    { "id": "compl-method", "kind": "completion", "file": "src/result.go", "at": { "find": "item.TrimLength()" , "offset": 5 }, "type": "Ind", "expect": { "labels": ["Index"] } },
+    { "id": "docsym-merger", "kind": "documentSymbol", "file": "src/merger.go", "expect": { "names": ["Merger", "EmptyMerger", "NewMerger", "(*Merger).Get"] } },
+    { "id": "wsym-light-renderer", "kind": "workspaceSymbol", "file": "main.go", "query": "NewLightRenderer", "expect": { "name": "NewLightRenderer", "file": "src/tui/light.go" } },
+    { "id": "diag-clean-file", "kind": "diagnostics", "file": "src/core.go", "expect": { "count": 0 } },
+    { "id": "diag-undefined", "kind": "diagnostics", "file": "src/core.go", "edit": { "at": { "find": "defer util.RunAtExitFuncs()" }, "insert": "undefinedThing()\n\t" }, "expect": { "messages": ["undefined: undefinedThing"], "line": 73 } },
+    { "id": "diag-type-mismatch", "kind": "diagnostics", "file": "src/merger.go", "edit": { "at": { "find": "func (mg *Merger) Length() int {\n", "offset": 33 }, "insert": "\tvar _ int = \"x\"\n" }, "expect": { "messages": ["cannot use \"x\""] } },
+    { "id": "diag-other-file-break", "kind": "diagnostics", "file": "src/merger.go", "edit": { "at": { "find": "return mg.count" }, "insert": "mg.noSuchField\n\t" }, "expect": { "messages": ["noSuchField"] } },
+    { "id": "fmt-clean", "kind": "formatting", "file": "src/merger.go", "expect": { "edits": 0 } },
+    { "id": "fmt-bad-indent", "kind": "formatting", "file": "src/merger.go", "edit": { "at": { "find": "func (mg *Merger) Length() int {\n", "offset": 33 }, "insert": "      " }, "expect": { "minEdits": 1 } }
+  ]
+}

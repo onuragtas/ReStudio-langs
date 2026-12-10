@@ -1,0 +1,59 @@
+{
+  "name": "dotnet",
+  "project": "jasontaylordev/CleanArchitecture (13 projects, .slnx, 3.6k lines)",
+  "root": "dotnet-cleanarch",
+  "languageId": "csharp",
+  "command": ["roslyn-language-server", "--stdio", "--logLevel", "Information", "--extensionLogDirectory", "${home}/.restudio-dev/logs/roslyn-quality"],
+  "env": { "NuGetAudit": "false", "DOTNET_CLI_TELEMETRY_OPTOUT": "1" },
+  "afterInit": [{ "method": "solution/open", "params": { "solution": "${rootUri}/CleanArchitecture.slnx" } }],
+  "settings": {
+    "projects": { "dotnet_enable_automatic_restore": true },
+    "csharp|completion": { "dotnet_show_completion_items_from_unimported_namespaces": true }
+  },
+  "ready": { "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "new TodoItem", "offset": 5 } },
+  "readyTimeoutMs": 240000,
+  "settleMs": 60000,
+  "perf": {
+    "completion": {
+      "runs": 10,
+      "points": [
+        { "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "return entity.Id;" }, "type": "_context." },
+        { "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "return entity.Id;" }, "type": "entity." },
+        { "file": "src/Infrastructure/Data/ApplicationDbContextInitialiser.cs", "at": { "find": "await TrySeedAsync();" }, "type": "Str" }
+      ]
+    },
+    "largeFile": { "file": "src/Infrastructure/Data/ApplicationDbContextInitialiser.cs", "errorAt": { "find": "await TrySeedAsync();" }, "errorInsert": "int broken = \"x\"; " }
+  },
+  "cases": [
+    { "id": "def-interface", "kind": "definition", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "IApplicationDbContext _context", "offset": 2 }, "expect": { "file": "src/Application/Common/Interfaces/IApplicationDbContext.cs", "lineContains": "public interface IApplicationDbContext" } },
+    { "id": "def-other-project", "kind": "definition", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "new TodoItem", "offset": 5 }, "expect": { "file": "src/Domain/Entities/TodoItem.cs", "lineContains": "public class TodoItem" } },
+    { "id": "def-property", "kind": "definition", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "request.ListId", "offset": 9 }, "expect": { "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "lineContains": "public int ListId { get; init; }" } },
+    { "id": "def-base-class-method", "kind": "definition", "file": "src/Domain/Entities/TodoItem.cs", "at": { "find": "AddDomainEvent(new", "offset": 3 }, "expect": { "file": "src/Domain/Common/BaseEntity.cs", "lineContains": "public void AddDomainEvent(" } },
+    { "id": "def-nuget", "kind": "definition", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "IRequest<int>", "offset": 2 }, "feature": "definition (library)", "expect": { "file": "re:IRequest", "lineContains": "interface IRequest" } },
+    { "id": "def-bcl", "kind": "definition", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "CancellationToken cancellationToken", "offset": 3 }, "feature": "definition (library)", "expect": { "file": "re:CancellationToken", "lineContains": "struct CancellationToken" } },
+    { "id": "impl-dbcontext", "kind": "implementation", "file": "src/Application/Common/Interfaces/IApplicationDbContext.cs", "at": { "find": "interface IApplicationDbContext", "offset": 12 }, "feature": "definition", "expect": { "file": "src/Infrastructure/Data/ApplicationDbContext.cs", "lineContains": "class ApplicationDbContext" } },
+    { "id": "refs-dbcontext-interface", "kind": "references", "file": "src/Application/Common/Interfaces/IApplicationDbContext.cs", "at": { "find": "interface IApplicationDbContext", "offset": 12 }, "expect": { "files": ["src/Infrastructure/DependencyInjection.cs", "src/Infrastructure/Data/ApplicationDbContext.cs", "src/Application/TodoLists/Queries/GetTodos/GetTodos.cs", "tests/Application.UnitTests/Common/Mappings/MappingTests.cs"], "minCount": 22 } },
+    { "id": "refs-event", "kind": "references", "file": "src/Domain/Events/TodoItemCompletedEvent.cs", "at": { "find": "class TodoItemCompletedEvent", "offset": 8 }, "expect": { "files": ["src/Domain/Entities/TodoItem.cs", "src/Application/TodoItems/EventHandlers/LogTodoItemCompleted.cs"], "minCount": 4 } },
+    { "id": "refs-enum-in-tests", "kind": "references", "file": "src/Domain/Enums/PriorityLevel.cs", "at": { "find": "enum PriorityLevel", "offset": 6 }, "expect": { "files": ["src/Domain/Entities/TodoItem.cs", "src/Application/TodoLists/Queries/GetTodos/GetTodos.cs", "tests/Application.FunctionalTests/TodoItems/Commands/UpdateTodoItemDetailTests.cs"] } },
+    { "id": "rename-class", "kind": "rename", "file": "src/Domain/Events/TodoItemCompletedEvent.cs", "at": { "find": "class TodoItemCompletedEvent", "offset": 8 }, "newName": "TodoItemDoneEvent", "expect": { "files": ["src/Domain/Events/TodoItemCompletedEvent.cs", "src/Domain/Entities/TodoItem.cs", "src/Application/TodoItems/EventHandlers/LogTodoItemCompleted.cs"], "exactFiles": true, "minEdits": 4 } },
+    { "id": "rename-property-with-tests", "kind": "rename", "file": "src/Domain/Entities/TodoItem.cs", "at": { "find": "string? Note", "offset": 9 }, "newName": "Remark", "expect": { "files": ["src/Domain/Entities/TodoItem.cs", "src/Application/TodoItems/Commands/UpdateTodoItemDetail/UpdateTodoItemDetail.cs", "tests/Application.FunctionalTests/TodoItems/Commands/UpdateTodoItemDetailTests.cs"], "exactFiles": true } },
+    { "id": "rename-local", "kind": "rename", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "var entity", "offset": 5 }, "newName": "item", "expect": { "files": ["src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs"], "exactFiles": true, "edits": 3 } },
+    { "id": "rename-reject-bcl", "kind": "renameRejected", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "Task<int> Handle", "offset": 1 }, "feature": "rename (rejected)" },
+    { "id": "rename-reject-keyword", "kind": "renameRejected", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "public class", "offset": 1 }, "feature": "rename (rejected)" },
+    { "id": "hover-class", "kind": "hover", "file": "src/Application/Common/Interfaces/IApplicationDbContext.cs", "at": { "find": "DbSet<TodoItem>", "offset": 7 }, "expect": { "contains": ["CleanArchitecture.Domain.Entities.TodoItem"] } },
+    { "id": "hover-method", "kind": "hover", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "SaveChangesAsync(cancellationToken)", "offset": 3 }, "expect": { "contains": ["SaveChangesAsync(CancellationToken cancellationToken)"] } },
+    { "id": "sighelp-method", "kind": "signatureHelp", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "SaveChangesAsync(cancellationToken)", "offset": 17 }, "expect": { "contains": ["SaveChangesAsync(CancellationToken cancellationToken)"] } },
+    { "id": "compl-member", "kind": "completion", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "return entity.Id;" }, "type": "_context.", "expect": { "labels": ["TodoItems", "TodoLists", "SaveChangesAsync"] } },
+    { "id": "compl-other-project-type", "kind": "completion", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "return entity.Id;" }, "type": "entity.", "expect": { "labels": ["Done", "Title", "Priority", "AddDomainEvent"] } },
+    { "id": "compl-unimported", "kind": "completion", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "at": { "find": "return entity.Id;" }, "type": "StringBuil", "expect": { "labels": ["StringBuilder"] } },
+    { "id": "docsym-entity", "kind": "documentSymbol", "file": "src/Domain/Entities/TodoItem.cs", "expect": { "names": ["TodoItem", "ListId", "Done", "Priority"] } },
+    { "id": "wsym-initialiser", "kind": "workspaceSymbol", "file": "src/Domain/Entities/TodoItem.cs", "query": "ApplicationDbContextInitialiser", "expect": { "name": "ApplicationDbContextInitialiser", "file": "src/Infrastructure/Data/ApplicationDbContextInitialiser.cs" } },
+    { "id": "diag-clean-file", "kind": "diagnostics", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "expect": { "count": 0 } },
+    { "id": "diag-clean-other-project", "kind": "diagnostics", "file": "src/Infrastructure/Data/ApplicationDbContextInitialiser.cs", "expect": { "count": 0 } },
+    { "id": "diag-type-mismatch", "kind": "diagnostics", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "edit": { "at": { "find": "return entity.Id;" }, "insert": "int broken = \"x\"; " }, "expect": { "codes": ["CS0029"] } },
+    { "id": "diag-undefined", "kind": "diagnostics", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "edit": { "at": { "find": "return entity.Id;" }, "insert": "UndefinedCall(); " }, "expect": { "codes": ["CS0103"] } },
+    { "id": "diag-missing-member-other-project", "kind": "diagnostics", "file": "src/Application/TodoItems/Commands/CreateTodoItem/CreateTodoItem.cs", "edit": { "at": { "find": "return entity.Id;" }, "insert": "entity.NoSuchMember = 1; " }, "expect": { "codes": ["CS1061"] } },
+    { "id": "fmt-clean", "kind": "formatting", "file": "src/Domain/Entities/TodoItem.cs", "expect": { "edits": 0 } },
+    { "id": "fmt-bad-indent", "kind": "formatting", "file": "src/Domain/Entities/TodoItem.cs", "edit": { "at": { "find": "public int ListId" }, "insert": "      " }, "expect": { "minEdits": 1 } }
+  ]
+}

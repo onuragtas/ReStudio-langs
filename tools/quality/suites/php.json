@@ -1,0 +1,55 @@
+{
+  "name": "php",
+  "project": "laravelio/laravel.io (Laravel 13 app, 205 files in app/, 9.2k lines)",
+  "root": "php-laravelio",
+  "languageId": "php",
+  "command": ["php", "${home}/.restudio-dev/tools/phpactor/2026.10.07.0/phpactor.phar", "language-server"],
+  "ready": { "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "CreateThread::fromRequest", "offset": 2 } },
+  "readyTimeoutMs": 240000,
+  "settleMs": 120000,
+  "perf": {
+    "completion": {
+      "runs": 10,
+      "points": [
+        { "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "$this->authorize(ThreadPolicy::UPDATE, $thread);\n\n        $selectedTags" , "offset": 54 }, "type": "$thread->" },
+        { "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "$this->authorize(ThreadPolicy::UPDATE, $thread);\n\n        $selectedTags" , "offset": 54 }, "type": "Str::" },
+        { "file": "app/Models/User.php", "at": { "find": "public function hasTooManyThreadsToday(): bool\n    {\n", "offset": 54 }, "type": "        $this->" }
+      ]
+    },
+    "largeFile": { "file": "vendor/laravel/framework/src/Illuminate/Database/Eloquent/Builder.php", "errorAt": { "find": "    public function make(array $attributes = [])\n    {\n", "offset": 52 }, "errorInsert": "        $x = ;\n" }
+  },
+  "cases": [
+    { "id": "def-static-method", "kind": "definition", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "CreateThread::fromRequest", "offset": 16 }, "expect": { "file": "app/Jobs/CreateThread.php", "lineContains": "public static function fromRequest(" } },
+    { "id": "def-class", "kind": "definition", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "CreateThread::fromRequest", "offset": 2 }, "expect": { "file": "app/Jobs/CreateThread.php", "lineContains": "final class CreateThread" } },
+    { "id": "def-model-static", "kind": "definition", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "Thread::feedPaginated", "offset": 10 }, "expect": { "file": "app/Models/Thread.php", "lineContains": "public static function feedPaginated(" } },
+    { "id": "def-trait-method", "kind": "definition", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "$this->getFilter()", "offset": 8 }, "expect": { "file": "app/Concerns/UsesFilters.php", "lineContains": "public function getFilter(" } },
+    { "id": "def-autoload-files-helper", "kind": "definition", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "canonical('forum'", "offset": 2 }, "note": "canonical() is in resources/helpers.php, which composer.json loads with autoload.files.", "expect": { "file": "resources/helpers.php", "lineContains": "function canonical(" } },
+    { "id": "def-vendor", "kind": "definition", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "Str::uuid()", "offset": 6 }, "feature": "definition (library)", "expect": { "file": "vendor/laravel/framework/src/Illuminate/Support/Str.php", "lineContains": "public static function uuid()" } },
+    { "id": "def-type-hint", "kind": "definition", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "store(ThreadRequest", "offset": 8 }, "expect": { "file": "app/Http/Requests/ThreadRequest.php", "lineContains": "class ThreadRequest" } },
+    { "id": "def-method-on-typed-var", "kind": "definition", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "$thread->isLocked()", "offset": 10 }, "expect": { "file": "re:app/(Models/Thread|Concerns/\\w+)\\.php", "lineContains": "function isLocked(" } },
+    { "id": "def-facade-user", "kind": "definition", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "Auth::user()->hasTooManyThreadsToday()", "offset": 15 }, "note": "Auth::user() returns Authenticatable. Only a Laravel-aware server knows that it is App\\Models\\User.", "expect": { "file": "app/Models/User.php", "lineContains": "public function hasTooManyThreadsToday(" } },
+    { "id": "impl-interface", "kind": "implementation", "file": "app/Contracts/ReplyAble.php", "at": { "find": "interface ReplyAble", "offset": 11 }, "feature": "definition", "expect": { "files": ["app/Models/Thread.php"] } },
+    { "id": "refs-job-class", "kind": "references", "file": "app/Jobs/CreateThread.php", "at": { "find": "final class CreateThread", "offset": 13 }, "expect": { "files": ["app/Http/Controllers/Forum/ThreadsController.php", "tests/Integration/Jobs/CreateThreadTest.php", "tests/Feature/SubscriptionsTest.php"] } },
+    { "id": "refs-trait", "kind": "references", "file": "app/Concerns/UsesFilters.php", "at": { "find": "trait UsesFilters", "offset": 7 }, "expect": { "files": ["app/Http/Controllers/Articles/ArticlesController.php", "app/Http/Controllers/Forum/ThreadsController.php", "app/Http/Controllers/Forum/TagsController.php"] } },
+    { "id": "refs-method-via-facade", "kind": "references", "file": "app/Models/User.php", "at": { "find": "function hasTooManyThreadsToday", "offset": 10 }, "note": "The calls go through Auth::user().", "expect": { "files": ["app/Http/Controllers/Forum/ThreadsController.php"] } },
+    { "id": "rename-job-class", "kind": "rename", "file": "app/Jobs/CreateThread.php", "at": { "find": "final class CreateThread", "offset": 13 }, "newName": "StartThread", "expect": { "files": ["app/Jobs/CreateThread.php", "app/Http/Controllers/Forum/ThreadsController.php", "tests/Integration/Jobs/CreateThreadTest.php", "tests/Integration/Jobs/ModerateForumContentTest.php", "tests/Feature/SubscriptionsTest.php"] } },
+    { "id": "rename-method-used-in-blade", "kind": "rename", "file": "app/Models/Thread.php", "at": { "find": "public function isSolved()", "offset": 17 }, "newName": "hasSolution", "note": "Blade templates call isSolved(). A rename that leaves them breaks the views.", "expect": { "files": ["app/Models/Thread.php", "resources/views/forum/threads/show.blade.php", "resources/views/components/threads/overview-summary.blade.php"] } },
+    { "id": "rename-local-var", "kind": "rename", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "$selectedTags = old(", "offset": 1 }, "newName": "chosenTags", "expect": { "files": ["app/Http/Controllers/Forum/ThreadsController.php"], "exactFiles": true, "edits": 2 } },
+    { "id": "rename-private-const", "kind": "rename", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "const PER_PAGE", "offset": 7 }, "newName": "PAGE_SIZE", "expect": { "files": ["app/Http/Controllers/Forum/ThreadsController.php"], "exactFiles": true, "edits": 5 } },
+    { "id": "rename-reject-vendor-method", "kind": "renameRejected", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "Str::uuid()", "offset": 6 }, "feature": "rename (rejected)", "note": "Str::uuid is in vendor/. A rename must not edit Composer packages." },
+    { "id": "rename-reject-keyword", "kind": "renameRejected", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "return redirect()->route('forum');", "offset": 2 }, "feature": "rename (rejected)" },
+    { "id": "hover-method", "kind": "hover", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "Thread::feedPaginated", "offset": 10 }, "expect": { "contains": ["feedPaginated(int $perPage"] } },
+    { "id": "hover-vendor-class", "kind": "hover", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "use Illuminate\\Http\\RedirectResponse;", "offset": 22 }, "expect": { "contains": ["RedirectResponse"] } },
+    { "id": "sighelp-method", "kind": "signatureHelp", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "CreateThread::fromRequest($request, ", "offset": 36 }, "expect": { "contains": ["ThreadRequest $request", "UuidInterface $uuid"] } },
+    { "id": "compl-model-method", "kind": "completion", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "$this->authorize(ThreadPolicy::UPDATE, $thread);\n\n        $selectedTags", "offset": 54 }, "type": "$thread->isSol", "expect": { "labels": ["isSolved"] } },
+    { "id": "compl-static-vendor", "kind": "completion", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "$this->authorize(ThreadPolicy::UPDATE, $thread);\n\n        $selectedTags", "offset": 54 }, "type": "Str::sl", "expect": { "labels": ["slug"] } },
+    { "id": "compl-class-unimported", "kind": "completion", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "$this->authorize(ThreadPolicy::UPDATE, $thread);\n\n        $selectedTags", "offset": 54 }, "type": "new ArticleRequ", "expect": { "labels": ["ArticleRequest"] } },
+    { "id": "compl-trait-method", "kind": "completion", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": { "find": "$this->authorize(ThreadPolicy::UPDATE, $thread);\n\n        $selectedTags", "offset": 54 }, "type": "$this->getF", "expect": { "labels": ["getFilter"] } },
+    { "id": "docsym-model", "kind": "documentSymbol", "file": "app/Models/Thread.php", "expect": { "names": ["Thread", "feedPaginated", "isSolved", "markSolution"] } },
+    { "id": "wsym-class", "kind": "workspaceSymbol", "file": "app/Models/Thread.php", "query": "MarkThreadSolution", "expect": { "name": "App\\Jobs\\MarkThreadSolution", "file": "app/Jobs/MarkThreadSolution.php" } },
+    { "id": "diag-clean-controller", "kind": "diagnostics", "file": "app/Http/Controllers/Forum/ThreadsController.php", "timeoutMs": 30000, "expect": { "count": 0 } },
+    { "id": "diag-clean-model", "kind": "diagnostics", "file": "app/Models/Thread.php", "timeoutMs": 60000, "expect": { "count": 0 } },
+    { "id": "diag-syntax-error", "kind": "diagnostics", "file": "app/Http/Controllers/Forum/ThreadsController.php", "timeoutMs": 30000, "edit": { "at": { "find": "$tags = Tag::all();" }, "insert": "$x = ;\n        " }, "expect": { "minCount": 1 } },
+    { "id": "diag-undefined-class", "kind": "diagnostics", "file": "app/Http/Controllers/Forum/ThreadsController.php", "timeoutMs": 30000, "edit": { "at": { "find": "$tags = Tag::all();" }, "insert": "new NoSuchClassAnywhere();\n        " }, "expect": { "messages": ["NoSuchClassAnywhere"] } }
+  ]
+}
