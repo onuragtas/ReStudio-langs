@@ -21,7 +21,7 @@ object GoLaunches {
   fun create(file: VirtualFile, entryPoint: EntryPoint): Pair<String, DapLaunch> {
     val packageDir = file.parent.path
     val moduleRoot = moduleRoot(file)?.path ?: packageDir
-    val dlv = ToolInstaller.findOrOffer(null, GoTools.DLV)?.toString() ?: "dlv"
+    val dlv = ToolInstaller.findOrInstall(null, GoTools.DLV)?.toString() ?: "dlv"
     val environment = mapOf("PATH" to ToolLocator.childPath())
     return when (entryPoint.kind) {
       EntryPoint.Kind.MAIN -> GoBundle.message("run.configuration.main", file.parent.name) to application(
@@ -66,7 +66,7 @@ object GoLaunches {
     arguments: List<String>,
     environment: Map<String, String>,
   ): DapLaunch {
-    val dlv = ToolInstaller.findOrOffer(null, GoTools.DLV)?.toString() ?: "dlv"
+    val dlv = ToolInstaller.findOrInstall(null, GoTools.DLV)?.toString() ?: "dlv"
     val launch = mutableListOf<Pair<String, Any>>(
       "type" to "go",
       "name" to name,

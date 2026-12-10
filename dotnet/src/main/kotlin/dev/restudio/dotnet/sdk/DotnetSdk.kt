@@ -39,10 +39,10 @@ object DotnetSdk {
   }
 
   /**
-   * Finds netcoredbg as [ToolLocator] does. When the pinned version is missing, it offers to install it.
+   * Finds netcoredbg as [ToolLocator] does. When the pinned version is missing, the install starts in the background.
    *
    * [project] is the project for the notification. With `null`, the notification goes to the active window.
    */
-  fun netcoredbg(project: Project? = null): Path? = ToolInstaller.findOrOffer(project, DotnetTools.NETCOREDBG)
+  fun netcoredbg(project: Project? = null): Path? = ToolInstaller.findOrInstall(project, DotnetTools.NETCOREDBG)
 
 }

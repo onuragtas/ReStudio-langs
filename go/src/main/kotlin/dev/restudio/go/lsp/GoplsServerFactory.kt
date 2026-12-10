@@ -13,7 +13,7 @@ import dev.restudio.go.sdk.GoTools
 /** Starts gopls for the project. gopls reads `go.mod` and `go.work` by itself. */
 class GoplsServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider {
-    val gopls = ManagedServers.find(project, GoTools.GOPLS, SERVER_ID)?.toString() ?: GoTools.GOPLS.executable
+    val gopls = ManagedServers.require(project, GoTools.GOPLS, SERVER_ID).toString()
     val commandLine = GeneralCommandLine(gopls)
       .withEnvironment("PATH", ToolLocator.childPath())
     project.basePath?.let { commandLine.withWorkingDirectory(java.nio.file.Path.of(it)) }

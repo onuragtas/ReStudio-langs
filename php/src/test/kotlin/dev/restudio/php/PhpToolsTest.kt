@@ -1,6 +1,7 @@
 package dev.restudio.php
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.restudio.core.sdk.Platform
 import dev.restudio.core.sdk.SdkTools
 import dev.restudio.core.sdk.ToolRegistry
 import dev.restudio.core.sdk.install.InstallRecipe
@@ -14,11 +15,13 @@ class PhpToolsTest : BasePlatformTestCase() {
     assertSame(PhpTools.PHP_RUNTIME, ToolRegistry.find("php-runtime"))
   }
 
-  fun `test the static PHP comes as a pinned archive`() {
-    val recipe = PhpTools.PHP_RUNTIME.recipe as InstallRecipe.Download
-    assertEquals(InstallRecipe.Archive.TAR, recipe.archive)
-    assertEquals("php", recipe.executable)
-    assertTrue(recipe.url.endsWith("/php-${recipe.version}-cli-macos-aarch64.tar.gz"))
+  fun `test the static PHP comes as a pinned archive for each platform`() {
+    assertEquals(Platform.entries.toSet(), PhpTools.PHP_RUNTIME_DOWNLOADS.keys)
+    PhpTools.PHP_RUNTIME_DOWNLOADS.values.forEach { recipe ->
+      assertEquals(InstallRecipe.Archive.TAR, recipe.archive)
+      assertEquals("php", recipe.executable)
+    }
+    assertTrue(PhpTools.PHP_RUNTIME_DOWNLOADS.getValue(Platform.MAC_ARM64).url.endsWith("-cli-macos-aarch64.tar.gz"))
   }
 
   fun `test the given PHP runs the Phpactor PHAR`() {

@@ -14,6 +14,7 @@ import java.nio.file.Path
  * [preferred] gives paths that win over the PATH, for example `$FLUTTER_ROOT/bin/flutter`.
  * [fallbacks] gives paths that [ToolLocator] tries after the PATH.
  * [recipe] tells [dev.restudio.core.sdk.install.ToolInstaller] how to install the pinned version.
+ * [providedBy] is the tool whose install also installs this tool. For example, the Node.js archive contains npm.
  */
 class Tool(
   val id: String,
@@ -22,6 +23,7 @@ class Tool(
   val preferred: () -> List<Path> = { emptyList() },
   val fallbacks: () -> List<Path> = { emptyList() },
   val recipe: InstallRecipe? = null,
+  val providedBy: Tool? = null,
 )
 
 /**

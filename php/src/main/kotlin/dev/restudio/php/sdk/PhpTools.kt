@@ -1,5 +1,6 @@
 package dev.restudio.php.sdk
 
+import dev.restudio.core.sdk.Platform
 import dev.restudio.core.sdk.Tool
 import dev.restudio.core.sdk.ToolProvider
 import dev.restudio.core.sdk.install.InstallRecipe
@@ -12,12 +13,22 @@ import dev.restudio.php.PhpBundle
  * [PHP_RUNTIME] runs Phpactor when this computer has no `php`, for example when PHP runs only in Docker.
  */
 object PhpTools {
+  private const val PHP_RUNTIME_VERSION = "8.5.8"
+
+  /** The static PHP archives of static-php-cli. The archive has `php` at the root. */
+  val PHP_RUNTIME_DOWNLOADS: Map<Platform, InstallRecipe.Download> = mapOf(
+    Platform.MAC_ARM64 to phpRuntime("macos-aarch64", "cba9bd8b38b51ef2c7cebf02af689e4481bbd07f65edc0b63d3a43b04e0c9db7"),
+    Platform.MAC_X64 to phpRuntime("macos-x86_64", "05751000c6643f82e8377ed19d55bc159f84bbed46ace1fcc6f62be9866c787c"),
+    Platform.LINUX_ARM64 to phpRuntime("linux-aarch64", "af995ef6b3187b39932a00714dfb97e44bfa40a9243c4c29f61f19d583950753"),
+    Platform.LINUX_X64 to phpRuntime("linux-x86_64", "517a18e0f0874de35669fe134eb3c52508e128a6d1da5bf890760cb800ada410"),
+  )
+
   val PHPACTOR: Tool = Tool(
     "phpactor",
     PhpBundle.message("tool.phpactor"),
     recipe = InstallRecipe.Download(
       url = "https://github.com/phpactor/phpactor/releases/download/2026.10.07.0/phpactor.phar",
-      sha256 = "b28bf6166e016d539fc2f2aec18ef918b12590e436a6f1ccbdf30b5bbdbdb16b",
+      checksum = "b28bf6166e016d539fc2f2aec18ef918b12590e436a6f1ccbdf30b5bbdbdb16b",
       version = "2026.10.07.0",
     ),
   )
@@ -30,19 +41,21 @@ object PhpTools {
     "php-runtime",
     PhpBundle.message("tool.php.runtime"),
     executable = "php",
-    recipe = InstallRecipe.Download(
-      url = "https://dl.static-php.dev/static-php-cli/common/php-8.5.8-cli-macos-aarch64.tar.gz",
-      sha256 = "cba9bd8b38b51ef2c7cebf02af689e4481bbd07f65edc0b63d3a43b04e0c9db7",
-      version = "8.5.8",
-      executable = "php",
-      archive = InstallRecipe.Archive.TAR,
-    ),
+    recipe = InstallRecipe.forCurrentPlatform(PHP_RUNTIME_DOWNLOADS),
   )
 
   val INTELEPHENSE: Tool = Tool(
     "intelephense",
     PhpBundle.message("tool.intelephense"),
     recipe = InstallRecipe.Npm("intelephense", "1.18.5", "intelephense"),
+  )
+
+  private fun phpRuntime(name: String, checksum: String) = InstallRecipe.Download(
+    url = "https://dl.static-php.dev/static-php-cli/common/php-$PHP_RUNTIME_VERSION-cli-$name.tar.gz",
+    checksum = checksum,
+    version = PHP_RUNTIME_VERSION,
+    executable = "php",
+    archive = InstallRecipe.Archive.TAR,
   )
 }
 

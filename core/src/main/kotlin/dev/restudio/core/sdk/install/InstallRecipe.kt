@@ -1,5 +1,7 @@
 package dev.restudio.core.sdk.install
 
+import dev.restudio.core.sdk.Platform
+
 /**
  * Tells [ToolInstaller] how to install one pinned version of a tool into `~/.restudio-dev/tools/<tool id>/<version>/`.
  *
@@ -51,14 +53,14 @@ sealed interface InstallRecipe {
   }
 
   /**
-   * Downloads [url] into the version directory and checks the SHA-256 of the file.
+   * Downloads [url] into the version directory and checks the checksum of the file.
    *
    * When [archive] is not [Archive.NONE], it unpacks the file and removes it.
    */
   data class Download(
     val url: String,
-    /** The SHA-256 of the downloaded file, as hexadecimal digits. */
-    val sha256: String,
+    /** The SHA-256 or the SHA-512 of the downloaded file, as hexadecimal digits. The length selects the algorithm. */
+    val checksum: String,
     override val version: String,
     val fileName: String = url.substringAfterLast('/'),
     override val executable: String = fileName,
@@ -68,4 +70,13 @@ sealed interface InstallRecipe {
   }
 
   enum class Archive { NONE, ZIP, TAR }
+
+  companion object {
+    /**
+     * Returns the recipe for [Platform.CURRENT] from [recipes].
+     *
+     * The result is `null` when this computer has no recipe. Then the tool has no install.
+     */
+    fun <T : InstallRecipe> forCurrentPlatform(recipes: Map<Platform, T>): T? = Platform.CURRENT?.let { recipes[it] }
+  }
 }

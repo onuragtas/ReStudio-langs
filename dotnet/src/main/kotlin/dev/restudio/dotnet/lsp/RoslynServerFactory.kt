@@ -21,8 +21,8 @@ import java.nio.file.Path
 /**
  * Starts the C# language server.
  *
- * The default is Roslyn LS, the C# language server of Microsoft. When it is missing, the user gets an offer to install
- * the pinned version ([DotnetTools.ROSLYN]). When only csharp-ls is installed, or when the user selects it in the
+ * The default is Roslyn LS, the C# language server of Microsoft. When it is missing, the IDE installs the pinned
+ * version ([DotnetTools.ROSLYN]) and starts the server after the install. A missing .NET SDK installs first. When only csharp-ls is installed, or when the user selects it in the
  * settings, the factory starts csharp-ls.
  * csharp-ls loads the solution from `--solution` and needs no `solution/open` notification (LSP probe, case csharp-ls).
  */
@@ -31,7 +31,7 @@ class RoslynServerFactory : LanguageServerFactory {
     val commandLine = when (selectedServer()) {
       CSharpServer.CSHARP_LS -> csharpLsCommandLine(project)
       else -> {
-        val server = ManagedServers.find(project, DotnetTools.ROSLYN, SERVER_ID) ?: Path.of(DotnetTools.ROSLYN.executable)
+        val server = ManagedServers.require(project, DotnetTools.ROSLYN, SERVER_ID)
         val logDirectory = Path.of(PathManager.getLogPath(), "roslyn")
         GeneralCommandLine(server.toString(), "--stdio", "--logLevel", "Information", "--extensionLogDirectory", logDirectory.toString())
       }
@@ -49,7 +49,7 @@ class RoslynServerFactory : LanguageServerFactory {
   override fun createClientFeatures(): LSPClientFeatures = TracingClientFeatures()
 
   private fun csharpLsCommandLine(project: Project): GeneralCommandLine {
-    val server = ManagedServers.find(project, DotnetTools.CSHARP_LS, SERVER_ID) ?: Path.of(DotnetTools.CSHARP_LS.executable)
+    val server = ManagedServers.require(project, DotnetTools.CSHARP_LS, SERVER_ID)
     val commandLine = GeneralCommandLine(server.toString())
     val solution = project.basePath?.let { RoslynWorkspace.find(Path.of(it)) } as? RoslynWorkspace.Solution
     if (solution != null) commandLine.addParameters("--solution", solution.file.fileName.toString())

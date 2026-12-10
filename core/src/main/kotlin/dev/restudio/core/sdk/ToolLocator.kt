@@ -60,13 +60,14 @@ object ToolLocator {
   }
 
   /**
-   * Returns the PATH value for a child process: the IDE PATH plus the usual install directories.
+   * Returns the PATH value for a child process: the IDE PATH, the managed SDKs and the usual install directories.
    *
-   * gopls needs this to find `go` when the IDE starts from the Dock.
+   * gopls needs this to find `go` when the IDE starts from the Dock. A server from npm needs it to find `node`.
+   * The managed SDKs are the [SdkTools] that [ToolInstaller] installs.
    */
   fun childPath(): String {
-    val current = pathDirectories()
-    return (current + extraDirectories.filter { it !in current }).joinToString(File.pathSeparator)
+    val managed = SdkTools.ALL.mapNotNull { tool -> tool.recipe?.let { ToolInstaller.installedPath(tool, it) }?.parent }
+    return (pathDirectories() + managed + extraDirectories).distinct().joinToString(File.pathSeparator)
   }
 
   /** Returns the version directories of [toolId] under [TOOLS_DIRECTORY], the newest first. */

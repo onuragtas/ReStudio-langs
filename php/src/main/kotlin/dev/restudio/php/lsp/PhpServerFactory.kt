@@ -19,18 +19,18 @@ import java.nio.file.Path
  * Starts the PHP language server that [PhpSettings] selects.
  *
  * Phpactor is the default. It is MIT-licensed and reads `composer.json` by itself. It needs PHP on this computer.
- * When it is missing, the user gets an offer to install the pinned PHAR ([PhpTools.PHPACTOR]).
- * When this computer has no `php`, for example because PHP runs only in Docker, the user gets an offer to install
+ * When it is missing, the IDE installs the pinned PHAR ([PhpTools.PHPACTOR]).
+ * When this computer has no `php`, for example because PHP runs only in Docker, the IDE installs
  * a static PHP build only for Phpactor ([PhpTools.PHP_RUNTIME]).
  * When the project settings name a Docker container, Phpactor runs in that container instead ([PhpDocker]).
- * Intelephense needs only Node.js. When it is missing, the user gets an offer to install it ([PhpTools.INTELEPHENSE]).
+ * Intelephense needs only Node.js. When it is missing, the IDE installs it ([PhpTools.INTELEPHENSE]), and Node.js before it.
  */
 class PhpServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider {
     val command = when (PhpSettings.getInstance().languageServer) {
       PhpLanguageServer.PHPACTOR -> phpactor(project)
       PhpLanguageServer.INTELEPHENSE ->
-        listOf(ManagedServers.find(project, PhpTools.INTELEPHENSE, SERVER_ID)?.toString() ?: PhpTools.INTELEPHENSE.executable, "--stdio")
+        listOf(ManagedServers.require(project, PhpTools.INTELEPHENSE, SERVER_ID).toString(), "--stdio")
     }
     val commandLine = GeneralCommandLine(command).withEnvironment(PhpSdk.environment())
     project.basePath?.let { commandLine.withWorkingDirectory(Path.of(it)) }
@@ -41,12 +41,12 @@ class PhpServerFactory : LanguageServerFactory {
 
   /**
    * The Phpactor command. Without `php` on this computer, [PhpTools.PHP_RUNTIME] runs the PHAR.
-   * Each missing part gives its own install offer, and each install restarts the server.
+   * Each missing part installs on its own, and each install restarts the server.
    */
   private fun phpactor(project: Project): List<String> {
     PhpDocker.target(project)?.let { target -> return dockerPhpactor(project, target) }
-    val php = PhpSdk.php() ?: ManagedServers.find(project, PhpTools.PHP_RUNTIME, SERVER_ID)
-    return PhpSdk.phpactorCommand(ManagedServers.find(project, PhpTools.PHPACTOR, SERVER_ID), php) + "language-server"
+    val php = PhpSdk.php() ?: ManagedServers.require(project, PhpTools.PHP_RUNTIME, SERVER_ID)
+    return PhpSdk.phpactorCommand(ManagedServers.require(project, PhpTools.PHPACTOR, SERVER_ID), php) + "language-server"
   }
 
   /**

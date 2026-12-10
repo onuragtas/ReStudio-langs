@@ -16,8 +16,10 @@ import com.intellij.util.io.HttpRequests
 import dev.restudio.core.CoreBundle
 import dev.restudio.core.sdk.Tool
 import dev.restudio.core.sdk.ToolLocator
+import dev.restudio.core.sdk.ToolRegistry
 import dev.restudio.core.sdk.ToolSettings
 import org.jetbrains.annotations.Nls
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.DigestInputStream
@@ -28,8 +30,10 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Installs the pinned version of a [Tool] from its [InstallRecipe].
  *
- * The install runs in a background task with a progress indicator. It never updates a tool by itself.
- * A new pinned version installs only when the user clicks "Install", in a notification or on the settings page.
+ * The install runs in a background task with a progress indicator. A missing tool installs without a question.
+ * When the install needs another tool, for example `dotnet` for a .NET tool, that tool installs first.
+ * The installer never updates a tool by itself. A new pinned version of an installed tool installs only when the user
+ * clicks "Install", in a notification or on the settings page.
  */
 object ToolInstaller {
   /** The marker file in a version directory while an install runs. [ToolLocator] skips such a directory. */
@@ -38,6 +42,7 @@ object ToolInstaller {
 
   private val running = ConcurrentHashMap.newKeySet<String>()
   private val offered = ConcurrentHashMap.newKeySet<String>()
+  private val locks = ConcurrentHashMap<String, Any>()
 
   /** Returns the version directory of [recipe]: `~/.restudio-dev/tools/<tool id>/<version>`. */
   fun versionDirectory(tool: Tool, recipe: InstallRecipe): Path = ToolLocator.TOOLS_DIRECTORY.resolve(tool.id).resolve(recipe.version)
@@ -53,25 +58,41 @@ object ToolInstaller {
   fun isInstalling(versionDirectory: Path): Boolean = Files.exists(versionDirectory.resolve(INSTALLING_MARKER))
 
   /**
+   * Returns the tool that installs [tool]: the tool itself when it has a recipe, else [Tool.providedBy].
+   *
+   * The result is `null` when this computer has no install for the tool.
+   */
+  fun installerOf(tool: Tool): Tool? = when {
+    tool.recipe != null -> tool
+    tool.providedBy?.recipe != null -> tool.providedBy
+    else -> null
+  }
+
+  /**
    * Returns the path of [tool], as [ToolLocator.find] does.
    *
-   * When the tool has a recipe and the pinned version is missing, it also shows a notification with an "Install" action.
-   * It shows the notification one time for each tool in an IDE session. [onInstalled] runs after a successful install.
-   * The user override and a tool on the PATH stop the notification. An older managed version gives an update notification.
+   * When the tool is missing and has an install, the install starts in the background without a question.
+   * A missing tool without an install gives a notification one time for each tool in an IDE session.
+   * [onInstalled] runs after a successful install. Until then, the function returns `null`.
+   * The user override and a tool on the PATH stop the install.
+   * An older managed version gives a notification with an "Install" action. It shows one time for each tool in an IDE session.
    */
-  fun findOrOffer(project: Project?, tool: Tool, onInstalled: (Path) -> Unit = {}): Path? {
+  fun findOrInstall(project: Project?, tool: Tool, onInstalled: (Path) -> Unit = {}): Path? {
     val found = ToolLocator.find(tool)
+    if (found == null) {
+      if (installerOf(tool) != null) install(project, tool, onInstalled)
+      else if (offered.add(tool.id)) notify(project, CoreBundle.message("tool.missing", tool.displayName), NotificationType.WARNING)
+      return null
+    }
     val recipe = tool.recipe ?: return found
-    if (ToolSettings.getInstanceOrNull()?.override(tool.id) != null && found != null) return found
-    if (found != null && installedPath(tool, recipe) == found) return found
-    val olderManaged = found != null && found.startsWith(ToolLocator.TOOLS_DIRECTORY.resolve(tool.id))
-    if (found != null && !olderManaged) return found
+    if (ToolSettings.getInstanceOrNull()?.override(tool.id) != null) return found
+    if (installedPath(tool, recipe) == found) return found
+    if (!found.startsWith(ToolLocator.TOOLS_DIRECTORY.resolve(tool.id))) return found
     if (offered.add(tool.id)) {
-      val content = if (olderManaged) CoreBundle.message("tool.update.available", tool.displayName, recipe.version)
-      else CoreBundle.message("tool.missing", tool.displayName)
-      notify(project, content, NotificationType.INFORMATION, CoreBundle.message("tool.install.action", recipe.version)) {
-        install(project, tool, onInstalled)
-      }
+      notify(
+        project, CoreBundle.message("tool.update.available", tool.displayName, recipe.version), NotificationType.INFORMATION,
+        CoreBundle.message("tool.install.action", recipe.version),
+      ) { install(project, tool, onInstalled) }
     }
     return found
   }
@@ -79,38 +100,48 @@ object ToolInstaller {
   /**
    * Installs the pinned version of [tool] in a background task. It does nothing when the same tool installs already.
    *
+   * For a tool without a recipe, it installs [Tool.providedBy].
    * [onInstalled] gets the path of the executable. It runs on the EDT.
    */
   fun install(project: Project?, tool: Tool, onInstalled: (Path) -> Unit = {}) {
-    val recipe = tool.recipe ?: return
-    if (!running.add(tool.id)) return
-    object : Task.Backgroundable(project, CoreBundle.message("tool.install.progress", tool.displayName, recipe.version), true) {
+    val installer = installerOf(tool) ?: return
+    val recipe = installer.recipe ?: return
+    if (!running.add(installer.id)) return
+    object : Task.Backgroundable(project, CoreBundle.message("tool.install.progress", installer.displayName, recipe.version), true) {
       private var result: Path? = null
 
       override fun run(indicator: ProgressIndicator) {
-        result = installNow(tool, recipe, indicator)
+        installNow(installer, recipe, indicator)
+        result = ToolLocator.find(tool) ?: throw ToolInstallException(CoreBundle.message("tool.install.no.executable", tool.executable))
       }
 
       override fun onSuccess() {
         val path = result ?: return
-        notify(project, CoreBundle.message("tool.install.done", tool.displayName, recipe.version), NotificationType.INFORMATION)
+        notify(project, CoreBundle.message("tool.install.done", installer.displayName, recipe.version), NotificationType.INFORMATION)
         onInstalled(path)
       }
 
       override fun onThrowable(error: Throwable) {
-        LOG.warn("Cannot install ${tool.id} ${recipe.version}", error)
+        LOG.warn("Cannot install ${installer.id} ${recipe.version}", error)
         val reason = (error as? ToolInstallException)?.message ?: error.toString()
-        notify(project, CoreBundle.message("tool.install.failed", tool.displayName, recipe.version, reason), NotificationType.ERROR)
+        notify(project, CoreBundle.message("tool.install.failed", installer.displayName, recipe.version, reason), NotificationType.ERROR)
       }
 
       override fun onFinished() {
-        running.remove(tool.id)
+        running.remove(installer.id)
       }
     }.queue()
   }
 
-  /** Installs [recipe] in the current thread and returns the executable. Call it only in a background thread. */
-  fun installNow(tool: Tool, recipe: InstallRecipe, indicator: ProgressIndicator): Path {
+  /**
+   * Installs [recipe] in the current thread and returns the executable. Call it only in a background thread.
+   *
+   * Two calls for the same tool do not run at the same time. The second call finds the result of the first call.
+   */
+  fun installNow(tool: Tool, recipe: InstallRecipe, indicator: ProgressIndicator): Path =
+    synchronized(locks.computeIfAbsent(tool.id) { Any() }) { installLocked(tool, recipe, indicator) }
+
+  private fun installLocked(tool: Tool, recipe: InstallRecipe, indicator: ProgressIndicator): Path {
     installedPath(tool, recipe)?.let { return it }
     val directory = versionDirectory(tool, recipe)
     if (Files.exists(directory)) NioFiles.deleteRecursively(directory)
@@ -119,15 +150,15 @@ object ToolInstaller {
     try {
       when (recipe) {
         is InstallRecipe.Npm -> run(
-          indicator, directory, required(recipe), "install", "--prefix", directory.toString(), "--no-save", "--no-audit", "--no-fund",
+          indicator, directory, required(recipe, indicator), "install", "--prefix", directory.toString(), "--no-save", "--no-audit", "--no-fund",
           "${recipe.packageName}@${recipe.version}", *recipe.extraPackages.toTypedArray(),
         )
         is InstallRecipe.GoInstall -> run(
-          indicator, directory, required(recipe), "install", "${recipe.module}@${recipe.version}",
+          indicator, directory, required(recipe, indicator), "install", "${recipe.module}@${recipe.version}",
           environment = mapOf("GOBIN" to directory.toString()),
         )
         is InstallRecipe.DotnetTool -> run(
-          indicator, directory, required(recipe), "tool", "install", recipe.packageId, "--version", recipe.version,
+          indicator, directory, required(recipe, indicator), "tool", "install", recipe.packageId, "--version", recipe.version,
           "--tool-path", directory.toString(), environment = mapOf("DOTNET_CLI_UI_LANGUAGE" to "en"),
         )
         is InstallRecipe.Download -> download(recipe, directory, indicator)
@@ -144,9 +175,19 @@ object ToolInstaller {
     }
   }
 
-  private fun required(recipe: InstallRecipe): Path {
+  /** Returns the tool that [recipe] needs. When that tool is missing and has an install, it installs the tool first. */
+  private fun required(recipe: InstallRecipe, indicator: ProgressIndicator): Path {
     val id = recipe.requires ?: error("The recipe needs no tool")
-    return ToolLocator.find(id) ?: throw ToolInstallException(CoreBundle.message("tool.install.requires", id))
+    ToolLocator.find(id)?.let { return it }
+    val missing = CoreBundle.message("tool.install.requires", id)
+    val tool = ToolRegistry.find(id) ?: throw ToolInstallException(missing)
+    val installer = installerOf(tool) ?: throw ToolInstallException(missing)
+    val installerRecipe = installer.recipe ?: throw ToolInstallException(missing)
+    val text = indicator.text
+    indicator.text = CoreBundle.message("tool.install.progress", installer.displayName, installerRecipe.version)
+    installNow(installer, installerRecipe, indicator)
+    indicator.text = text
+    return ToolLocator.find(tool) ?: throw ToolInstallException(missing)
   }
 
   private fun run(
@@ -159,7 +200,7 @@ object ToolInstaller {
     val commandLine = GeneralCommandLine(listOf(executable.toString()) + arguments)
       .withWorkingDirectory(directory)
       .withParentEnvironmentType(GeneralCommandLine.ParentEnvironmentType.CONSOLE)
-      .withEnvironment(environment + ("PATH" to ToolLocator.childPath()))
+      .withEnvironment(environment + ("PATH" to executable.parent.toString() + File.pathSeparator + ToolLocator.childPath()))
     indicator.text2 = commandLine.commandLineString
     val output = CapturingProcessHandler(commandLine).runProcessWithProgressIndicator(indicator)
     if (output.isCancelled) throw ProcessCanceledException()
@@ -173,9 +214,10 @@ object ToolInstaller {
     val file = directory.resolve(recipe.fileName)
     indicator.text2 = recipe.url
     HttpRequests.request(recipe.url).productNameAsUserAgent().saveToFile(file, indicator)
-    val actual = sha256(file)
-    if (!actual.equals(recipe.sha256.trim(), ignoreCase = true)) {
-      throw ToolInstallException(CoreBundle.message("tool.install.checksum", recipe.fileName, recipe.sha256, actual))
+    val expected = recipe.checksum.trim()
+    val actual = checksum(file, if (expected.length == 128) "SHA-512" else "SHA-256")
+    if (!actual.equals(expected, ignoreCase = true)) {
+      throw ToolInstallException(CoreBundle.message("tool.install.checksum", recipe.fileName, expected, actual))
     }
     when (recipe.archive) {
       InstallRecipe.Archive.NONE -> return
@@ -185,8 +227,8 @@ object ToolInstaller {
     Files.delete(file)
   }
 
-  private fun sha256(file: Path): String {
-    val digest = MessageDigest.getInstance("SHA-256")
+  private fun checksum(file: Path, algorithm: String): String {
+    val digest = MessageDigest.getInstance(algorithm)
     DigestInputStream(Files.newInputStream(file), digest).use { it.transferTo(java.io.OutputStream.nullOutputStream()) }
     return HexFormat.of().formatHex(digest.digest())
   }
