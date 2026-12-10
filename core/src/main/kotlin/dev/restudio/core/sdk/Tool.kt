@@ -16,6 +16,8 @@ import java.nio.file.Path
  * [recipe] tells [dev.restudio.core.sdk.install.ToolInstaller] how to install the pinned version.
  * [providedBy] is the tool whose install also installs this tool. For example, the Node.js archive contains npm.
  * [accepts] tells if a found executable is usable. [ToolLocator] skips the other ones. The pinned version is always usable.
+ * [systemFirst] makes [ToolLocator] use a tool of the user before the pinned version. Use it when the user's tool can have
+ * more than the pinned version, for example the PHP extensions of the project.
  */
 class Tool(
   val id: String,
@@ -26,6 +28,7 @@ class Tool(
   val recipe: InstallRecipe? = null,
   val providedBy: Tool? = null,
   val accepts: (Path) -> Boolean = { true },
+  val systemFirst: Boolean = false,
 )
 
 /**

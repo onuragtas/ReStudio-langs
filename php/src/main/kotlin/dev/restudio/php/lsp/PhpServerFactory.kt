@@ -7,6 +7,7 @@ import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures
 import com.redhat.devtools.lsp4ij.server.OSProcessStreamConnectionProvider
 import com.redhat.devtools.lsp4ij.server.StreamConnectionProvider
 import dev.restudio.core.lsp.ManagedServers
+import dev.restudio.core.sdk.SdkTools
 import dev.restudio.php.docker.PhpDocker
 import dev.restudio.php.docker.PhpDockerTarget
 import dev.restudio.php.sdk.PhpSdk
@@ -21,7 +22,7 @@ import java.nio.file.Path
  * Phpactor is the default. It is MIT-licensed and reads `composer.json` by itself. It needs PHP on this computer.
  * When it is missing, the IDE installs the pinned PHAR ([PhpTools.PHPACTOR]).
  * When this computer has no `php`, for example because PHP runs only in Docker, the IDE installs
- * a static PHP build only for Phpactor ([PhpTools.PHP_RUNTIME]).
+ * the pinned static PHP ([SdkTools.PHP]).
  * When the project settings name a Docker container, Phpactor runs in that container instead ([PhpDocker]).
  * Intelephense needs only Node.js. When it is missing, the IDE installs it ([PhpTools.INTELEPHENSE]), and Node.js before it.
  */
@@ -40,12 +41,12 @@ class PhpServerFactory : LanguageServerFactory {
   override fun createClientFeatures(): LSPClientFeatures = PhpClientFeatures()
 
   /**
-   * The Phpactor command. Without `php` on this computer, [PhpTools.PHP_RUNTIME] runs the PHAR.
+   * The Phpactor command. Without `php` on this computer, the pinned static PHP of [SdkTools.PHP] runs the PHAR.
    * Each missing part installs on its own, and each install restarts the server.
    */
   private fun phpactor(project: Project): List<String> {
     PhpDocker.target(project)?.let { target -> return dockerPhpactor(project, target) }
-    val php = PhpSdk.php() ?: ManagedServers.require(project, PhpTools.PHP_RUNTIME, SERVER_ID)
+    val php = ManagedServers.require(project, SdkTools.PHP, SERVER_ID)
     return PhpSdk.phpactorCommand(ManagedServers.require(project, PhpTools.PHPACTOR, SERVER_ID), php) + "language-server"
   }
 

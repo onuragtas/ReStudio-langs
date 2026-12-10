@@ -1,7 +1,6 @@
 package dev.restudio.php.test
 
 import com.intellij.execution.DefaultExecutionResult
-import com.intellij.execution.ExecutionException
 import com.intellij.execution.ExecutionResult
 import com.intellij.execution.Executor
 import com.intellij.execution.Location
@@ -92,7 +91,7 @@ class PestRunConfigurationOptions : DAPRunConfigurationOptions() {
 
 class PestRunState(environment: ExecutionEnvironment, private val configuration: PestRunConfiguration) : CommandLineState(environment) {
   fun commandLine(): GeneralCommandLine {
-    val php = PhpSdk.php() ?: throw ExecutionException(PhpBundle.message("php.not.found"))
+    val php = PhpSdk.requirePhp(environment.project)
     return GeneralCommandLine(listOf(php.toString(), configuration.pestScript()) + configuration.pestArguments(teamcity = true))
       .withWorkingDirectory(Path.of(configuration.workingDirectory))
       .withEnvironment(PhpSdk.environment())

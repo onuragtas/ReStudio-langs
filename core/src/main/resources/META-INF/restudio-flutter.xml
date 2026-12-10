@@ -1,0 +1,5 @@
+<idea-plugin>
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="dev.restudio.core.flutter.FlutterSdkActivity"/>
+  </extensions>
+</idea-plugin>

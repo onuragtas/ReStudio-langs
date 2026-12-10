@@ -124,14 +124,14 @@ private class ComposerProjectTask(
   private val packageName: String,
 ) : Task.Backgroundable(project, PhpBundle.message("wizard.progress"), true) {
   override fun run(indicator: ProgressIndicator) {
-    val composer = PhpSdk.composer()
+    val composer = PhpSdk.composerCommand(indicator)
     if (composer == null) {
       notifyError(PhpBundle.message("composer.not.found"))
       return
     }
     when (template) {
-      PhpProjectTemplate.COMPOSER -> run(indicator, composer.toString(), "init", "--no-interaction", "--name", packageName, "--autoload", "src/")
-      PhpProjectTemplate.LARAVEL -> createLaravel(indicator, composer.toString())
+      PhpProjectTemplate.COMPOSER -> run(indicator, *composer.toTypedArray(), "init", "--no-interaction", "--name", packageName, "--autoload", "src/")
+      PhpProjectTemplate.LARAVEL -> createLaravel(indicator, composer)
     }
     LocalFileSystem.getInstance().refreshAndFindFileByNioFile(directory)?.let { VfsUtil.markDirtyAndRefresh(false, true, true, it) }
     if (!project.isDisposed) ComposerRoots.getInstance(project).request()
@@ -141,9 +141,9 @@ private class ComposerProjectTask(
    * `composer create-project` needs an empty target directory, but the project directory already holds `.idea`.
    * Thus Composer writes into a new child directory, and the task moves its files up.
    */
-  private fun createLaravel(indicator: ProgressIndicator, composer: String): Boolean {
+  private fun createLaravel(indicator: ProgressIndicator, composer: List<String>): Boolean {
     val target = directory.resolve(LARAVEL_TEMPORARY)
-    if (!run(indicator, composer, "create-project", "--no-interaction", "laravel/laravel", target.toString())) return false
+    if (!run(indicator, *composer.toTypedArray(), "create-project", "--no-interaction", "laravel/laravel", target.toString())) return false
     for (entry in target.listDirectoryEntries()) {
       val destination = directory.resolve(entry.name)
       when {

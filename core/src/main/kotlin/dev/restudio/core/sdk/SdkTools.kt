@@ -11,8 +11,9 @@ import kotlin.io.path.listDirectoryEntries
 /**
  * The SDK tools that more than one language plugin needs: `go`, `dotnet`, `php`, `node`, `npm` and `flutter`.
  *
- * When this computer has no Go, .NET SDK or Node.js, the IDE installs the pinned version from the official archive.
- * Each [Platform] has its own archive and checksum. The vendors publish the checksums.
+ * When this computer has no Go, .NET SDK, PHP, Node.js or Flutter SDK, the IDE installs the pinned version from the
+ * official archive. Each [Platform] has its own archive and checksum. The vendors publish the checksums.
+ * Google gives no Flutter SDK archive for Linux arm64. On that platform the user installs Flutter.
  */
 object SdkTools {
   private val home: Path = Path.of(System.getProperty("user.home"))
@@ -20,6 +21,8 @@ object SdkTools {
   private const val GO_VERSION = "1.27.5"
   private const val DOTNET_VERSION = "10.0.405"
   private const val NODE_VERSION = "26.15.0"
+  private const val PHP_VERSION = "8.5.8"
+  private const val FLUTTER_VERSION = "3.50.2"
 
   /**
    * The lowest .NET SDK major version that the IDE uses.
@@ -65,6 +68,40 @@ object SdkTools {
     Platform.LINUX_X64 to node("linux-x64", "a531f5c08156828506cb0db029ef0ed4c4411482a2961763bcb1408ff2dbc0c0"),
   )
 
+  /**
+   * The static PHP archives of static-php-cli, with the SHA-256 that the project publishes. The archive has `php` at the root.
+   *
+   * The build has the usual extensions of the `common` set, but not Xdebug.
+   */
+  val PHP_DOWNLOADS: Map<Platform, InstallRecipe.Download> = mapOf(
+    Platform.MAC_ARM64 to php("macos-aarch64", "cba9bd8b38b51ef2c7cebf02af689e4481bbd07f65edc0b63d3a43b04e0c9db7"),
+    Platform.MAC_X64 to php("macos-x86_64", "05751000c6643f82e8377ed19d55bc159f84bbed46ace1fcc6f62be9866c787c"),
+    Platform.LINUX_ARM64 to php("linux-aarch64", "af995ef6b3187b39932a00714dfb97e44bfa40a9243c4c29f61f19d583950753"),
+    Platform.LINUX_X64 to php("linux-x86_64", "517a18e0f0874de35669fe134eb3c52508e128a6d1da5bf890760cb800ada410"),
+  )
+
+  /**
+   * The stable Flutter SDK archives from Google, with the SHA-256 from `releases_<os>.json`. The archive has the `flutter`
+   * directory. Linux arm64 has no archive.
+   */
+  val FLUTTER_DOWNLOADS: Map<Platform, InstallRecipe.Download> = mapOf(
+    Platform.MAC_ARM64 to flutter(
+      "macos/flutter_macos_arm64_$FLUTTER_VERSION-stable.zip",
+      "b68ccf5b6632f71ab0c8c7071e9e5017880933a311c164a51c7d03719f7d9578",
+      InstallRecipe.Archive.ZIP,
+    ),
+    Platform.MAC_X64 to flutter(
+      "macos/flutter_macos_$FLUTTER_VERSION-stable.zip",
+      "8f88d13c530affd56b358f0ca81468e44c58c9ce74bfc5c1e691766a994227cb",
+      InstallRecipe.Archive.ZIP,
+    ),
+    Platform.LINUX_X64 to flutter(
+      "linux/flutter_linux_$FLUTTER_VERSION-stable.tar.xz",
+      "7a625ddf6a3370342e36e9a8b81092150f02455457ba81a17286e1ad0fd71462",
+      InstallRecipe.Archive.TAR,
+    ),
+  )
+
   val GO: Tool = Tool(
     "go",
     CoreBundle.message("tool.go"),
@@ -81,7 +118,19 @@ object SdkTools {
     accepts = { hasDotnetSdk(it, MIN_DOTNET_SDK) },
   )
 
-  val PHP: Tool = Tool("php", CoreBundle.message("tool.php"))
+  /**
+   * The `php` command. The `php` of the user wins over the pinned static PHP, because the project can need its extensions,
+   * for example Xdebug. The pinned version installs only when this computer has no `php`.
+   *
+   * Plugin version 0.2.10 and earlier installed the same static PHP as `php-runtime`. That install is also used.
+   */
+  val PHP: Tool = Tool(
+    "php",
+    CoreBundle.message("tool.php"),
+    fallbacks = { ToolLocator.managedVersions("php-runtime").map { it.resolve("php") } },
+    recipe = InstallRecipe.forCurrentPlatform(PHP_DOWNLOADS),
+    systemFirst = true,
+  )
 
   val NODE: Tool = Tool("node", CoreBundle.message("tool.node"), recipe = InstallRecipe.forCurrentPlatform(NODE_DOWNLOADS))
 
@@ -96,6 +145,7 @@ object SdkTools {
   /**
    * The `flutter` command. `FLUTTER_ROOT` wins over the PATH.
    * After the PATH, it tries `~/flutter`, `~/development/flutter` and the Homebrew cask.
+   * The pinned SDK is approximately 1.5 GB as an archive. The install shows the download progress.
    */
   val FLUTTER: Tool = Tool(
     "flutter",
@@ -105,6 +155,7 @@ object SdkTools {
       listOf(home.resolve("flutter/bin/flutter"), home.resolve("development/flutter/bin/flutter")) +
         homebrewCasks("flutter").map { it.resolve("flutter/bin/flutter") }
     },
+    recipe = InstallRecipe.forCurrentPlatform(FLUTTER_DOWNLOADS),
   )
 
   val ALL: List<Tool> = listOf(GO, DOTNET, PHP, NODE, NPM, FLUTTER)
@@ -159,6 +210,22 @@ object SdkTools {
     version = NODE_VERSION,
     executable = "node-v$NODE_VERSION-$name/bin/node",
     archive = InstallRecipe.Archive.TAR,
+  )
+
+  private fun php(name: String, checksum: String) = InstallRecipe.Download(
+    url = "https://dl.static-php.dev/static-php-cli/common/php-$PHP_VERSION-cli-$name.tar.gz",
+    checksum = checksum,
+    version = PHP_VERSION,
+    executable = "php",
+    archive = InstallRecipe.Archive.TAR,
+  )
+
+  private fun flutter(path: String, checksum: String, archive: InstallRecipe.Archive) = InstallRecipe.Download(
+    url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/$path",
+    checksum = checksum,
+    version = FLUTTER_VERSION,
+    executable = "flutter/bin/flutter",
+    archive = archive,
   )
 
   private fun homebrewCasks(name: String): List<Path> =
