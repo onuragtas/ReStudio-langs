@@ -38,7 +38,11 @@
         "find": "\"listening",
         "offset": 3
       }
-    ]
+    ],
+    "rangeFormatting": {
+      "startLine": 11,
+      "endLine": 11
+    }
   },
   "roslyn": {
     "root": "dotnet",
@@ -63,7 +67,11 @@
     "renameTo": "Item",
     "settleMs": 60000,
     "warmupMs": 90000,
-    "initTimeoutMs": 90000
+    "initTimeoutMs": 90000,
+    "rangeFormatting": {
+      "startLine": 10,
+      "endLine": 11
+    }
   },
   "roslyn-solution-open": {
     "root": "dotnet",
@@ -140,7 +148,11 @@
     "renameTo": "Item",
     "settleMs": 60000,
     "warmupMs": 90000,
-    "initTimeoutMs": 90000
+    "initTimeoutMs": 90000,
+    "rangeFormatting": {
+      "startLine": 10,
+      "endLine": 11
+    }
   },
   "vtsls-react": {
     "root": "web/react",
@@ -182,7 +194,11 @@
         "find": "\"button\"",
         "offset": 2
       }
-    ]
+    ],
+    "rangeFormatting": {
+      "startLine": 7,
+      "endLine": 7
+    }
   },
   "tsls-react": {
     "root": "web/react",
@@ -223,7 +239,11 @@
       "offset": 3
     },
     "renameTo": "useStateRenamed",
-    "settleMs": 10000
+    "settleMs": 10000,
+    "rangeFormatting": {
+      "startLine": 7,
+      "endLine": 7
+    }
   },
   "vtsls-vue-ts": {
     "root": "web/vue",
@@ -386,7 +406,11 @@
         "find": "'welcome'",
         "offset": 2
       }
-    ]
+    ],
+    "rangeFormatting": {
+      "startLine": 5,
+      "endLine": 5
+    }
   },
   "dart": {
     "root": "flutter",

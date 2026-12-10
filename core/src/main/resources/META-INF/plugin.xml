@@ -28,6 +28,9 @@
                              key="tools.settings.title"
                              instance="dev.restudio.core.sdk.ToolsConfigurable"/>
     <notificationGroup id="ReStudio" displayType="BALLOON" key="notification.group.restudio"/>
+    <!-- Before the LSP4IJ services: LSP4IJ formats only the first of many ranges. -->
+    <formattingService id="ReStudioChangedRangesFormattingService" order="first"
+                       implementation="dev.restudio.core.lsp.ChangedRangesFormattingService"/>
     <statusBarWidgetFactory id="dev.restudio.LanguageServerStatus"
                             implementation="dev.restudio.core.lsp.LanguageServerStatusWidgetFactory"/>
   </extensions>
