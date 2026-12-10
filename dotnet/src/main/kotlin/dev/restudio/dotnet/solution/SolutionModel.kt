@@ -136,6 +136,12 @@ class SolutionModel(private val project: Project) : Disposable {
     return SolutionSnapshot(directory, structure, root, projects)
   }
 
+  /** Drops the cached MSBuild data of [file] and evaluates the project again, in the background. The view updates after it. */
+  fun evaluateAgain(file: Path) {
+    DotnetMsbuild.invalidate(file)
+    scheduleEvaluation(file)
+  }
+
   private fun scheduleEvaluation(file: Path) {
     if (!pending.add(file)) return
     evaluateAlarm.addRequest({

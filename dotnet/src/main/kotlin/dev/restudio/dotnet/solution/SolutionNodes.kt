@@ -1,6 +1,5 @@
 package dev.restudio.dotnet.solution
 
-import com.intellij.execution.RunManager
 import com.intellij.icons.AllIcons
 import com.intellij.ide.projectView.PresentationData
 import com.intellij.ide.projectView.ProjectViewNode
@@ -14,7 +13,6 @@ import com.intellij.psi.PsiDirectory
 import com.intellij.psi.PsiManager
 import com.intellij.ui.SimpleTextAttributes
 import dev.restudio.dotnet.DotnetBundle
-import dev.restudio.dotnet.run.DotnetRunConfiguration
 import java.nio.file.Path
 
 /** The sort group of a node. A lower group comes first. In a group, the name decides. */
@@ -132,10 +130,6 @@ internal class DotnetProjectNode(project: Project, directory: PsiDirectory, val 
 
   override fun canRepresent(element: Any?): Boolean = super.canRepresent(element) || element == virtualFile
 }
-
-/** `true` when the selected run configuration runs [file]. */
-internal fun isStartupProject(project: Project, file: Path): Boolean =
-  (RunManager.getInstance(project).selectedConfiguration?.configuration as? DotnetRunConfiguration)?.projectFile == file.toString()
 
 private fun directoryChildren(project: Project, solutionProject: SolutionProject, displayDirectory: Path, settings: ViewSettings): List<AbstractTreeNode<*>> {
   val listing = project.virtualFile(displayDirectory)?.takeIf { it.isDirectory }?.children.orEmpty().map { it.name to it.isDirectory }
