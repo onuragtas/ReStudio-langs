@@ -5,7 +5,8 @@
   <description><![CDATA[
     PHP support through Phpactor or Intelephense, Xdebug, PHPUnit and Pest: code insight, Composer source roots,
     run and debug gutter icons for scripts and tests, the built-in web server and artisan configurations,
-    the PHPUnit and Pest test tree, PHP CS Fixer and Pint formatting, and a PHP project wizard.
+    the PHPUnit and Pest test tree, PHP CS Fixer and Pint formatting, PHPStan diagnostics, the Laravel ide-helper stubs
+    and a PHP project wizard.
   ]]></description>
 
   <resource-bundle>messages.PhpBundle</resource-bundle>
@@ -60,6 +61,9 @@
 
     <postStartupActivity implementation="dev.restudio.php.project.ComposerRootsActivity"/>
     <postStartupActivity implementation="dev.restudio.php.run.ArtisanDetectionActivity"/>
+    <postStartupActivity implementation="dev.restudio.php.laravel.LaravelIdeHelperActivity"/>
+    <!-- PHPStan errors of the saved files. PhpStan runs the tool; the annotator only shows the stored errors. -->
+    <externalAnnotator language="textmate" implementationClass="dev.restudio.php.analysis.PhpStanAnnotator"/>
     <additionalLibraryRootsProvider implementation="dev.restudio.php.project.ComposerVendorLibraryProvider"/>
 
     <configurationType implementation="dev.restudio.php.run.PhpScriptConfigurationType"/>
@@ -73,6 +77,20 @@
     <runConfigurationProducer implementation="dev.restudio.php.test.PhpUnitRunConfigurationProducer"/>
     <runConfigurationProducer implementation="dev.restudio.php.test.PestRunConfigurationProducer"/>
   </extensions>
+
+  <applicationListeners>
+    <listener class="dev.restudio.php.analysis.PhpStanSaveListener"
+              topic="com.intellij.openapi.fileEditor.FileDocumentManagerListener"/>
+  </applicationListeners>
+
+  <actions>
+    <action id="RestudioPhp.RunPhpStan" class="dev.restudio.php.analysis.RunPhpStanAction">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+    <action id="RestudioPhp.GenerateIdeHelper" class="dev.restudio.php.laravel.GenerateIdeHelperAction">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+  </actions>
 
   <projectListeners>
     <listener class="dev.restudio.php.project.ComposerJsonListener"

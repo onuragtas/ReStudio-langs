@@ -6,6 +6,7 @@ import com.intellij.openapi.components.SimplePersistentStateComponent
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
+import dev.restudio.php.analysis.PhpStanCommand
 
 /** The PHP language servers that the plugin can start. */
 enum class PhpLanguageServer { PHPACTOR, INTELEPHENSE }
@@ -16,12 +17,28 @@ enum class PhpLanguageServer { PHPACTOR, INTELEPHENSE }
 class PhpSettings : SimplePersistentStateComponent<PhpSettings.Options>(Options()) {
   class Options : BaseState() {
     var languageServer: PhpLanguageServer by enum(PhpLanguageServer.PHPACTOR)
+    var phpstanOnSave: Boolean by property(true)
+    var phpstanLevel: Int by property(PhpStanCommand.DEFAULT_LEVEL)
   }
 
   var languageServer: PhpLanguageServer
     get() = state.languageServer
     set(value) {
       state.languageServer = value
+    }
+
+  /** `true` when a save of a PHP file starts PHPStan. */
+  var phpstanOnSave: Boolean
+    get() = state.phpstanOnSave
+    set(value) {
+      state.phpstanOnSave = value
+    }
+
+  /** The PHPStan level for a project without `phpstan.neon`. */
+  var phpstanLevel: Int
+    get() = state.phpstanLevel.coerceIn(0, PhpStanCommand.MAX_LEVEL)
+    set(value) {
+      state.phpstanLevel = value.coerceIn(0, PhpStanCommand.MAX_LEVEL)
     }
 
   companion object {
