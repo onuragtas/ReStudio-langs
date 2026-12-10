@@ -760,5 +760,306 @@
         "text": "bg-red-"
       }
     ]
+  },
+  "gopls-library": {
+    "languageId": "go",
+    "command": [
+      "gopls",
+      "serve"
+    ],
+    "file": "main.go",
+    "navigationOnly": true,
+    "settleMs": 15000,
+    "root": "go-deps/mod",
+    "navigation": [
+      {
+        "label": "module cache: uuid.New",
+        "find": "uuid.New",
+        "offset": 5,
+        "warmupMs": 15000
+      },
+      {
+        "label": "GOROOT: strings.ToUpper",
+        "find": "strings.ToUpper",
+        "offset": 8,
+        "signatureAt": {
+          "find": "strings.ToUpper(",
+          "offset": 16,
+          "trigger": "("
+        }
+      },
+      {
+        "label": "read/write: count",
+        "find": "count := 2",
+        "offset": 0,
+        "signatureAt": {
+          "find": "\"-\", ",
+          "offset": 5,
+          "trigger": ","
+        }
+      }
+    ]
+  },
+  "gopls-vendor": {
+    "languageId": "go",
+    "command": [
+      "gopls",
+      "serve"
+    ],
+    "file": "main.go",
+    "navigationOnly": true,
+    "settleMs": 15000,
+    "root": "go-deps/vendored",
+    "navigation": [
+      {
+        "label": "vendor: uuid.New",
+        "find": "uuid.New",
+        "offset": 5,
+        "warmupMs": 15000
+      }
+    ]
+  },
+  "gopls-library-workspace": {
+    "languageId": "go",
+    "command": [
+      "gopls",
+      "serve"
+    ],
+    "file": "api/cmd/server/main.go",
+    "navigationOnly": true,
+    "settleMs": 15000,
+    "root": "go",
+    "navigation": [
+      {
+        "label": "other module of go.work: greet.Hello",
+        "find": "greet.Hello",
+        "offset": 6,
+        "warmupMs": 15000
+      },
+      {
+        "label": "GOROOT: http.HandleFunc",
+        "find": "http.HandleFunc",
+        "offset": 5,
+        "signatureAt": {
+          "find": "http.HandleFunc(",
+          "offset": 16,
+          "trigger": "("
+        }
+      }
+    ]
+  },
+  "roslyn-library": {
+    "root": "dotnet",
+    "file": "src/Shop.Application/ProductService.cs",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "settleMs": 60000,
+    "initTimeoutMs": 90000,
+    "navigationOnly": true,
+    "navigation": [
+      {
+        "label": "metadata: List<T>",
+        "find": "List<Product>",
+        "offset": 1,
+        "warmupMs": 90000
+      },
+      {
+        "label": "metadata: Enumerable.Sum",
+        "find": "_products.Sum",
+        "offset": 11
+      },
+      {
+        "label": "metadata: Task.Delay",
+        "find": "Task.Delay",
+        "offset": 6,
+        "signatureAt": {
+          "find": "Task.Delay(",
+          "offset": 11,
+          "trigger": "("
+        }
+      },
+      {
+        "label": "read/write: total",
+        "find": "var total",
+        "offset": 5,
+        "signatureAt": {
+          "find": "\"Book\", ",
+          "offset": 8,
+          "trigger": ","
+        }
+      }
+    ]
+  },
+  "csharp-ls-library": {
+    "root": "dotnet",
+    "file": "src/Shop.Application/ProductService.cs",
+    "languageId": "csharp",
+    "command": [
+      "csharp-ls",
+      "--solution",
+      "Shop.sln"
+    ],
+    "settleMs": 60000,
+    "initTimeoutMs": 90000,
+    "navigationOnly": true,
+    "navigation": [
+      {
+        "label": "metadata: List<T>",
+        "find": "List<Product>",
+        "offset": 1,
+        "warmupMs": 30000
+      },
+      {
+        "label": "metadata: Enumerable.Sum",
+        "find": "_products.Sum",
+        "offset": 11
+      },
+      {
+        "label": "metadata: Task.Delay",
+        "find": "Task.Delay",
+        "offset": 6,
+        "signatureAt": {
+          "find": "Task.Delay(",
+          "offset": 11,
+          "trigger": "("
+        }
+      },
+      {
+        "label": "read/write: total",
+        "find": "var total",
+        "offset": 5,
+        "signatureAt": {
+          "find": "\"Book\", ",
+          "offset": 8,
+          "trigger": ","
+        }
+      }
+    ]
+  },
+  "phpactor-library": {
+    "root": "php",
+    "file": "routes/web.php",
+    "languageId": "php",
+    "command": [
+      "php",
+      "${home}/.restudio-dev/tools/phpactor/2026.10.07.0/phpactor.phar",
+      "language-server"
+    ],
+    "settleMs": 60000,
+    "navigationOnly": true,
+    "navigation": [
+      {
+        "label": "vendor: Route::get",
+        "find": "Route::get",
+        "offset": 8,
+        "warmupMs": 60000,
+        "signatureAt": {
+          "find": "Route::get(",
+          "offset": 11,
+          "trigger": "("
+        }
+      },
+      {
+        "label": "vendor: Route facade",
+        "find": "Route::get",
+        "offset": 1,
+        "signatureAt": {
+          "find": "'/', ",
+          "offset": 5,
+          "trigger": ","
+        }
+      },
+      {
+        "label": "vendor: view()",
+        "find": "view(",
+        "offset": 1
+      }
+    ]
+  },
+  "vtsls-library": {
+    "root": "web/react",
+    "file": "src/App.tsx",
+    "languageId": "typescriptreact",
+    "command": [
+      "vtsls",
+      "--stdio"
+    ],
+    "settleMs": 10000,
+    "navigationOnly": true,
+    "navigation": [
+      {
+        "label": "node_modules: useState",
+        "find": "useState",
+        "occurrence": 2,
+        "offset": 2,
+        "warmupMs": 15000,
+        "signatureAt": {
+          "find": "useState(",
+          "offset": 9,
+          "trigger": "("
+        }
+      },
+      {
+        "label": "read/write: count",
+        "find": "[count",
+        "offset": 1
+      }
+    ]
+  },
+  "csharp-ls-library-metadata-uris": {
+    "root": "dotnet",
+    "file": "src/Shop.Application/ProductService.cs",
+    "languageId": "csharp",
+    "command": [
+      "csharp-ls",
+      "--solution",
+      "Shop.sln"
+    ],
+    "settleMs": 60000,
+    "initTimeoutMs": 90000,
+    "navigationOnly": true,
+    "navigation": [
+      {
+        "label": "metadata: List<T>",
+        "find": "List<Product>",
+        "offset": 1,
+        "warmupMs": 30000
+      },
+      {
+        "label": "metadata: Enumerable.Sum",
+        "find": "_products.Sum",
+        "offset": 11
+      },
+      {
+        "label": "metadata: Task.Delay",
+        "find": "Task.Delay",
+        "offset": 6,
+        "signatureAt": {
+          "find": "Task.Delay(",
+          "offset": 11,
+          "trigger": "("
+        }
+      }
+    ],
+    "experimentalCapabilities": {
+      "csharp": {
+        "metadataUris": true
+      }
+    }
   }
 }

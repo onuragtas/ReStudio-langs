@@ -134,7 +134,9 @@ const countEdits = we => {
 const filesOf = we => [...new Set([...Object.keys(we?.changes ?? {}), ...(we?.documentChanges ?? []).map(d => d.textDocument?.uri)].filter(Boolean).map(rel))];
 
 const out = { case: caseName, server: cmd.join(' '), file: c.file };
+// navigationOnly: run only initialize and navigation. The case then needs no symbol.
 async function run(name, fn) {
+  if (c.navigationOnly && name !== 'initialize' && name !== 'navigation') return;
   const t = Date.now();
   try { out[name] = await fn(); } catch (e) { out[name] = { error: e.message }; }
   if (out[name] && typeof out[name] === 'object') out[name].ms = Date.now() - t;
@@ -157,17 +159,23 @@ try {
           synchronization: { didSave: true, dynamicRegistration: true },
           hover: { contentFormat: ['markdown', 'plaintext'] },
           completion: { completionItem: { snippetSupport: true, resolveSupport: { properties: ['documentation', 'detail', 'additionalTextEdits', 'command'] }, labelDetailsSupport: true, insertReplaceSupport: true } },
-          definition: { linkSupport: true }, references: {}, rename: { prepareSupport: true },
+          definition: { linkSupport: true }, typeDefinition: { linkSupport: true }, references: {}, rename: { prepareSupport: true },
+          documentHighlight: {},
+          signatureHelp: { contextSupport: true, signatureInformation: { documentationFormat: ['markdown', 'plaintext'], parameterInformation: { labelOffsetSupport: true }, activeParameterSupport: true } },
           formatting: {}, publishDiagnostics: { relatedInformation: true }, diagnostic: {},
         },
         window: { workDoneProgress: true, showMessage: {} },
+        // experimentalCapabilities: client capabilities of one server, for example csharp-ls `csharp.metadataUris`.
+        experimental: c.experimentalCapabilities ?? {},
       },
     }, c.initTimeoutMs ?? 60000));
     const caps = r.capabilities ?? {};
     return {
       serverInfo: r.serverInfo ? { name: r.serverInfo.name, version: String(r.serverInfo.version ?? '').slice(0, 60) } : null,
       resolveProvider: !!caps.completionProvider?.resolveProvider,
+      signatureHelpTriggers: caps.signatureHelpProvider ? { trigger: caps.signatureHelpProvider.triggerCharacters ?? [], retrigger: caps.signatureHelpProvider.retriggerCharacters ?? [] } : null,
       capabilities: ['hoverProvider', 'completionProvider', 'definitionProvider', 'referencesProvider', 'renameProvider', 'documentFormattingProvider', 'diagnosticProvider']
+        .concat(['documentHighlightProvider', 'signatureHelpProvider', 'typeDefinitionProvider'])
         .filter(k => caps[k]),
     };
   });
@@ -183,7 +191,7 @@ try {
   while (Date.now() < settleUntil && progress.size > 0) await sleep(250);
 
   const td = { uri: fileUri };
-  const sym = positionOf(c.symbol.find, c.symbol.occurrence, c.symbol.offset);
+  const sym = c.symbol ? positionOf(c.symbol.find, c.symbol.occurrence, c.symbol.offset) : null;
 
   // A cold server can answer definition with nothing. Retry until it answers or the warm-up ends.
   await run('definition', async () => {
@@ -258,6 +266,52 @@ try {
     } finally {
       notify('textDocument/didChange', { textDocument: { uri: fileUri, version: ++version }, contentChanges: [{ text }] });
     }
+  });
+
+  // navigation: for each position, record the raw definition targets (URI scheme, path, range), the document
+  // highlight kinds, the raw hover Markdown and the signature help. Use it to see where a library symbol goes.
+  // Each entry: { label, find, occurrence, offset, signatureAt?: { find, occurrence, offset, trigger } }.
+  if (c.navigation) await run('navigation', async () => {
+    const res = [];
+    const raw = r => r.timeout ? { timeout: true } : r.error ? { error: r.error } : { result: r.result };
+    const target = l => {
+      const uri = l.targetUri ?? l.uri;
+      const range = l.targetSelectionRange ?? l.range;
+      let scheme = uri.split(':')[0], path = null;
+      if (scheme === 'file') path = rel(uri);
+      return { scheme, uri: scheme === 'file' ? undefined : uri, path, line: range?.start?.line, character: range?.start?.character };
+    };
+    for (const n of c.navigation) {
+      const position = positionOf(n.find, n.occurrence, n.offset);
+      const e = { label: n.label ?? n.find, position };
+      const until = Date.now() + (n.warmupMs ?? 0);
+      let def;
+      do {
+        def = raw(await request('textDocument/definition', { textDocument: td, position }));
+        if (def.result && (!Array.isArray(def.result) || def.result.length)) break;
+        await sleep(1000);
+      } while (Date.now() < until);
+      e.definition = def.result === undefined ? def : (def.result == null ? [] : Array.isArray(def.result) ? def.result : [def.result]).map(target);
+      // Read the content of a non-file target the way a client must: csharp-ls has the csharp/metadata request.
+      for (const t of Array.isArray(e.definition) ? e.definition : []) {
+        if (t.scheme === 'csharp') {
+          const m = raw(await request('csharp/metadata', { textDocument: { uri: t.uri } }));
+          t.metadata = m.result ? { projectName: m.result.projectName, assemblyName: m.result.assemblyName, symbolName: m.result.symbolName, source: (m.result.source ?? '').slice(0, 300) } : m;
+        }
+      }
+      const hl = raw(await request('textDocument/documentHighlight', { textDocument: td, position }));
+      e.documentHighlight = hl.result ? hl.result.map(h => ({ line: h.range.start.line, character: h.range.start.character, kind: h.kind ?? null })) : hl;
+      const hov = raw(await request('textDocument/hover', { textDocument: td, position }));
+      e.hover = hov.result ? { contents: hov.result.contents } : hov;
+      if (n.signatureAt) {
+        const sp = positionOf(n.signatureAt.find, n.signatureAt.occurrence, n.signatureAt.offset);
+        const context = { triggerKind: 2, triggerCharacter: n.signatureAt.trigger ?? '(', isRetrigger: false };
+        const sig = raw(await request('textDocument/signatureHelp', { textDocument: td, position: sp, context }));
+        e.signatureHelp = { position: sp, context, ...(sig.result !== undefined ? { result: sig.result } : sig) };
+      }
+      res.push(e);
+    }
+    return { items: res };
   });
   await run('references', async () => {
     const r = ok(await request('textDocument/references', { textDocument: td, position: sym, context: { includeDeclaration: true } }));
