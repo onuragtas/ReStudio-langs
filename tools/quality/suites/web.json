@@ -1,0 +1,59 @@
+{
+  "name": "web",
+  "project": "alan2207/bulletproof-react, apps/react-vite (React 18 + TS 5.4 app, 128 files, 6.8k lines)",
+  "root": "web-bulletproof/apps/react-vite",
+  "languageId": "typescriptreact",
+  "languageIds": { "ts": "typescript", "tsx": "typescriptreact" },
+  "command": ["vtsls", "--stdio"],
+  "publishesEmpty": false,
+  "settings": {
+    "typescript": { "suggest": { "autoImports": true }, "tsserver": { "useSyntaxServer": "auto" } },
+    "javascript": { "suggest": { "autoImports": true } }
+  },
+  "ready": { "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "formatDate(createdAt)", "offset": 2 } },
+  "perf": {
+    "completion": {
+      "runs": 10,
+      "points": [
+        { "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "const queryClient = useQueryClient();" }, "type": "discussionsQuery." },
+        { "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "const queryClient = useQueryClient();" }, "type": "use" },
+        { "file": "src/features/discussions/api/get-discussions.ts", "at": { "find": "return useQuery({" }, "type": "api." }
+      ]
+    },
+    "largeFile": { "file": "src/testing/mocks/handlers/discussions.ts", "errorAt": { "find": "export const discussionsHandlers" }, "errorInsert": "const broken: number = 'x';\n" }
+  },
+  "cases": [
+    { "id": "def-alias-import", "kind": "definition", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "formatDate(createdAt)", "offset": 2 }, "expect": { "file": "src/utils/format.ts", "lineContains": "export const formatDate" } },
+    { "id": "def-through-barrel", "kind": "definition", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "<Spinner size", "offset": 2 }, "expect": { "file": "src/components/ui/spinner/spinner.tsx", "lineContains": "export const Spinner" } },
+    { "id": "def-relative-import", "kind": "definition", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "useDiscussions({", "offset": 2 }, "expect": { "file": "src/features/discussions/api/get-discussions.ts", "lineContains": "export const useDiscussions" } },
+    { "id": "def-node-modules", "kind": "definition", "file": "src/features/discussions/api/get-discussions.ts", "at": { "find": "return useQuery({", "offset": 9 }, "feature": "definition (library)", "expect": { "file": "re:node_modules/@tanstack/react-query/", "lineContains": "useQuery" } },
+    { "id": "def-node-modules-router", "kind": "definition", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "useSearchParams()", "offset": 3 }, "feature": "definition (library)", "expect": { "file": "re:node_modules/react-router/", "lineContains": "useSearchParams" } },
+    { "id": "def-type-alias", "kind": "definition", "file": "src/features/discussions/api/get-discussions.ts", "at": { "find": "data: Discussion[]", "offset": 8 }, "expect": { "file": "src/types/api.ts", "lineContains": "export type Discussion =" } },
+    { "id": "def-jsx-prop", "kind": "definition", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "<Spinner size=\"lg\"", "offset": 10 }, "expect": { "file": "src/components/ui/spinner/spinner.tsx", "lineContains": "size?: keyof typeof sizes" } },
+    { "id": "typedef-variable", "kind": "typeDefinition", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "const meta = ", "offset": 7 }, "feature": "definition", "expect": { "file": "src/types/api.ts", "lineContains": "export type Meta" } },
+    { "id": "refs-query-options", "kind": "references", "file": "src/features/discussions/api/get-discussions.ts", "at": { "find": "export const getDiscussionsQueryOptions", "offset": 14 }, "expect": { "files": ["src/app/routes/app/discussions/discussions.tsx", "src/features/discussions/api/create-discussion.ts", "src/features/discussions/api/delete-discussion.ts", "src/features/discussions/api/get-discussions.ts"] } },
+    { "id": "refs-util", "kind": "references", "file": "src/utils/format.ts", "at": { "find": "export const formatDate", "offset": 14 }, "expect": { "files": ["src/app/routes/app/discussions/__tests__/discussions.test.tsx", "src/features/comments/components/comments-list.tsx", "src/features/discussions/components/discussion-view.tsx", "src/features/discussions/components/discussions-list.tsx", "src/features/users/components/users-list.tsx"] } },
+    { "id": "refs-type", "kind": "references", "file": "src/types/api.ts", "at": { "find": "export type Discussion =", "offset": 13 }, "expect": { "files": ["src/features/discussions/api/get-discussions.ts", "src/features/discussions/api/get-discussion.ts"] } },
+    { "id": "rename-util", "kind": "rename", "file": "src/utils/format.ts", "at": { "find": "export const formatDate", "offset": 14 }, "newName": "formatDateTime", "expect": { "files": ["src/utils/format.ts", "src/app/routes/app/discussions/__tests__/discussions.test.tsx", "src/features/comments/components/comments-list.tsx", "src/features/discussions/components/discussion-view.tsx", "src/features/discussions/components/discussions-list.tsx", "src/features/users/components/users-list.tsx"], "exactFiles": true } },
+    { "id": "rename-hook", "kind": "rename", "file": "src/features/discussions/api/get-discussions.ts", "at": { "find": "export const useDiscussions", "offset": 14 }, "newName": "useDiscussionList", "expect": { "files": ["src/features/discussions/api/get-discussions.ts", "src/features/discussions/components/discussions-list.tsx"], "exactFiles": true, "edits": 3 } },
+    { "id": "rename-local", "kind": "rename", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "const discussionsQuery", "offset": 7 }, "newName": "query", "expect": { "files": ["src/features/discussions/components/discussions-list.tsx"], "exactFiles": true, "edits": 4 } },
+    { "id": "rename-prop", "kind": "rename", "file": "src/components/ui/spinner/spinner.tsx", "at": { "find": "size?: keyof", "offset": 1 }, "newName": "scale", "expect": { "files": ["src/components/ui/spinner/spinner.tsx", "src/features/discussions/components/discussions-list.tsx", "src/app/provider.tsx"] } },
+    { "id": "rename-library-import", "kind": "rename", "file": "src/features/discussions/api/get-discussions.ts", "at": { "find": "return useQuery({", "offset": 9 }, "newName": "useQueryAlias", "note": "tsserver renames only the local import (useQuery as useQueryAlias). It must not edit node_modules.", "expect": { "files": ["src/features/discussions/api/get-discussions.ts"], "exactFiles": true } },
+    { "id": "rename-reject-keyword", "kind": "renameRejected", "file": "src/features/discussions/api/get-discussions.ts", "at": { "find": "export const getDiscussions =", "offset": 1 }, "feature": "rename (rejected)" },
+    { "id": "hover-function", "kind": "hover", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "formatDate(createdAt)", "offset": 2 }, "expect": { "contains": ["formatDate(date: number): string"] } },
+    { "id": "hover-library", "kind": "hover", "file": "src/features/discussions/api/get-discussions.ts", "at": { "find": "return useQuery({", "offset": 9 }, "expect": { "contains": ["useQuery"] } },
+    { "id": "sighelp-call", "kind": "signatureHelp", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "formatDate(createdAt)", "offset": 11 }, "expect": { "contains": ["date: number"] } },
+    { "id": "compl-member", "kind": "completion", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "const queryClient = useQueryClient();" }, "type": "discussionsQuery.", "expect": { "labels": ["isLoading", "data", "refetch"] } },
+    { "id": "compl-string-union", "kind": "completion", "file": "src/components/ui/spinner/spinner.tsx", "at": { "find": "}: SpinnerProps) => {\n", "offset": 21 }, "type": "  const s: SpinnerProps['size'] = '';", "cursorBack": 2, "expect": { "labels": ["sm", "md", "lg", "xl"] } },
+    { "id": "compl-auto-import", "kind": "completion", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "const queryClient = useQueryClient();" }, "type": "getUsersQueryOpt; ", "cursorBack": 2, "expect": { "labels": ["getUsersQueryOptions"] } },
+    { "id": "compl-path-alias", "kind": "completion", "file": "src/features/discussions/components/discussions-list.tsx", "at": { "find": "import { formatDate } from '@/utils/format';" }, "type": "import { cn } from '@/utils/", "expect": { "labels": ["cn", "format"] } },
+    { "id": "docsym-component", "kind": "documentSymbol", "file": "src/features/discussions/components/discussions-list.tsx", "expect": { "names": ["DiscussionsList", "DiscussionsListProps"] } },
+    { "id": "wsym-component", "kind": "workspaceSymbol", "file": "src/features/discussions/components/discussions-list.tsx", "query": "DeleteDiscussion", "expect": { "name": "DeleteDiscussion", "file": "src/features/discussions/components/delete-discussion.tsx" } },
+    { "id": "diag-clean-file", "kind": "diagnostics", "file": "src/features/discussions/components/discussions-list.tsx", "timeoutMs": 10000, "expect": { "count": 0 } },
+    { "id": "diag-type-mismatch", "kind": "diagnostics", "file": "src/features/discussions/components/discussions-list.tsx", "edit": { "at": { "find": "const queryClient = useQueryClient();" }, "insert": "const n: number = 'x'; " }, "expect": { "codes": ["2322"] } },
+    { "id": "diag-bad-prop-value", "kind": "diagnostics", "file": "src/features/discussions/components/discussions-list.tsx", "edit": { "at": { "find": "<Spinner size=\"lg\"", "offset": 15 }, "insert": "h", "replace": 2 }, "expect": { "codes": ["2322"] } },
+    { "id": "diag-unresolved-import", "kind": "diagnostics", "file": "src/features/discussions/components/discussions-list.tsx", "edit": { "at": { "find": "import { formatDate } from '@/utils/format';" }, "insert": "import { nope } from '@/utils/nope';\n" }, "expect": { "codes": ["2307"] } },
+    { "id": "fmt-clean", "kind": "formatting", "file": "src/utils/format.ts", "tabSize": 2, "expect": { "edits": 0 } },
+    { "id": "fmt-bad-indent", "kind": "formatting", "file": "src/features/discussions/api/get-discussions.ts", "tabSize": 2, "edit": { "at": { "find": "return useQuery({" }, "insert": "      " }, "expect": { "minEdits": 1 } }
+  ]
+}

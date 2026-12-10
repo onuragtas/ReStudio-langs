@@ -8,3 +8,4 @@ build/
 .intellijPlatform/
 __debug_bin*
 testdata/real/
+.quality/

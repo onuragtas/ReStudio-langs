@@ -63,4 +63,6 @@ intellijPlatformTesting.runIde.register("runFork") {
 tasks.test {
   // A platform test can wait for a language server forever. Stop it early.
   timeout.set(Duration.ofMinutes(15))
+  // -Prestudio.quality=true runs GoQualityIdeTest against the real project in testdata/real (tools/quality/fetch.sh).
+  systemProperty("restudio.quality", providers.gradleProperty("restudio.quality").getOrElse("false"))
 }

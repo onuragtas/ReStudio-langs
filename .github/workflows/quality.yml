@@ -1,0 +1,71 @@
+# Runs the quality cases (tools/quality) against the language servers on each tag, and by hand.
+# The job fails when a case fails that tools/quality/baseline.json does not list (a regression).
+# The servers are the pinned versions of the plugins (GoTools, DotnetTools, PhpTools, WebTools).
+# The job does not change the release. See docs/quality.md.
+name: Quality
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_CLI_UI_LANGUAGE: en
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25'
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          tools: composer
+
+      - name: Install the language servers
+        shell: bash
+        run: |
+          go install golang.org/x/tools/gopls@v0.24.0
+          dotnet tool install --global roslyn-language-server --version 5.13.0-1.26514.10
+          npm install --global @vtsls/language-server@0.3.0
+          phar="$HOME/.restudio-dev/tools/phpactor/2026.10.07.0/phpactor.phar"
+          mkdir -p "$(dirname "$phar")"
+          curl -fsSL -o "$phar" https://github.com/phpactor/phpactor/releases/download/2026.10.07.0/phpactor.phar
+          echo "b28bf6166e016d539fc2f2aec18ef918b12590e436a6f1ccbdf30b5bbdbdb16b  $phar" | sha256sum --check
+          echo "$HOME/go/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Fetch the projects
+        shell: bash
+        run: tools/quality/fetch.sh
+
+      - name: Run the cases
+        shell: bash
+        run: |
+          tools/quality/run-all.sh > report.md || true
+          node tools/quality/report.mjs --baseline tools/quality/baseline.json .quality | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: quality-results
+          path: .quality/

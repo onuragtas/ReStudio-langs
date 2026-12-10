@@ -1,0 +1,16 @@
+{
+  "go": [
+    "rename-reject-stdlib"
+  ],
+  "dotnet": [],
+  "php": [
+    "def-facade-user",
+    "refs-method-via-facade",
+    "rename-method-used-in-blade",
+    "rename-reject-vendor-method",
+    "compl-class-unimported",
+    "diag-clean-controller",
+    "diag-clean-model"
+  ],
+  "web": []
+}
