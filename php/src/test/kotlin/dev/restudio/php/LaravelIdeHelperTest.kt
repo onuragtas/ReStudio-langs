@@ -54,6 +54,10 @@ class LaravelIdeHelperTest : BasePlatformTestCase() {
     val generate = listOf("php", "artisan", "ide-helper:generate")
     assertEquals(listOf("/usr/bin/php", "artisan", "ide-helper:generate"), LaravelIdeHelper.hostCommand(generate, "/usr/bin/php", null))
     assertNull(LaravelIdeHelper.hostCommand(LaravelIdeHelper.commands(false).first(), "/usr/bin/php", null))
+    assertEquals(
+      listOf("/usr/bin/php", "/tools/composer.phar", "require", "--dev", "--no-interaction", "barryvdh/laravel-ide-helper"),
+      LaravelIdeHelper.hostCommand(LaravelIdeHelper.commands(false).first(), null, listOf("/usr/bin/php", "/tools/composer.phar")),
+    )
     val target = PhpDockerTarget("api", "/Users/me/app", "/var/www/html")
     assertEquals(
       listOf("docker", "exec", "-w", "/var/www/html", "api", "php", "artisan", "ide-helper:generate"),

@@ -20,6 +20,8 @@ import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import dev.restudio.core.lsp.ManagedServers
+import dev.restudio.core.sdk.SdkTools
+import dev.restudio.core.sdk.install.ToolInstaller
 import dev.restudio.php.PhpBundle
 import dev.restudio.php.docker.PhpDocker
 import dev.restudio.php.docker.PhpDockerTarget
@@ -79,13 +81,13 @@ object LaravelIdeHelper {
   )
 
   /** [command] on this computer. Returns `null` when [php] or [composer] is missing for it. */
-  fun hostCommand(command: List<String>, php: String?, composer: String?): List<String>? {
+  fun hostCommand(command: List<String>, php: String?, composer: List<String>?): List<String>? {
     val executable = when (command.first()) {
-      PHP -> php
+      PHP -> php?.let(::listOf)
       COMPOSER -> composer
-      else -> command.first()
+      else -> listOf(command.first())
     } ?: return null
-    return listOf(executable) + command.drop(1)
+    return executable + command.drop(1)
   }
 
   /** [command] in the Docker container of [target], in [containerRoot]. The container has its own `php` and `composer`. */
@@ -146,7 +148,11 @@ class LaravelIdeHelperActivity : ProjectActivity {
           for (command in LaravelIdeHelper.commands(LaravelIdeHelper.isInstalled(root))) {
             indicator.checkCanceled()
             val line = if (target != null && containerRoot != null) LaravelIdeHelper.dockerCommand(PhpDocker.docker(), target, containerRoot, command)
-            else LaravelIdeHelper.hostCommand(command, PhpSdk.php()?.toString(), PhpSdk.composer()?.toString())
+            else LaravelIdeHelper.hostCommand(
+              command,
+              if (command.first() == LaravelIdeHelper.PHP) ToolInstaller.findOrInstallNow(SdkTools.PHP, indicator)?.toString() else null,
+              if (command.first() == LaravelIdeHelper.COMPOSER) PhpSdk.composerCommand(indicator) else null,
+            )
             if (line == null) {
               val missing = if (command.first() == LaravelIdeHelper.COMPOSER) "composer.not.found" else "php.not.found"
               notify(project, PhpBundle.message(missing), NotificationType.ERROR)
