@@ -1,0 +1,92 @@
+{
+ "request": {
+  "textDocument": {
+   "uri": "$ROOT/api/cmd/server/main.go"
+  },
+  "position": {
+   "line": 15,
+   "character": 7
+  },
+  "newName": "Greet"
+ },
+ "result": {
+  "documentChanges": [
+   {
+    "textDocument": {
+     "version": 1,
+     "uri": "$ROOT/api/cmd/server/main.go"
+    },
+    "edits": [
+     {
+      "range": {
+       "start": {
+        "line": 15,
+        "character": 6
+       },
+       "end": {
+        "line": 15,
+        "character": 16
+       }
+      },
+      "newText": "Greet"
+     }
+    ]
+   },
+   {
+    "textDocument": {
+     "version": 0,
+     "uri": "file:///opt/homebrew/Cellar/go/1.27.3/libexec/src/net/http/server.go"
+    },
+    "edits": [
+     {
+      "range": {
+       "start": {
+        "line": 2964,
+        "character": 3
+       },
+       "end": {
+        "line": 2964,
+        "character": 13
+       }
+      },
+      "newText": "Greet"
+     },
+     {
+      "range": {
+       "start": {
+        "line": 2966,
+        "character": 5
+       },
+       "end": {
+        "line": 2966,
+        "character": 15
+       }
+      },
+      "newText": "Greet"
+     }
+    ]
+   },
+   {
+    "textDocument": {
+     "version": 0,
+     "uri": "file:///opt/homebrew/Cellar/go/1.27.3/libexec/src/net/http/doc.go"
+    },
+    "edits": [
+     {
+      "range": {
+       "start": {
+        "line": 62,
+        "character": 14
+       },
+       "end": {
+        "line": 62,
+        "character": 24
+       }
+      },
+      "newText": "Greet"
+     }
+    ]
+   }
+  ]
+ }
+}

@@ -96,6 +96,8 @@ class AngularServerFactory : LanguageServerFactory {
       "--ngProbeLocations", (serverModules + listOfNotNull(projectModules)).joinToString(","),
     ))
   }
+
+  override fun createClientFeatures(): LSPClientFeatures = TracingClientFeatures()
 }
 
 /**

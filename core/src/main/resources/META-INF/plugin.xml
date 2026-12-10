@@ -28,6 +28,8 @@
                              key="tools.settings.title"
                              instance="dev.restudio.core.sdk.ToolsConfigurable"/>
     <notificationGroup id="ReStudio" displayType="BALLOON" key="notification.group.restudio"/>
+    <registryKey key="restudio.lsp.rename.preview" defaultValue="true"
+                 description="Show the edits of a language server rename in a preview when the rename changes more than one file."/>
     <statusBarWidgetFactory id="dev.restudio.LanguageServerStatus"
                             implementation="dev.restudio.core.lsp.LanguageServerStatusWidgetFactory"/>
   </extensions>

@@ -1,7 +1,11 @@
 package dev.restudio.core.lsp
 
 import com.intellij.openapi.application.PathManager
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.util.registry.Registry
+import com.intellij.util.concurrency.AppExecutorUtil
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures
 import com.redhat.devtools.lsp4ij.server.DefaultLauncherBuilder
 import dev.restudio.core.CoreBundle
@@ -46,8 +50,43 @@ open class TracingClientFeatures : LSPClientFeatures() {
    */
   open fun filterMessage(message: Message): Message = message
 
+  /**
+   * Makes the check of the edits of the server: the library filter and the rename preview ([ServerEdits]). The
+   * project and the server are known only after the server starts, so the parts get them when they run.
+   */
+  open fun createServerEdits(): ServerEdits {
+    val serverName = { serverName(this) }
+    return ServerEdits(
+      isLibrary = { uri -> ProjectLibraryCheck(project, ::findFileByUri)(uri) },
+      preview = { edit, params, skipped, done ->
+        UsageViewRenamePreview(project, serverName, ::findFileByUri).show(edit, params, skipped, done)
+      },
+      notifySkipped = { skipped -> notifySkipped(serverName(), skipped) },
+      previewEnabled = { Registry.`is`(RENAME_PREVIEW_KEY, true) },
+      execute = { task -> AppExecutorUtil.getAppExecutorService().execute(task) },
+    )
+  }
+
+  private fun notifySkipped(server: String, skipped: Set<String>) {
+    val names = skipped.map { LibraryEdits.path(it).substringAfterLast('/') }.distinct()
+    val shown = names.take(SHOWN_FILES).joinToString(", ") + if (names.size > SHOWN_FILES) ", …" else ""
+    NotificationGroupManager.getInstance().getNotificationGroup(NOTIFICATION_GROUP)
+      .createNotification(CoreBundle.message("lsp.edit.library.skipped", server, skipped.size, shown), NotificationType.INFORMATION)
+      .notify(project)
+  }
+
   companion object {
     private val LOG = logger<TracingClientFeatures>()
+
+    /** The registry key that turns the rename preview on or off. */
+    const val RENAME_PREVIEW_KEY: String = "restudio.lsp.rename.preview"
+
+    private const val NOTIFICATION_GROUP = "ReStudio"
+    private const val SHOWN_FILES = 3
+
+    /** The name of the server for the user. */
+    fun serverName(features: TracingClientFeatures): String =
+      runCatching { features.serverDefinition.displayName }.getOrNull() ?: CoreBundle.message("lsp.rename.server")
 
     /** The directory of the trace files. */
     fun traceDirectory(): Path = Path.of(PathManager.getLogPath(), "restudio-lsp")
@@ -69,7 +108,10 @@ class FilteringLauncherBuilder<S : LanguageServer>(features: TracingClientFeatur
   }
 
   /** Gives the reason when the server rejects a rename. It applies to all the servers of ReStudio. */
-  private val renameReasons = PrepareRenameReasons({ serverName(features) })
+  private val renameReasons = PrepareRenameReasons({ TracingClientFeatures.serverName(features) })
+
+  /** Removes the library edits and shows the rename preview. It applies to all the servers of ReStudio. */
+  private val serverEdits = features.createServerEdits()
 
   init {
     super.wrapMessages(filter)
@@ -81,16 +123,13 @@ class FilteringLauncherBuilder<S : LanguageServer>(features: TracingClientFeatur
   /**
    * lsp4j calls this method one time for each direction. The incoming consumer is the [RemoteEndpoint]. The outgoing
    * consumer writes to the server. [PrepareRenameReasons] goes next to these consumers, after all the other wrappers.
+   * [ServerEdits] goes before it. Thus [ServerEdits] does not hold the responses to the rename requests of
+   * [PrepareRenameReasons].
    */
   override fun wrapMessageConsumer(consumer: MessageConsumer): MessageConsumer {
-    if (consumer is RemoteEndpoint) return super.wrapMessageConsumer(renameReasons.toClient(consumer))
-    val chain = super.wrapMessageConsumer(renameReasons.toServer(consumer))
+    if (consumer is RemoteEndpoint) return super.wrapMessageConsumer(serverEdits.toClient(renameReasons.toClient(consumer)))
+    val chain = super.wrapMessageConsumer(serverEdits.toServer(renameReasons.toServer(consumer)))
     renameReasons.setOutput(chain)
     return chain
-  }
-
-  private companion object {
-    fun serverName(features: TracingClientFeatures): String =
-      runCatching { features.serverDefinition.displayName }.getOrNull() ?: CoreBundle.message("lsp.rename.server")
   }
 }
