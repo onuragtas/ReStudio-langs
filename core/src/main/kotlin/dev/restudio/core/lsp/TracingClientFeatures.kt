@@ -10,6 +10,7 @@ import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures
 import com.redhat.devtools.lsp4ij.server.DefaultLauncherBuilder
 import dev.restudio.core.CoreBundle
 import dev.restudio.core.lsp.diagnostics.DiagnosticsBridge
+import org.eclipse.lsp4j.RenameParams
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer
 import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint
@@ -58,27 +59,32 @@ open class TracingClientFeatures : LSPClientFeatures() {
   open fun filterMessage(message: Message): Message = message
 
   /**
-   * Makes the check of the edits of the server: the library filter and the rename preview ([ServerEdits]). The
+   * Makes the check of the edits of the server: the library check and the rename preview ([ServerEdits]). The
    * project and the server are known only after the server starts, so the parts get them when they run.
    */
   open fun createServerEdits(): ServerEdits {
     val serverName = { serverName(this) }
     return ServerEdits(
       isLibrary = { uri -> ProjectLibraryCheck(project, ::findFileByUri)(uri) },
-      preview = { edit, params, skipped, done ->
-        UsageViewRenamePreview(project, serverName, ::findFileByUri).show(edit, params, skipped, done)
+      preview = { edit, params, warnings, done ->
+        UsageViewRenamePreview(project, serverName, ::findFileByUri).show(edit, params, warnings, done)
       },
-      notifySkipped = { skipped -> notifySkipped(serverName(), skipped) },
+      notifyRejected = { library -> notifyRejected(serverName(), library) },
       previewEnabled = { Registry.`is`(RENAME_PREVIEW_KEY, true) },
       execute = { task -> AppExecutorUtil.getAppExecutorService().execute(task) },
+      warnings = ::renameWarnings,
     )
   }
 
-  private fun notifySkipped(server: String, skipped: Set<String>) {
-    val names = skipped.map { LibraryEdits.path(it).substringAfterLast('/') }.distinct()
-    val shown = names.take(SHOWN_FILES).joinToString(", ") + if (names.size > SHOWN_FILES) ", …" else ""
+  /**
+   * Finds the places that the server does not change for the rename [params], but that can use the old name. The
+   * rename preview shows them. It runs on a background thread, before the IDE applies the rename.
+   */
+  open fun renameWarnings(params: RenameParams): RenameWarnings? = null
+
+  private fun notifyRejected(server: String, library: Set<String>) {
     NotificationGroupManager.getInstance().getNotificationGroup(NOTIFICATION_GROUP)
-      .createNotification(CoreBundle.message("lsp.edit.library.skipped", server, skipped.size, shown), NotificationType.INFORMATION)
+      .createNotification(CoreBundle.message("lsp.edit.library.rejected", server, library.size, LibraryEdits.names(library)), NotificationType.WARNING)
       .notify(project)
   }
 
@@ -89,7 +95,6 @@ open class TracingClientFeatures : LSPClientFeatures() {
     const val RENAME_PREVIEW_KEY: String = "restudio.lsp.rename.preview"
 
     private const val NOTIFICATION_GROUP = "ReStudio"
-    private const val SHOWN_FILES = 3
 
     /** The name of the server for the user. */
     fun serverName(features: TracingClientFeatures): String =
@@ -121,7 +126,7 @@ class FilteringLauncherBuilder<S : LanguageServer>(features: TracingClientFeatur
   /** Gives the reason when the server rejects a rename. It applies to all the servers of ReStudio. */
   private val renameReasons = PrepareRenameReasons({ TracingClientFeatures.serverName(features) })
 
-  /** Removes the library edits and shows the rename preview. It applies to all the servers of ReStudio. */
+  /** Blocks the library edits and shows the rename preview. It applies to all the servers of ReStudio. */
   private val serverEdits = features.createServerEdits()
 
   init {

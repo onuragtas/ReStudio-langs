@@ -9,6 +9,8 @@ import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.restudio.core.CoreBundle
 import org.eclipse.lsp4j.ApplyWorkspaceEditParams
+import org.eclipse.lsp4j.ApplyWorkspaceEditResponse
+import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.RenameFile
@@ -35,43 +37,50 @@ import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage
  * - phpactor-vendor: Phpactor 2026.10.07 renames the facade `Route`. It edits 6 Laravel files in `vendor/` and
  *   `routes/web.php`, and it renames the file `vendor/.../Facades/Route.php` to `vendor/.../Macroable/Facades/Router.php`.
  * - vtsls-react: vtsls renames `useState` (from `node_modules/react`) only in `App.tsx`.
+ * - gopls-fmt-println: gopls renames `fmt.Println` in fzf (quality case go/rename-reject-stdlib). It edits 4 project
+ *   files and 4 GOROOT files.
+ * - phpactor-str-uuid: Phpactor renames `Str::uuid` in laravel.io (quality case php/rename-reject-vendor-method). It
+ *   edits 10 project files and 18 files in `vendor/`, the declaration in `Str.php` too.
  */
 class ServerEditsTest : BasePlatformTestCase() {
   private val previews = mutableListOf<Preview>()
   private val notified = mutableListOf<Set<String>>()
   private var previewEnabled = true
+  private var warnings: RenameWarnings? = null
 
-  private class Preview(val edit: WorkspaceEdit, val skipped: Set<String>, val done: (WorkspaceEdit?) -> Unit)
+  private class Preview(val edit: WorkspaceEdit, val warnings: RenameWarnings?, val done: (WorkspaceEdit?) -> Unit)
 
   // The preview decision.
 
   fun `test a rename in one file applies at once`() {
-    assertEquals(RenameDecision.APPLY, RenameDecision.of(setOf("a.go"), false, emptySet(), true))
+    assertEquals(RenameDecision.APPLY, RenameDecision.of(setOf("a.go"), false, emptySet(), false, true))
   }
 
   fun `test a rename in more files gets a preview`() {
-    assertEquals(RenameDecision.PREVIEW, RenameDecision.of(setOf("a.go", "b.go"), false, emptySet(), true))
+    assertEquals(RenameDecision.PREVIEW, RenameDecision.of(setOf("a.go", "b.go"), false, emptySet(), false, true))
   }
 
   fun `test a file operation gets a preview`() {
-    assertEquals(RenameDecision.PREVIEW, RenameDecision.of(setOf("a.ts"), true, emptySet(), true))
+    assertEquals(RenameDecision.PREVIEW, RenameDecision.of(setOf("a.ts"), true, emptySet(), false, true))
   }
 
-  fun `test removed library edits give a preview also for one file`() {
-    assertEquals(RenameDecision.PREVIEW, RenameDecision.of(setOf("a.php"), false, setOf("vendor/b.php"), true))
+  fun `test a library file blocks the full rename`() {
+    assertEquals(RenameDecision.BLOCK, RenameDecision.of(setOf("a.php", "vendor/b.php"), false, setOf("vendor/b.php"), false, true))
+    assertEquals(RenameDecision.BLOCK, RenameDecision.of(setOf("vendor/b.php"), false, setOf("vendor/b.php"), false, true))
+    assertEquals(RenameDecision.BLOCK, RenameDecision.of(setOf("a.php", "vendor/b.php"), false, setOf("vendor/b.php"), true, false))
   }
 
-  fun `test only library edits block the rename`() {
-    assertEquals(RenameDecision.BLOCK, RenameDecision.of(emptySet(), false, setOf("vendor/b.php"), true))
-    assertEquals(RenameDecision.BLOCK, RenameDecision.of(emptySet(), false, setOf("vendor/b.php"), false))
+  fun `test warnings give a preview also for one file and with the preview off`() {
+    assertEquals(RenameDecision.PREVIEW, RenameDecision.of(setOf("a.php"), false, emptySet(), true, true))
+    assertEquals(RenameDecision.PREVIEW, RenameDecision.of(setOf("a.php"), false, emptySet(), true, false))
   }
 
   fun `test an empty edit goes to LSP4IJ`() {
-    assertEquals(RenameDecision.APPLY, RenameDecision.of(emptySet(), false, emptySet(), true))
+    assertEquals(RenameDecision.APPLY, RenameDecision.of(emptySet(), false, emptySet(), false, true))
   }
 
   fun `test no preview when the user turned it off`() {
-    assertEquals(RenameDecision.APPLY, RenameDecision.of(setOf("a.go", "b.go"), true, setOf("c.go"), false))
+    assertEquals(RenameDecision.APPLY, RenameDecision.of(setOf("a.go", "b.go"), true, emptySet(), false, false))
   }
 
   // The package directories.
@@ -100,50 +109,58 @@ class ServerEditsTest : BasePlatformTestCase() {
     assertNull("The response waits for the user", response)
     val preview = previews.single()
     assertEquals(3, LibraryEdits.files(preview.edit).size)
-    assertTrue(preview.skipped.isEmpty())
+    assertNull(preview.warnings)
     assertTrue(notified.isEmpty())
   }
 
-  fun `test go rename removes the GOROOT files`() {
+  fun `test go rename that edits GOROOT is blocked`() {
     // The check can look for the recorded GOROOT files. They are on the computer of the recording only.
     VfsRootAccess.allowRootAccess(testRootDisposable, "/opt/homebrew")
     addProject("api/cmd/server/main.go")
     val (edit, params) = recorded("gopls-goroot")
-    rename(edit, params)
-    val preview = previews.single()
-    assertEquals(listOf(root() + "api/cmd/server/main.go"), LibraryEdits.files(preview.edit).toList())
-    assertEquals(
-      setOf("file:///opt/homebrew/Cellar/go/1.27.3/libexec/src/net/http/server.go", "file:///opt/homebrew/Cellar/go/1.27.3/libexec/src/net/http/doc.go"),
-      preview.skipped,
-    )
-    assertEquals(preview.skipped, notified.single())
+    assertBlocked(rename(edit, params), 2, "server.go, doc.go")
+    assertTrue(previews.isEmpty())
+  }
+
+  fun `test go rename of fmt Println is blocked`() {
+    VfsRootAccess.allowRootAccess(testRootDisposable, "/opt/homebrew")
+    addProject("main.go", "src/algo/algo.go", "src/options.go", "src/util/chars_test.go")
+    val (edit, params) = recorded("gopls-fmt-println")
+    assertEquals(8, LibraryEdits.files(edit).size)
+    assertBlocked(rename(edit, params), 4, "testing.go, print.go, doc.go, …")
+    assertTrue(previews.isEmpty())
   }
 
   fun `test go rename in the module cache is blocked`() {
     val edit = textEdit("file:///home/u/go/pkg/mod/github.com/gorilla/mux@v1.8.1/mux.go", "file:///home/u/go/pkg/mod/github.com/gorilla/mux@v1.8.1/route.go")
-    val response = rename(edit, params("file:///home/u/go/pkg/mod/github.com/gorilla/mux@v1.8.1/mux.go"))!!
-    assertNull(response.result)
-    assertEquals(CoreBundle.message("lsp.rename.library.only", 2), response.error.message)
+    assertBlocked(rename(edit, params("file:///home/u/go/pkg/mod/github.com/gorilla/mux@v1.8.1/mux.go")), 2, "mux.go, route.go")
     assertTrue(previews.isEmpty())
   }
 
-  fun `test php rename removes the vendor files`() {
+  fun `test php rename that edits vendor is blocked`() {
     addProject("routes/web.php")
     val (edit, params) = recorded("phpactor-vendor")
-    rename(edit, params)
-    val preview = previews.single()
-    assertEquals(listOf(root() + "routes/web.php"), LibraryEdits.files(preview.edit).toList())
-    assertFalse(LibraryEdits.hasResourceOperations(preview.edit))
     // 6 edited files and the new name of the renamed file.
-    assertEquals(7, preview.skipped.size)
-    assertTrue(preview.skipped.all { "/vendor/laravel/framework/" in it })
+    assertBlocked(rename(edit, params), 7, null)
+    assertTrue(previews.isEmpty())
   }
 
-  fun `test php rename only in vendor is blocked`() {
-    val (edit, params) = recorded("phpactor-vendor")
-    edit.documentChanges = edit.documentChanges.filter { change -> LibraryEdits.uris(change).all { "/vendor/" in it } }
+  fun `test php rename of Str uuid is blocked and no project file changes`() {
+    val project = listOf(
+      "app/Http/Controllers/Forum/ThreadsController.php", "app/Http/Controllers/ReplyController.php",
+      "app/Http/Controllers/Articles/ArticlesController.php", "tests/Integration/Models/ThreadTest.php",
+      "tests/Integration/Jobs/CreateThreadTest.php", "tests/Integration/Jobs/ModerateForumContentTest.php",
+      "tests/Integration/Jobs/ReviewArticleTest.php", "tests/Integration/Jobs/CreateReplyTest.php",
+      "tests/Integration/Jobs/CreateArticleTest.php", "tests/Feature/SubscriptionsTest.php",
+    )
+    addProject(*project.toTypedArray())
+    val (edit, params) = recorded("phpactor-str-uuid")
+    assertEquals(28, LibraryEdits.files(edit).size)
     val response = rename(edit, params)!!
-    assertEquals(CoreBundle.message("lsp.rename.library.only", 7), response.error.message)
+    assertBlocked(response, 18, "Str.php, Task.php, FileUploadStateCast.php, …")
+    // LSP4IJ gets no edit, so the 10 project files do not change.
+    assertNull(response.result)
+    assertTrue(previews.isEmpty())
   }
 
   fun `test typescript rename in one file applies at once`() {
@@ -155,13 +172,37 @@ class ServerEditsTest : BasePlatformTestCase() {
     assertTrue(previews.isEmpty())
   }
 
-  fun `test typescript rename removes node_modules`() {
+  fun `test typescript rename that edits node_modules is blocked`() {
     addProject("src/App.tsx")
     val edit = textEdit(root() + "src/App.tsx", "file:///home/u/web/node_modules/@types/react/index.d.ts")
-    rename(edit, params(root() + "src/App.tsx"))
-    val preview = previews.single()
-    assertEquals(listOf(root() + "src/App.tsx"), LibraryEdits.files(preview.edit).toList())
-    assertEquals(setOf("file:///home/u/web/node_modules/@types/react/index.d.ts"), preview.skipped)
+    assertBlocked(rename(edit, params(root() + "src/App.tsx")), 1, "index.d.ts")
+    assertTrue(previews.isEmpty())
+  }
+
+  // The warnings.
+
+  fun `test warnings give a preview of a one file rename`() {
+    addProject("src/App.tsx")
+    val place = Location(root() + "src/view.html", range())
+    warnings = RenameWarnings("not changed", listOf(place))
+    val (edit, params) = recorded("vtsls-react")
+    assertNull("The response waits for the user", rename(edit, params))
+    assertEquals(listOf(place), previews.single().warnings!!.places)
+  }
+
+  fun `test no warnings and no preview for a blocked rename`() {
+    addProject("src/App.tsx")
+    warnings = RenameWarnings("not changed", listOf(Location(root() + "src/view.html", range())))
+    val edit = textEdit(root() + "src/App.tsx", "file:///home/u/web/node_modules/@types/react/index.d.ts")
+    assertBlocked(rename(edit, params(root() + "src/App.tsx")), 1, "index.d.ts")
+    assertTrue(previews.isEmpty())
+  }
+
+  fun `test empty warnings do not give a preview`() {
+    addProject("src/App.tsx")
+    warnings = RenameWarnings("not changed", emptyList())
+    val (edit, params) = recorded("vtsls-react")
+    assertSame(edit, rename(edit, params)!!.result)
   }
 
   fun `test a file outside the project content is a library file`() {
@@ -220,16 +261,32 @@ class ServerEditsTest : BasePlatformTestCase() {
 
   // The other messages.
 
-  fun `test applyEdit of the server loses the library edits`() {
+  fun `test applyEdit with library edits is rejected`() {
     addProject("routes/web.php")
     val (edit, _) = recorded("phpactor-vendor")
     val received = mutableListOf<Message>()
-    val (_, toClient) = edits(received)
+    val toServerMessages = mutableListOf<Message>()
+    val (_, toClient) = edits(received, toServerMessages)
     toClient.consume(RequestMessage().apply { id = "9"; method = ServerEdits.APPLY_EDIT; params = ApplyWorkspaceEditParams(edit) })
-    val request = received.single() as RequestMessage
-    assertEquals(listOf(root() + "routes/web.php"), LibraryEdits.files((request.params as ApplyWorkspaceEditParams).edit).toList())
+    assertTrue("LSP4IJ does not get the request", received.isEmpty())
+    val answer = toServerMessages.single() as ResponseMessage
+    assertEquals("9", answer.id)
+    val result = answer.result as ApplyWorkspaceEditResponse
+    assertFalse(result.isApplied)
+    assertTrue(result.failureReason.isNotEmpty())
     assertEquals(7, notified.single().size)
     assertTrue(previews.isEmpty())
+  }
+
+  fun `test applyEdit of project files goes to LSP4IJ`() {
+    addProject("routes/web.php")
+    val edit = textEdit(root() + "routes/web.php")
+    val received = mutableListOf<Message>()
+    val (_, toClient) = edits(received)
+    val request = RequestMessage().apply { id = "9"; method = ServerEdits.APPLY_EDIT; params = ApplyWorkspaceEditParams(edit) }
+    toClient.consume(request)
+    assertSame(request, received.single())
+    assertTrue(notified.isEmpty())
   }
 
   fun `test the rename requests of PrepareRenameReasons are not held`() {
@@ -268,22 +325,33 @@ class ServerEditsTest : BasePlatformTestCase() {
     return received.singleOrNull() as ResponseMessage?
   }
 
-  private fun edits(received: MutableList<Message>): Pair<MessageConsumer, MessageConsumer> {
+  private fun edits(received: MutableList<Message>, toServerMessages: MutableList<Message> = received): Pair<MessageConsumer, MessageConsumer> {
     val edits = ServerEdits(
       isLibrary = ProjectLibraryCheck(project, ::findFile),
-      preview = { edit, _, skipped, done -> previews += Preview(edit, skipped, done) },
-      notifySkipped = { notified += it },
+      preview = { edit, _, warnings, done -> previews += Preview(edit, warnings, done) },
+      notifyRejected = { notified += it },
       previewEnabled = { previewEnabled },
       execute = { it.run() },
+      warnings = { warnings },
     )
-    val toServer = edits.toServer { received += it }
+    val toServer = edits.toServer { toServerMessages += it }
     val toClient = edits.toClient { message ->
       received += message
       if (message is ResponseMessage) lastResponse = message
     }
     toServer.consume(RequestMessage().apply { id = "1"; method = ServerEdits.RENAME; params = params(root() + "x") })
     received.clear()
+    toServerMessages.clear()
     return toServer to toClient
+  }
+
+  /** The rename gives an error with the count of library files and their names ([names] `null`: any names). */
+  private fun assertBlocked(response: ResponseMessage?, count: Int, names: String?) {
+    assertNotNull("The block answers at once", response)
+    assertNull(response!!.result)
+    assertEquals(ResponseErrorCode.RequestFailed.value, response.error.code)
+    if (names != null) assertEquals(CoreBundle.message("lsp.rename.library", count, names), response.error.message)
+    else assertTrue(response.error.message, response.error.message.startsWith(CoreBundle.message("lsp.rename.library", count, "").substringBefore(": ")))
   }
 
   private fun findFile(uri: String) = VirtualFileManager.getInstance().findFileByUrl(uri)

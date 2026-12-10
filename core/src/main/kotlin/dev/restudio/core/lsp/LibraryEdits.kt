@@ -16,7 +16,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.Either
 import java.net.URI
 
 /**
- * Removes the edits of library files from a [WorkspaceEdit].
+ * Finds the edits of library files in a [WorkspaceEdit].
  *
  * A language server can edit files that the project does not own. The recorded traffic shows two cases:
  * - Phpactor renames a symbol also in the Composer packages in `vendor/`.
@@ -44,29 +44,14 @@ object LibraryEdits {
     return PACKAGE_DIRECTORIES.any { it.containsMatchIn(normalized) }
   }
 
-  /**
-   * Changes [edit] in place. It removes each change of a file for which [isLibrary] gives `true`.
-   *
-   * Returns the URIs of the files that it removed.
-   */
-  fun remove(edit: WorkspaceEdit, isLibrary: (uri: String) -> Boolean): Set<String> {
-    val skipped = linkedSetOf<String>()
-    val cache = HashMap<String, Boolean>()
-    val library = { uri: String -> cache.getOrPut(uri) { isLibrary(uri) } }
-    edit.changes?.let { changes ->
-      val removed = changes.keys.filter(library)
-      skipped += removed
-      if (removed.isNotEmpty()) edit.changes = changes.filterKeys { it !in removed }
-    }
-    edit.documentChanges?.let { changes ->
-      val kept = changes.filter { change ->
-        val removed = uris(change).filter(library)
-        skipped += removed
-        removed.isEmpty()
-      }
-      if (kept.size != changes.size) edit.documentChanges = kept
-    }
-    return skipped
+  /** Returns the library files of [edit], in the order of the edit. */
+  fun libraryFiles(edit: WorkspaceEdit, isLibrary: (uri: String) -> Boolean): Set<String> =
+    files(edit).filterTo(linkedSetOf(), isLibrary)
+
+  /** Returns the file names of [uris] for a message: [shown] names at most, then "…". */
+  fun names(uris: Collection<String>, shown: Int = 3): String {
+    val names = uris.map { path(it).substringAfterLast('/') }.distinct()
+    return names.take(shown).joinToString(", ") + if (names.size > shown) ", …" else ""
   }
 
   /** The URIs of the files that [change] edits. */

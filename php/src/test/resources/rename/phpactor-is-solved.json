@@ -1,0 +1,37 @@
+{
+  "request": {
+    "textDocument": {
+      "uri": "$ROOT/app/Models/Thread.php"
+    },
+    "position": {
+      "line": 157,
+      "character": 21
+    },
+    "newName": "hasSolution"
+  },
+  "result": {
+    "documentChanges": [
+      {
+        "textDocument": {
+          "uri": "$ROOT/app/Models/Thread.php",
+          "version": 1
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 157,
+                "character": 20
+              },
+              "end": {
+                "line": 157,
+                "character": 28
+              }
+            },
+            "newText": "hasSolution"
+          }
+        ]
+      }
+    ]
+  }
+}

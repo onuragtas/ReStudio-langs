@@ -85,16 +85,16 @@ class UsageViewRenamePreview(
   private val serverName: () -> String,
   private val findFile: (uri: String) -> VirtualFile?,
 ) : RenamePreview {
-  override fun show(edit: WorkspaceEdit, params: RenameParams, skipped: Set<String>, done: (WorkspaceEdit?) -> Unit) {
+  override fun show(edit: WorkspaceEdit, params: RenameParams, warnings: RenameWarnings?, done: (WorkspaceEdit?) -> Unit) {
     val once = AtomicBoolean()
     // The first answer wins. LSP4IJ applies the edit in a write command after it gets the response, so the answer
     // does not go on in the current thread (it can be the EDT in an action of the usage view).
     val finish = { result: WorkspaceEdit? ->
       if (once.compareAndSet(false, true)) ApplicationManager.getApplication().executeOnPooledThread { done(result) }
     }
-    ReadAction.nonBlocking<List<Pair<Usage, EditPart>>> { usages(edit) }
+    ReadAction.nonBlocking<Pair<List<Pair<Usage, EditPart>>, List<Usage>>> { usages(edit) to warningUsages(warnings) }
       .expireWith(project)
-      .finishOnUiThread(ModalityState.nonModal()) { usages -> showView(edit, params, skipped, usages, finish) }
+      .finishOnUiThread(ModalityState.nonModal()) { (usages, warned) -> showView(edit, params, warnings, usages, warned, finish) }
       .submit(AppExecutorUtil.getAppExecutorService())
       .onError { error ->
         LOG.warn("Cannot show the rename preview", error)
@@ -119,11 +119,25 @@ class UsageViewRenamePreview(
       UsageInfo2UsageAdapter(info) to part
     }
 
+  /**
+   * The places of [warnings] as non-code usages. The usage view shows them in a separate group with the text of
+   * [warnings]. They are not edits: to exclude them changes nothing.
+   */
+  private fun warningUsages(warnings: RenameWarnings?): List<Usage> =
+    warnings?.places.orEmpty().mapNotNull { place ->
+      val file = findFile(place.uri) ?: return@mapNotNull null
+      val psiFile = PsiManager.getInstance(project).findFile(file) ?: return@mapNotNull null
+      val document = FileDocumentManager.getInstance().getDocument(file) ?: return@mapNotNull null
+      val start = offset(document, place.range.start)
+      UsageInfo2UsageAdapter(UsageInfo(psiFile, start, maxOf(start, offset(document, place.range.end)), true))
+    }
+
   private fun showView(
     edit: WorkspaceEdit,
     params: RenameParams,
-    skipped: Set<String>,
+    warnings: RenameWarnings?,
     usages: List<Pair<Usage, EditPart>>,
+    warned: List<Usage>,
     finish: (WorkspaceEdit?) -> Unit,
   ) {
     if (project.isDisposed) return finish(null)
@@ -131,15 +145,16 @@ class UsageViewRenamePreview(
     if (usages.isEmpty()) return finish(edit)
     val presentation = UsageViewPresentation().apply {
       tabText = CoreBundle.message("lsp.rename.preview.tab", params.newName)
-      targetsNodeText = if (skipped.isEmpty()) CoreBundle.message("lsp.rename.preview.targets", serverName())
-      else CoreBundle.message("lsp.rename.preview.targets.skipped", serverName(), skipped.size)
+      targetsNodeText = CoreBundle.message("lsp.rename.preview.targets", serverName())
       codeUsagesString = CoreBundle.message("lsp.rename.preview.edits", params.newName)
+      if (warnings != null) nonCodeUsagesString = warnings.text
       isShowCancelButton = true
       isOpenInNewTab = true
       isShowReadOnlyStatusAsRed = true
     }
     val parts = usages.toMap()
-    val view = UsageViewManager.getInstance(project).showUsages(UsageTarget.EMPTY_ARRAY, usages.map { it.first }.toTypedArray(), presentation)
+    val shown = usages.map { it.first } + warned
+    val view = UsageViewManager.getInstance(project).showUsages(UsageTarget.EMPTY_ARRAY, shown.toTypedArray(), presentation)
     view.addPerformOperationAction(
       {
         EditParts.remove(edit, view.excludedUsages.mapNotNull { parts[it] })

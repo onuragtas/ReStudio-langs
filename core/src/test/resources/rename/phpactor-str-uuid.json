@@ -1,0 +1,968 @@
+{
+  "request": {
+    "textDocument": {
+      "uri": "$ROOT/app/Http/Controllers/Forum/ThreadsController.php"
+    },
+    "position": {
+      "line": 111,
+      "character": 78
+    },
+    "newName": "Renamed"
+  },
+  "result": {
+    "documentChanges": [
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/framework/src/Illuminate/Support/Str.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 2110,
+                "character": 27
+              },
+              "end": {
+                "line": 2110,
+                "character": 31
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 2182,
+                "character": 28
+              },
+              "end": {
+                "line": 2182,
+                "character": 32
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 2208,
+                "character": 21
+              },
+              "end": {
+                "line": 2208,
+                "character": 25
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/app/Http/Controllers/ReplyController.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 29,
+                "character": 76
+              },
+              "end": {
+                "line": 29,
+                "character": 80
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/app/Http/Controllers/Articles/ArticlesController.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 110,
+                "character": 78
+              },
+              "end": {
+                "line": 110,
+                "character": 82
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/tests/Integration/Models/ThreadTest.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 92,
+                "character": 39
+              },
+              "end": {
+                "line": 92,
+                "character": 43
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/tests/Integration/Jobs/CreateThreadTest.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 14,
+                "character": 17
+              },
+              "end": {
+                "line": 14,
+                "character": 21
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/tests/Integration/Jobs/ModerateForumContentTest.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 34,
+                "character": 17
+              },
+              "end": {
+                "line": 34,
+                "character": 21
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 70,
+                "character": 17
+              },
+              "end": {
+                "line": 70,
+                "character": 21
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 113,
+                "character": 17
+              },
+              "end": {
+                "line": 113,
+                "character": 21
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/tests/Integration/Jobs/ReviewArticleTest.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 20,
+                "character": 17
+              },
+              "end": {
+                "line": 20,
+                "character": 21
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 110,
+                "character": 17
+              },
+              "end": {
+                "line": 110,
+                "character": 21
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/tests/Integration/Jobs/CreateReplyTest.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 20,
+                "character": 17
+              },
+              "end": {
+                "line": 20,
+                "character": 21
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/tests/Integration/Jobs/CreateArticleTest.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 15,
+                "character": 17
+              },
+              "end": {
+                "line": 15,
+                "character": 21
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 35,
+                "character": 17
+              },
+              "end": {
+                "line": 35,
+                "character": 21
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/tests/Feature/SubscriptionsTest.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 28,
+                "character": 41
+              },
+              "end": {
+                "line": 28,
+                "character": 45
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 37,
+                "character": 17
+              },
+              "end": {
+                "line": 37,
+                "character": 21
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 51,
+                "character": 42
+              },
+              "end": {
+                "line": 51,
+                "character": 46
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 63,
+                "character": 41
+              },
+              "end": {
+                "line": 63,
+                "character": 45
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 72,
+                "character": 41
+              },
+              "end": {
+                "line": 72,
+                "character": 45
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/spatie/laravel-schedule-monitor/src/Support/ScheduledTasks/Tasks/Task.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 38,
+                "character": 39
+              },
+              "end": {
+                "line": 38,
+                "character": 43
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/filament/schemas/src/Components/StateCasts/FileUploadStateCast.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 37,
+                "character": 37
+              },
+              "end": {
+                "line": 37,
+                "character": 41
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/filament/forms/src/Components/Concerns/CanGenerateUuids.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 33,
+                "character": 29
+              },
+              "end": {
+                "line": 33,
+                "character": 33
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 85,
+                "character": 37
+              },
+              "end": {
+                "line": 85,
+                "character": 41
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/filament/support/src/Concerns/CanLazyLoadState.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 76,
+                "character": 36
+              },
+              "end": {
+                "line": 76,
+                "character": 40
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/framework/src/Illuminate/Bus/Batchable.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 93,
+                "character": 39
+              },
+              "end": {
+                "line": 93,
+                "character": 43
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/framework/src/Illuminate/Queue/Queue.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 179,
+                "character": 36
+              },
+              "end": {
+                "line": 179,
+                "character": 40
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 318,
+                "character": 36
+              },
+              "end": {
+                "line": 318,
+                "character": 40
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/framework/src/Illuminate/Queue/SqsQueue.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 560,
+                "character": 28
+              },
+              "end": {
+                "line": 560,
+                "character": 32
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/framework/src/Illuminate/Queue/Jobs/FakeJob.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 37,
+                "character": 43
+              },
+              "end": {
+                "line": 37,
+                "character": 47
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/framework/src/Illuminate/Notifications/NotificationSender.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 116,
+                "character": 48
+              },
+              "end": {
+                "line": 116,
+                "character": 52
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 231,
+                "character": 44
+              },
+              "end": {
+                "line": 231,
+                "character": 48
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/framework/src/Illuminate/Support/Defer/DeferredCallback.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 15,
+                "character": 45
+              },
+              "end": {
+                "line": 15,
+                "character": 49
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/framework/src/Illuminate/Support/Testing/Fakes/QueueFake.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 668,
+                "character": 40
+              },
+              "end": {
+                "line": 668,
+                "character": 44
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 760,
+                "character": 40
+              },
+              "end": {
+                "line": 760,
+                "character": 44
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 813,
+                "character": 36
+              },
+              "end": {
+                "line": 813,
+                "character": 40
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/framework/src/Illuminate/Support/Testing/Fakes/NotificationFake.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 340,
+                "character": 50
+              },
+              "end": {
+                "line": 340,
+                "character": 54
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/framework/src/Illuminate/View/Compilers/Concerns/CompilesConditionals.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 303,
+                "character": 69
+              },
+              "end": {
+                "line": 303,
+                "character": 73
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/framework/src/Illuminate/View/Compilers/Concerns/CompilesStacks.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 42,
+                "character": 45
+              },
+              "end": {
+                "line": 42,
+                "character": 49
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 91,
+                "character": 45
+              },
+              "end": {
+                "line": 91,
+                "character": 49
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/ai/functions.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 112,
+                "character": 44
+              },
+              "end": {
+                "line": 112,
+                "character": 48
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/ai/src/Gateway/Bedrock/BedrockTextGateway.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 273,
+                "character": 35
+              },
+              "end": {
+                "line": 273,
+                "character": 39
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 278,
+                "character": 26
+              },
+              "end": {
+                "line": 278,
+                "character": 30
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 306,
+                "character": 36
+              },
+              "end": {
+                "line": 306,
+                "character": 40
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 309,
+                "character": 30
+              },
+              "end": {
+                "line": 309,
+                "character": 34
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 320,
+                "character": 41
+              },
+              "end": {
+                "line": 320,
+                "character": 45
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 323,
+                "character": 30
+              },
+              "end": {
+                "line": 323,
+                "character": 34
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 364,
+                "character": 42
+              },
+              "end": {
+                "line": 364,
+                "character": 46
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 381,
+                "character": 38
+              },
+              "end": {
+                "line": 381,
+                "character": 42
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 438,
+                "character": 38
+              },
+              "end": {
+                "line": 438,
+                "character": 42
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 452,
+                "character": 42
+              },
+              "end": {
+                "line": 452,
+                "character": 46
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 478,
+                "character": 42
+              },
+              "end": {
+                "line": 478,
+                "character": 46
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 511,
+                "character": 30
+              },
+              "end": {
+                "line": 511,
+                "character": 34
+              }
+            },
+            "newText": "Renamed"
+          },
+          {
+            "range": {
+              "start": {
+                "line": 1022,
+                "character": 29
+              },
+              "end": {
+                "line": 1022,
+                "character": 33
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/vendor/laravel/ai/src/Gateway/TypeSafeGateway.php",
+          "version": 0
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 48,
+                "character": 63
+              },
+              "end": {
+                "line": 48,
+                "character": 67
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      },
+      {
+        "textDocument": {
+          "uri": "$ROOT/app/Http/Controllers/Forum/ThreadsController.php",
+          "version": 1
+        },
+        "edits": [
+          {
+            "range": {
+              "start": {
+                "line": 111,
+                "character": 77
+              },
+              "end": {
+                "line": 111,
+                "character": 81
+              }
+            },
+            "newText": "Renamed"
+          }
+        ]
+      }
+    ]
+  }
+}

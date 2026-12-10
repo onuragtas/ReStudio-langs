@@ -3,6 +3,7 @@ package dev.restudio.php.lsp
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import dev.restudio.core.lsp.RenameWarnings
 import dev.restudio.core.lsp.TracingClientFeatures
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
@@ -14,6 +15,7 @@ import dev.restudio.php.settings.IntelephenseLicence
 import dev.restudio.php.settings.PhpLanguageServer
 import dev.restudio.php.settings.PhpSettings
 import org.eclipse.lsp4j.InitializeParams
+import org.eclipse.lsp4j.RenameParams
 import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.TextDocumentPositionParams
 import org.eclipse.lsp4j.jsonrpc.messages.Message
@@ -25,8 +27,9 @@ import java.net.URI
 /**
  * The client features of the PHP language server.
  *
- * The core filter ([dev.restudio.core.lsp.ServerEdits]) removes the edits in `vendor/` from the rename result, for
- * example Phpactor renames a symbol also in the Laravel sources (see the plan).
+ * The core check ([dev.restudio.core.lsp.ServerEdits]) blocks a rename that changes files in `vendor/`, for example
+ * Phpactor renames `Str::uuid` also in the Laravel sources. The rename preview shows the calls in the Blade templates
+ * that the server does not change ([BladeUsages]).
  *
  * When Phpactor runs in a Docker container ([PhpDocker]), the class also maps the file URIs. The server gets the
  * container paths, and the IDE gets the host paths back.
@@ -41,6 +44,8 @@ class PhpClientFeatures : TracingClientFeatures() {
     val hostPath = dockerTarget?.hostPath(fileUri) ?: return super.findFileByUri(fileUri)
     return LocalFileSystem.getInstance().findFileByPath(hostPath)
   }
+
+  override fun renameWarnings(params: RenameParams): RenameWarnings? = BladeUsages(project, ::findFileByUri).find(params)
 
   override fun initializeParams(initializeParams: InitializeParams) {
     super.initializeParams(initializeParams)
