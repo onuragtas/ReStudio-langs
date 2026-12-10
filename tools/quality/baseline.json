@@ -7,10 +7,7 @@
     "def-facade-user",
     "refs-method-via-facade",
     "rename-method-used-in-blade",
-    "rename-reject-vendor-method",
-    "compl-class-unimported",
-    "diag-clean-controller",
-    "diag-clean-model"
+    "rename-reject-vendor-method"
   ],
   "web": []
 }

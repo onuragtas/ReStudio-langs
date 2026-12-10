@@ -22,6 +22,9 @@ class PhpSettings : SimplePersistentStateComponent<PhpSettings.Options>(Options(
 
     /** The Phpactor diagnostic codes that the server does not report, separated by commas or spaces. */
     var ignoredDiagnosticCodes: String? by string("")
+
+    /** `true` when Phpactor does not report `worse.missing_member` in a Laravel project. */
+    var laravelIgnoreMissingMember: Boolean by property(true)
   }
 
   /** The codes of [Options.ignoredDiagnosticCodes] as a list. */
@@ -29,6 +32,18 @@ class PhpSettings : SimplePersistentStateComponent<PhpSettings.Options>(Options(
     get() = state.ignoredDiagnosticCodes.orEmpty().split(',', ' ', '\n').map(String::trim).filter(String::isNotEmpty).distinct()
     set(value) {
       state.ignoredDiagnosticCodes = value.joinToString(", ")
+    }
+
+  /**
+   * `true` when Phpactor does not report `worse.missing_member` in a Laravel project (the default). Phpactor does not
+   * know the Laravel magic: the Eloquent scopes, the static builder calls on a model (`Tag::orderBy`) and the methods
+   * of the facades. On laravel.io, all 8 diagnostics of a clean controller are of this code, also with the
+   * ide-helper files (see `docs/quality.md`). The setting has no effect in other projects.
+   */
+  var laravelIgnoreMissingMember: Boolean
+    get() = state.laravelIgnoreMissingMember
+    set(value) {
+      state.laravelIgnoreMissingMember = value
     }
 
   var languageServer: PhpLanguageServer

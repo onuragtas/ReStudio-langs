@@ -5,17 +5,29 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import dev.restudio.core.lsp.RenameWarnings
 import dev.restudio.core.lsp.TracingClientFeatures
+import com.intellij.openapi.application.runReadActionBlocking
+import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import dev.restudio.php.docker.ContainerUris
 import dev.restudio.php.docker.PhpDocker
 import dev.restudio.php.docker.PhpDockerTarget
+import dev.restudio.php.laravel.LaravelIdeHelper
 import dev.restudio.php.docker.fileUri
 import dev.restudio.php.settings.IntelephenseLicence
 import dev.restudio.php.settings.PhpLanguageServer
 import dev.restudio.php.settings.PhpSettings
+import com.intellij.util.concurrency.AppExecutorUtil
+import com.redhat.devtools.lsp4ij.LanguageServerManager
+import com.redhat.devtools.lsp4ij.ServerStatus
+import org.eclipse.lsp4j.DidSaveTextDocumentParams
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.RenameParams
+import org.eclipse.lsp4j.TextDocumentIdentifier
+import org.eclipse.lsp4j.jsonrpc.Launcher
+import org.eclipse.lsp4j.services.LanguageServer
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import org.eclipse.lsp4j.WorkspaceFolder
 import org.eclipse.lsp4j.TextDocumentPositionParams
 import org.eclipse.lsp4j.jsonrpc.messages.Message
@@ -33,9 +45,22 @@ import java.net.URI
  *
  * When Phpactor runs in a Docker container ([PhpDocker]), the class also maps the file URIs. The server gets the
  * container paths, and the IDE gets the host paths back.
+ *
+ * For Phpactor, [PhpactorRelint] gets the diagnostics again for the open files whose lint Phpactor discarded. In a
+ * Laravel project, Phpactor does not report `worse.missing_member` ([PhpSettings.laravelIgnoreMissingMember]).
  */
 class PhpClientFeatures : TracingClientFeatures() {
   private val dockerTarget: PhpDockerTarget? by lazy { PhpDocker.target(project) }
+
+  /** Gets new diagnostics for the documents whose Phpactor lint is lost. It is `null` for Intelephense. */
+  @Volatile
+  private var relint: PhpactorRelint? = null
+  private val relintScheduled = AtomicBoolean(false)
+
+  override fun <S : LanguageServer> createLauncherBuilder(): Launcher.Builder<S> {
+    relint = if (PhpSettings.getInstance().languageServer == PhpLanguageServer.PHPACTOR) PhpactorRelint() else null
+    return super.createLauncherBuilder()
+  }
 
   override fun getFileUri(file: VirtualFile): URI? =
     dockerTarget?.containerUri(file.path) ?: super.getFileUri(file)
@@ -53,7 +78,11 @@ class PhpClientFeatures : TracingClientFeatures() {
       initializeParams.initializationOptions = IntelephenseLicence.initializationOptions(initializeParams.initializationOptions, IntelephenseLicence.get())
     }
     if (PhpSettings.getInstance().languageServer == PhpLanguageServer.PHPACTOR) {
-      initializeParams.initializationOptions = phpactorOptions(initializeParams.initializationOptions, PhpSettings.getInstance().ignoredDiagnosticCodes)
+      val settings = PhpSettings.getInstance()
+      val laravel = settings.laravelIgnoreMissingMember && runReadActionBlocking {
+        !project.isDisposed && ProjectRootManager.getInstance(project).contentRoots.any(LaravelIdeHelper::isLaravelRoot)
+      }
+      initializeParams.initializationOptions = phpactorOptions(initializeParams.initializationOptions, ignoredCodes(settings.ignoredDiagnosticCodes, laravel))
     }
     val target = dockerTarget ?: return
     val rootUri = fileUri(target.containerRoot).toString()
@@ -83,7 +112,29 @@ class PhpClientFeatures : TracingClientFeatures() {
       }
       is ResponseMessage -> PhpDeclarations.getInstance(project).response(message.id, message.result)
     }
+    val relint = relint
+    if (relint != null && relint.observe(message)) scheduleRelint(relint)
     return message
+  }
+
+  private fun scheduleRelint(relint: PhpactorRelint) {
+    if (!relintScheduled.compareAndSet(false, true)) return
+    AppExecutorUtil.getAppScheduledExecutorService().schedule({ runRelint(relint) }, RELINT_POLL_MS, TimeUnit.MILLISECONDS)
+  }
+
+  private fun runRelint(relint: PhpactorRelint) {
+    relintScheduled.set(false)
+    // The server started again: the new start has its own instance.
+    if (relint !== this.relint || project.isDisposed) return
+    val uri = relint.next()
+    if (uri != null) {
+      val manager = LanguageServerManager.getInstance(project)
+      if (manager.getServerStatus(PhpServerFactory.SERVER_ID) != ServerStatus.started) return
+      manager.getLanguageServer(PhpServerFactory.SERVER_ID).thenAccept { item ->
+        item?.textDocumentService?.didSave(DidSaveTextDocumentParams(TextDocumentIdentifier(uri)))
+      }
+    }
+    if (relint.hasQueue()) scheduleRelint(relint)
   }
 
   companion object {
@@ -106,7 +157,18 @@ class PhpClientFeatures : TracingClientFeatures() {
       return json
     }
 
+    /** The Phpactor code of a call to a method or property that Phpactor cannot find in the class. */
+    const val MISSING_MEMBER: String = "worse.missing_member"
+
+    /**
+     * The codes that Phpactor does not report: [userCodes] from the settings, and [MISSING_MEMBER] when
+     * [ignoreLaravelMagic] is `true` (a Laravel project and [PhpSettings.laravelIgnoreMissingMember]).
+     */
+    fun ignoredCodes(userCodes: List<String>, ignoreLaravelMagic: Boolean): List<String> =
+      if (ignoreLaravelMagic) (userCodes + MISSING_MEMBER).distinct() else userCodes
+
     private const val IGNORE_CODES = "language_server.diagnostic_ignore_codes"
     private const val DEFINITION = "textDocument/definition"
+    private const val RELINT_POLL_MS = 500L
   }
 }

@@ -64,6 +64,10 @@ class PhpConfigurable : BoundConfigurable(PhpBundle.message("settings.display.na
           .bindText({ settings.ignoredDiagnosticCodes.joinToString(", ") }, { text -> settings.ignoredDiagnosticCodes = text.split(',', ' ').filter(String::isNotBlank) })
           .comment(PhpBundle.message("settings.diagnostics.ignored.comment"))
       }
+      row {
+        checkBox(PhpBundle.message("settings.diagnostics.laravel.missing.member")).bindSelected(settings::laravelIgnoreMissingMember)
+          .comment(PhpBundle.message("settings.diagnostics.laravel.missing.member.comment"))
+      }
     }
   }
 
@@ -89,6 +93,7 @@ class PhpConfigurable : BoundConfigurable(PhpBundle.message("settings.display.na
   override fun apply() {
     val server = settings.languageServer
     val ignored = settings.ignoredDiagnosticCodes
+    val laravelMissingMember = settings.laravelIgnoreMissingMember
     val onSave = settings.phpstanOnSave
     val level = settings.phpstanLevel
     super.apply()
@@ -103,7 +108,10 @@ class PhpConfigurable : BoundConfigurable(PhpBundle.message("settings.display.na
     }
     // The factory reads the setting when the server starts. Thus a restart applies the new choice.
     // Phpactor reads the ignored codes only from the initialization options, so a change also needs a restart.
-    if (settings.languageServer != server || settings.ignoredDiagnosticCodes != ignored) restartServers()
+    if (
+      settings.languageServer != server || settings.ignoredDiagnosticCodes != ignored ||
+      settings.laravelIgnoreMissingMember != laravelMissingMember
+    ) restartServers()
     if (onSave != settings.phpstanOnSave || level != settings.phpstanLevel) {
       for (project in ProjectManager.getInstance().openProjects) PhpStan.getInstance(project).clear()
     }
