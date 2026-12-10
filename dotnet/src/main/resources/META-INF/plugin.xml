@@ -93,4 +93,9 @@
       <separator/>
     </group>
   </actions>
+  <extensions defaultExtensionNs="com.intellij">
+    <liveTemplateContext contextId="RESTUDIO_CSHARP" implementation="dev.restudio.dotnet.template.CSharpTemplateContextType"/>
+    <defaultLiveTemplates file="/liveTemplates/CSharp.xml"/>
+  </extensions>
+
 </idea-plugin>

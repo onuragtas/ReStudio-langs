@@ -1,0 +1,20 @@
+<templateSet group="C#">
+  <template name="prop" value="public $TYPE$ $NAME$ { get; set; }$END$" resource-bundle="messages.DotnetBundle" key="template.prop" toReformat="false" toShortenFQNames="false">
+    <variable name="TYPE" expression="" defaultValue="&quot;int&quot;" alwaysStopAt="true"/>
+    <variable name="NAME" expression="" defaultValue="&quot;MyProperty&quot;" alwaysStopAt="true"/>
+    <context><option name="RESTUDIO_CSHARP" value="true"/></context>
+  </template>
+  <template name="ctor" value="public $CLASS$($PARAMETERS$)&#10;{&#10;    $END$&#10;}" resource-bundle="messages.DotnetBundle" key="template.ctor" toReformat="false" toShortenFQNames="false">
+    <variable name="CLASS" expression="fileNameWithoutExtension()" defaultValue="" alwaysStopAt="true"/>
+    <variable name="PARAMETERS" expression="" defaultValue="" alwaysStopAt="true"/>
+    <context><option name="RESTUDIO_CSHARP" value="true"/></context>
+  </template>
+  <template name="foreach" value="foreach (var $ITEM$ in $COLLECTION$)&#10;{&#10;    $END$&#10;}" resource-bundle="messages.DotnetBundle" key="template.foreach" toReformat="false" toShortenFQNames="false">
+    <variable name="ITEM" expression="" defaultValue="&quot;item&quot;" alwaysStopAt="true"/>
+    <variable name="COLLECTION" expression="" defaultValue="" alwaysStopAt="true"/>
+    <context><option name="RESTUDIO_CSHARP" value="true"/></context>
+  </template>
+  <template name="cw" value="Console.WriteLine($END$);" resource-bundle="messages.DotnetBundle" key="template.cw" toReformat="false" toShortenFQNames="false">
+    <context><option name="RESTUDIO_CSHARP" value="true"/></context>
+  </template>
+</templateSet>

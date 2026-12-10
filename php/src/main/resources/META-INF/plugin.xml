@@ -78,4 +78,9 @@
     <listener class="dev.restudio.php.project.ComposerJsonListener"
               topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
   </projectListeners>
+  <extensions defaultExtensionNs="com.intellij">
+    <liveTemplateContext contextId="RESTUDIO_PHP" implementation="dev.restudio.php.template.PhpTemplateContextType"/>
+    <defaultLiveTemplates file="/liveTemplates/Php.xml"/>
+  </extensions>
+
 </idea-plugin>

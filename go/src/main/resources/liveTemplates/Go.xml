@@ -1,0 +1,24 @@
+<templateSet group="Go">
+  <template name="iferr" value="if err != nil {&#10;&#9;return $RESULT$&#10;}&#10;$END$" resource-bundle="messages.GoBundle" key="template.iferr" toReformat="false" toShortenFQNames="false">
+    <variable name="RESULT" expression="" defaultValue="&quot;err&quot;" alwaysStopAt="true"/>
+    <context><option name="RESTUDIO_GO" value="true"/></context>
+  </template>
+  <template name="for" value="for $CONDITION$ {&#10;&#9;$END$&#10;}" resource-bundle="messages.GoBundle" key="template.for" toReformat="false" toShortenFQNames="false">
+    <variable name="CONDITION" expression="" defaultValue="" alwaysStopAt="true"/>
+    <context><option name="RESTUDIO_GO" value="true"/></context>
+  </template>
+  <template name="fori" value="for $INDEX$ := 0; $INDEX$ &lt; $LIMIT$; $INDEX$++ {&#10;&#9;$END$&#10;}" resource-bundle="messages.GoBundle" key="template.fori" toReformat="false" toShortenFQNames="false">
+    <variable name="INDEX" expression="" defaultValue="&quot;i&quot;" alwaysStopAt="true"/>
+    <variable name="LIMIT" expression="" defaultValue="" alwaysStopAt="true"/>
+    <context><option name="RESTUDIO_GO" value="true"/></context>
+  </template>
+  <template name="forr" value="for $KEY$, $VALUE$ := range $COLLECTION$ {&#10;&#9;$END$&#10;}" resource-bundle="messages.GoBundle" key="template.forr" toReformat="false" toShortenFQNames="false">
+    <variable name="KEY" expression="" defaultValue="&quot;i&quot;" alwaysStopAt="true"/>
+    <variable name="VALUE" expression="" defaultValue="&quot;v&quot;" alwaysStopAt="true"/>
+    <variable name="COLLECTION" expression="" defaultValue="" alwaysStopAt="true"/>
+    <context><option name="RESTUDIO_GO" value="true"/></context>
+  </template>
+  <template name="main" value="func main() {&#10;&#9;$END$&#10;}" resource-bundle="messages.GoBundle" key="template.main" toReformat="false" toShortenFQNames="false">
+    <context><option name="RESTUDIO_GO" value="true"/></context>
+  </template>
+</templateSet>

@@ -56,4 +56,9 @@
     <listener class="dev.restudio.go.project.GoModuleFilesListener"
               topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
   </projectListeners>
+  <extensions defaultExtensionNs="com.intellij">
+    <liveTemplateContext contextId="RESTUDIO_GO" implementation="dev.restudio.go.template.GoTemplateContextType"/>
+    <defaultLiveTemplates file="/liveTemplates/Go.xml"/>
+  </extensions>
+
 </idea-plugin>

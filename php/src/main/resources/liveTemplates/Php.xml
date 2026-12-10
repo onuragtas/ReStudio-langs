@@ -1,0 +1,22 @@
+<templateSet group="PHP">
+  <template name="fore" value="foreach ($$$ITERABLE$ as $$$VALUE$) {&#10;    $END$&#10;}" resource-bundle="messages.PhpBundle" key="template.fore" toReformat="false" toShortenFQNames="false">
+    <variable name="ITERABLE" expression="" defaultValue="&quot;items&quot;" alwaysStopAt="true"/>
+    <variable name="VALUE" expression="" defaultValue="&quot;item&quot;" alwaysStopAt="true"/>
+    <context><option name="RESTUDIO_PHP" value="true"/></context>
+  </template>
+  <template name="forek" value="foreach ($$$ITERABLE$ as $$$KEY$ =&gt; $$$VALUE$) {&#10;    $END$&#10;}" resource-bundle="messages.PhpBundle" key="template.forek" toReformat="false" toShortenFQNames="false">
+    <variable name="ITERABLE" expression="" defaultValue="&quot;items&quot;" alwaysStopAt="true"/>
+    <variable name="KEY" expression="" defaultValue="&quot;key&quot;" alwaysStopAt="true"/>
+    <variable name="VALUE" expression="" defaultValue="&quot;value&quot;" alwaysStopAt="true"/>
+    <context><option name="RESTUDIO_PHP" value="true"/></context>
+  </template>
+  <template name="fn" value="fn($PARAMETERS$) =&gt; $END$" resource-bundle="messages.PhpBundle" key="template.fn" toReformat="false" toShortenFQNames="false">
+    <variable name="PARAMETERS" expression="" defaultValue="" alwaysStopAt="true"/>
+    <context><option name="RESTUDIO_PHP" value="true"/></context>
+  </template>
+  <template name="fnc" value="function $NAME$($PARAMETERS$)&#10;{&#10;    $END$&#10;}" resource-bundle="messages.PhpBundle" key="template.fnc" toReformat="false" toShortenFQNames="false">
+    <variable name="NAME" expression="" defaultValue="" alwaysStopAt="true"/>
+    <variable name="PARAMETERS" expression="" defaultValue="" alwaysStopAt="true"/>
+    <context><option name="RESTUDIO_PHP" value="true"/></context>
+  </template>
+</templateSet>
