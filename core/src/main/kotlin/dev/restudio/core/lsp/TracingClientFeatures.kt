@@ -20,8 +20,14 @@ import java.util.function.Function
  * Settings). Thus a user can send the real traffic of a problem without a debugger.
  *
  * A subclass can also change the messages in [filterMessage].
+ *
+ * The formatting requests get the indent of the code style of the file ([CodeStyleFormattingFeature]).
  */
 open class TracingClientFeatures : LSPClientFeatures() {
+  init {
+    formattingFeature = CodeStyleFormattingFeature()
+  }
+
   override fun <S : LanguageServer> createLauncherBuilder(): Launcher.Builder<S> {
     val builder = FilteringLauncherBuilder<S>(this)
     if (!LOG.isDebugEnabled) return builder
