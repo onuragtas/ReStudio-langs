@@ -784,5 +784,316 @@
         "text": "bg-red-"
       }
     ]
+  },
+  "roslyn-library": {
+    "root": "dotnet",
+    "file": "src/Shop.Worker/Worker.cs",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "symbol": {
+      "find": "BackgroundService",
+      "offset": 2
+    },
+    "definitions": [
+      {
+        "label": "NuGet type BackgroundService",
+        "find": "BackgroundService",
+        "offset": 2,
+        "headLines": 12
+      },
+      {
+        "label": "NuGet extension LogInformation",
+        "find": "LogInformation",
+        "offset": 2,
+        "headLines": 3
+      },
+      {
+        "label": "BCL type CancellationToken",
+        "find": "CancellationToken stoppingToken",
+        "offset": 2,
+        "headLines": 3
+      },
+      {
+        "label": "BCL method Task.Delay",
+        "find": "Task.Delay",
+        "offset": 6,
+        "headLines": 3
+      }
+    ],
+    "settings": {
+      "navigation": {
+        "dotnet_navigate_to_decompiled_sources": true
+      }
+    },
+    "renameTo": "Item",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000
+  },
+  "roslyn-analyzers": {
+    "root": "dotnet",
+    "file": "tests/Shop.Domain.Tests/AnalyzerSamples.cs",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "locale": "en",
+    "env": {
+      "DOTNET_CLI_UI_LANGUAGE": "en"
+    },
+    "symbol": {
+      "find": "Twice",
+      "offset": 1
+    },
+    "diagnosticsAll": true,
+    "diagnosticsWaitMs": 15000,
+    "renameTo": "Item",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000
+  },
+  "roslyn-locale-default": {
+    "root": "dotnet",
+    "file": "tests/Shop.Domain.Tests/AnalyzerSamples.cs",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "symbol": {
+      "find": "Twice",
+      "offset": 1
+    },
+    "diagnosticsAll": true,
+    "diagnosticsWaitMs": 15000,
+    "renameTo": "Item",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000
+  },
+  "roslyn-locale-en-init": {
+    "root": "dotnet",
+    "file": "tests/Shop.Domain.Tests/AnalyzerSamples.cs",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "locale": "en",
+    "symbol": {
+      "find": "Twice",
+      "offset": 1
+    },
+    "diagnosticsAll": true,
+    "diagnosticsWaitMs": 15000,
+    "renameTo": "Item",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000
+  },
+  "roslyn-locale-en-env": {
+    "root": "dotnet",
+    "file": "tests/Shop.Domain.Tests/AnalyzerSamples.cs",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "env": {
+      "DOTNET_CLI_UI_LANGUAGE": "en"
+    },
+    "symbol": {
+      "find": "Twice",
+      "offset": 1
+    },
+    "diagnosticsAll": true,
+    "diagnosticsWaitMs": 15000,
+    "renameTo": "Item",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000
+  },
+  "roslyn-locale-tr": {
+    "root": "dotnet",
+    "file": "tests/Shop.Domain.Tests/AnalyzerSamples.cs",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "locale": "tr",
+    "env": {
+      "DOTNET_CLI_UI_LANGUAGE": "tr"
+    },
+    "symbol": {
+      "find": "Twice",
+      "offset": 1
+    },
+    "diagnosticsAll": true,
+    "diagnosticsWaitMs": 15000,
+    "renameTo": "Item",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000
+  },
+  "roslyn-library-default": {
+    "root": "dotnet",
+    "file": "src/Shop.Worker/Worker.cs",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "symbol": {
+      "find": "BackgroundService",
+      "offset": 2
+    },
+    "definitions": [
+      {
+        "label": "NuGet type BackgroundService",
+        "find": "BackgroundService",
+        "offset": 2,
+        "headLines": 12
+      },
+      {
+        "label": "NuGet extension LogInformation",
+        "find": "LogInformation",
+        "offset": 2,
+        "headLines": 3
+      },
+      {
+        "label": "BCL type CancellationToken",
+        "find": "CancellationToken stoppingToken",
+        "offset": 2,
+        "headLines": 3
+      },
+      {
+        "label": "BCL method Task.Delay",
+        "find": "Task.Delay",
+        "offset": 6,
+        "headLines": 3
+      }
+    ],
+    "renameTo": "Item",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000
+  },
+  "roslyn-rename-type": {
+    "root": "dotnet",
+    "languageId": "csharp",
+    "command": [
+      "roslyn-language-server",
+      "--stdio",
+      "--logLevel",
+      "Information",
+      "--extensionLogDirectory",
+      "${home}/.restudio-dev/logs/roslyn"
+    ],
+    "afterInit": [
+      {
+        "method": "solution/open",
+        "params": {
+          "solution": "${rootUri}/Shop.sln"
+        }
+      }
+    ],
+    "file": "src/Shop.Domain/Product.cs",
+    "symbol": {
+      "find": "record Product",
+      "offset": 8
+    },
+    "renameTo": "Item",
+    "settleMs": 60000,
+    "warmupMs": 90000,
+    "initTimeoutMs": 90000
   }
 }

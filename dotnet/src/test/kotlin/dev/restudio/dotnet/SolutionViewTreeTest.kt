@@ -145,6 +145,8 @@ class SolutionViewTreeTest : BasePlatformTestCase() {
                 xunit.runner.visualstudio (3.1.4)
               Projects
                 Shop.Domain
+            .editorconfig
+            AnalyzerSamples.cs
             ProductTests.cs
 
       """.trimIndent(),

@@ -1,0 +1,8 @@
+# The IDE plugin tests use these severities (see AnalyzerSamples.cs).
+[*.cs]
+# xunit.analyzers, from the NuGet package. The default is warning.
+dotnet_diagnostic.xUnit2004.severity = suggestion
+# xunit.analyzers. The default is warning. "none" removes the diagnostic.
+dotnet_diagnostic.xUnit2003.severity = none
+# .NET SDK analyzer. The default is suggestion. Not "error": the tests build this project.
+dotnet_diagnostic.CA1822.severity = warning

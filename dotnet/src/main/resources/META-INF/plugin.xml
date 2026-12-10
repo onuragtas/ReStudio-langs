@@ -64,6 +64,8 @@
                 factoryClass="dev.restudio.dotnet.nuget.NuGetToolWindowFactory"/>
     <newProjectWizard.generator implementation="dev.restudio.dotnet.wizard.DotnetNewProjectWizard"/>
     <projectViewPane implementation="dev.restudio.dotnet.solution.SolutionViewPane"/>
+    <writingAccessProvider implementation="dev.restudio.dotnet.lsp.DecompiledSourceWritingAccessProvider"/>
+    <editorNotificationProvider implementation="dev.restudio.dotnet.lsp.DecompiledSourceNotificationProvider"/>
   </extensions>
 
   <projectListeners>

@@ -149,6 +149,7 @@ try {
   await run('initialize', async () => {
     const r = ok(await request('initialize', {
       processId: process.pid, rootUri, rootPath: root,
+      ...(c.locale ? { locale: c.locale } : {}),
       workspaceFolders: [{ uri: rootUri, name: 'root' }],
       initializationOptions: c.initializationOptions ?? {},
       capabilities: {
@@ -261,6 +262,24 @@ try {
       notify('textDocument/didChange', { textDocument: { uri: fileUri, version: ++version }, contentChanges: [{ text }] });
     }
   });
+  // definitions: send definition at each position and keep the raw target URI and range.
+  // Use it to see where a server sends a definition in a library (decompiled file, metadata URI, or nothing).
+  if (c.definitions) await run('definitions', async () => {
+    const res = [];
+    for (const d of c.definitions) {
+      const position = positionOf(d.find, d.occurrence, d.offset);
+      const r = await request('textDocument/definition', { textDocument: td, position });
+      const raw = r.timeout ? null : r.result;
+      const targets = (raw == null ? [] : Array.isArray(raw) ? raw : [raw]).slice(0, 3).map(l => {
+        const uri = l.uri ?? l.targetUri;
+        let head = null;
+        try { head = readFileSync(fileURLToPath(uri), 'utf8').split('\n').slice(0, d.headLines ?? 0); } catch {}
+        return { uri, range: l.range ?? l.targetSelectionRange, head };
+      });
+      res.push({ label: d.label ?? d.find, position, error: r.error ?? (r.timeout ? 'timeout' : undefined), targets });
+    }
+    return { items: res };
+  });
   await run('references', async () => {
     const r = ok(await request('textDocument/references', { textDocument: td, position: sym, context: { includeDeclaration: true } }));
     const l = locs(r);
@@ -335,7 +354,8 @@ try {
     }
     const push = diagnostics.get(fileUri) ?? null;
     const all = pull ?? push ?? [];
-    return { mode: pull ? 'pull' : push ? 'push' : 'none', count: all.length, messages: all.slice(0, 3).map(d => d.message.slice(0, 120)) };
+    const shown = c.diagnosticsAll ? all : all.slice(0, 3);
+    return { mode: pull ? 'pull' : push ? 'push' : 'none', count: all.length, messages: shown.map(d => (c.diagnosticsAll ? `${d.code ?? ''} ${d.severity ?? ''} ` : '') + d.message.slice(0, 120)) };
   });
   await request('shutdown', null, 5000);
   notify('exit', null);
