@@ -4,7 +4,7 @@
 //
 // Usage: node probe.mjs <cases.json> <case-name> <trace-dir>
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync, appendFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, unlinkSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 
@@ -18,6 +18,16 @@ const root = resolve(testdata, c.root);
 const rootUri = pathToFileURL(root).href;
 const filePath = resolve(root, c.file);
 const fileUri = pathToFileURL(filePath).href;
+// writeFiles: files that the probe writes before the server starts and removes at the end. Use them for a
+// closed file with diagnostics, so that testdata stays without errors.
+const written = [];
+for (const [rel, content] of Object.entries(c.writeFiles ?? {})) {
+  const p = resolve(root, rel);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, Array.isArray(content) ? content.join('\n') + '\n' : content);
+  written.push(p);
+}
+process.on('exit', () => { for (const p of written) try { unlinkSync(p); } catch {} });
 const text = readFileSync(filePath, 'utf8');
 mkdirSync(traceDir, { recursive: true });
 const tracePath = join(traceDir, `${caseName}.jsonl`);
@@ -54,6 +64,8 @@ const pending = new Map();
 const diagnostics = new Map();
 const progress = new Set();
 const logs = [];
+const registrations = [];
+let diagnosticRefresh = 0;
 let buf = Buffer.alloc(0);
 
 function send(msg) {
@@ -90,6 +102,8 @@ function onMessage(msg) {
     let result = null;
     if (msg.method === 'workspace/configuration') result = msg.params.items.map(configFor);
     else if (msg.method === 'workspace/workspaceFolders') result = [{ uri: rootUri, name: 'root' }];
+    else if (msg.method === 'client/registerCapability') registrations.push(...msg.params.registrations);
+    else if (msg.method === 'workspace/diagnostic/refresh') diagnosticRefresh++;
     send({ id: msg.id, result });
     return;
   }
@@ -155,7 +169,7 @@ try {
       workspaceFolders: [{ uri: rootUri, name: 'root' }],
       initializationOptions: c.initializationOptions ?? {},
       capabilities: {
-        workspace: { configuration: true, workspaceFolders: true, applyEdit: false, didChangeConfiguration: { dynamicRegistration: true } },
+        workspace: { configuration: true, workspaceFolders: true, applyEdit: false, didChangeConfiguration: { dynamicRegistration: true }, diagnostics: { refreshSupport: true } },
         textDocument: {
           synchronization: { didSave: true, dynamicRegistration: true },
           hover: { contentFormat: ['markdown', 'plaintext'] },
@@ -163,7 +177,10 @@ try {
           definition: { linkSupport: true }, typeDefinition: { linkSupport: true }, references: {}, rename: { prepareSupport: true },
           documentHighlight: {},
           signatureHelp: { contextSupport: true, signatureInformation: { documentationFormat: ['markdown', 'plaintext'], parameterInformation: { labelOffsetSupport: true }, activeParameterSupport: true } },
-          formatting: {}, rangeFormatting: { rangesSupport: true }, publishDiagnostics: { relatedInformation: true }, diagnostic: {},
+          formatting: {}, rangeFormatting: { rangesSupport: true }, publishDiagnostics: { relatedInformation: true, codeDescriptionSupport: true, dataSupport: true },
+          diagnostic: { dynamicRegistration: true, relatedDocumentSupport: true },
+          codeAction: { dynamicRegistration: true, isPreferredSupport: true, dataSupport: true, resolveSupport: { properties: ['edit'] },
+            codeActionLiteralSupport: { codeActionKind: { valueSet: ['', 'quickfix', 'refactor', 'refactor.extract', 'refactor.inline', 'refactor.rewrite', 'source', 'source.organizeImports'] } } },
         },
         window: { workDoneProgress: true, showMessage: {} },
         // experimentalCapabilities: client capabilities of one server, for example csharp-ls `csharp.metadataUris`.
@@ -180,6 +197,7 @@ try {
       capabilities: ['hoverProvider', 'completionProvider', 'definitionProvider', 'referencesProvider', 'renameProvider', 'documentFormattingProvider', 'diagnosticProvider']
         .concat(['documentHighlightProvider', 'signatureHelpProvider', 'typeDefinitionProvider'])
         .filter(k => caps[k]),
+      diagnosticProvider: caps.diagnosticProvider ?? null,
     };
   });
   if (out.initialize.error) throw new Error('initialize failed');
@@ -398,18 +416,85 @@ try {
     }
     return { count: lenses.length, commands };
   });
+  // Pulls the diagnostics of the open file from the static provider and from each registered provider (Roslyn LS
+  // registers one provider for each identifier).
+  const pullDocument = async () => {
+    const ids = [];
+    if (out.initialize.capabilities.includes('diagnosticProvider')) ids.push(out.initialize.diagnosticProvider?.identifier ?? null);
+    for (const r of registrations) if (r.method === 'textDocument/diagnostic' && !r.registerOptions?.documentSelector) ids.push(r.registerOptions?.identifier ?? null);
+    if (!ids.length) return null;
+    const all = [];
+    for (const identifier of ids) {
+      const r = await request('textDocument/diagnostic', identifier ? { textDocument: td, identifier } : { textDocument: td });
+      if (!r.error && !r.timeout) all.push(...(r.result?.items ?? []));
+    }
+    return all;
+  };
   await run('diagnostics', async () => {
     // A server can publish the diagnostics of its analyzers some seconds after the type check, for example gopls.
     if (c.diagnosticsWaitMs) await sleep(c.diagnosticsWaitMs);
-    let pull = null;
-    if (out.initialize.capabilities.includes('diagnosticProvider')) {
-      const r = await request('textDocument/diagnostic', { textDocument: td });
-      if (!r.error && !r.timeout) pull = r.result?.items ?? [];
-    }
+    const pull = await pullDocument();
     const push = diagnostics.get(fileUri) ?? null;
     const all = pull ?? push ?? [];
     const shown = c.diagnosticsAll ? all : all.slice(0, 3);
     return { mode: pull ? 'pull' : push ? 'push' : 'none', count: all.length, messages: shown.map(d => (c.diagnosticsAll ? `${d.code ?? ''} ${d.severity ?? ''} ` : '') + d.message.slice(0, 120)) };
+  });
+  // closedFiles: the files that the probe does not open. Record what the server pushes for them, and the answer of
+  // workspace/diagnostic for each provider (static or registered) with workspaceDiagnostics.
+  if (c.closedFiles) await run('closedFiles', async () => {
+    if (c.closedWaitMs) await sleep(c.closedWaitMs);
+    const uris = c.closedFiles.map(f => pathToFileURL(resolve(root, f)).href);
+    const pushed = {};
+    for (const [u, d] of diagnostics) if (u !== fileUri) pushed[rel(u)] = d.length;
+    const push = Object.fromEntries(uris.map(u => [rel(u), (diagnostics.get(u) ?? null)?.map(d => ({ line: d.range.start.line, severity: d.severity, code: d.code, source: d.source, message: d.message.slice(0, 120) })) ?? null]));
+    const providers = [];
+    if (out.initialize.diagnosticProvider?.workspaceDiagnostics) providers.push({ identifier: out.initialize.diagnosticProvider.identifier ?? null });
+    for (const r of registrations) if (r.method === 'textDocument/diagnostic' && r.registerOptions?.workspaceDiagnostics) providers.push({ identifier: r.registerOptions.identifier ?? null });
+    // The IDE sends no partialResultToken, so the server must give all the documents in the response.
+    // A second round sends the result ids of the first round. It shows if the server waits for a change (long poll).
+    const pull = [];
+    for (const p of providers) {
+      const previous = [];
+      for (let round = 1; round <= (c.workspaceDiagnosticRounds ?? 1); round++) {
+        const t = Date.now();
+        const params = { previousResultIds: [...previous] };
+        if (p.identifier) params.identifier = p.identifier;
+        const r = await request('workspace/diagnostic', params, c.workspaceDiagnosticMs ?? 20000);
+        const items = r.result?.items ?? [];
+        previous.length = 0;
+        for (const i of items) if (i.resultId) previous.push({ uri: i.uri, value: i.resultId });
+        const mine = items.filter(i => uris.includes(i.uri));
+        pull.push({ identifier: p.identifier, round, ms: Date.now() - t, timeout: !!r.timeout, error: r.error ?? null, documents: items.length,
+          kinds: [...new Set(items.map(i => i.kind))],
+          withItems: items.filter(i => i.items?.length).map(i => `${rel(i.uri)}:${i.items.length}`).slice(0, 10),
+          closed: mine.map(i => ({ file: rel(i.uri), kind: i.kind, items: (i.items ?? []).map(d => ({ line: d.range.start.line, severity: d.severity, code: d.code, message: d.message.slice(0, 120) })) })) });
+        if (r.timeout) break;
+      }
+    }
+    return { pushedUris: pushed, push, registrations: registrations.filter(r => r.method === 'textDocument/diagnostic').map(r => r.registerOptions), pull, diagnosticRefresh };
+  });
+  // codeActions: for each diagnostic of the open file (or of the given lines), list the code actions that the
+  // server offers with this diagnostic in the context. It shows if the server has "suppress" quick fixes.
+  if (c.codeActions) await run('codeActions', async () => {
+    const diags = (await pullDocument()) ?? diagnostics.get(fileUri) ?? [];
+    const res = [];
+    for (const d of diags.slice(0, c.codeActions.max ?? 3)) {
+      const r = await request('textDocument/codeAction', { textDocument: td, range: d.range, context: { diagnostics: [d], triggerKind: 1 } });
+      const list = r.result ?? [];
+      // resolveNested: resolve the first nested action of a client command (Roslyn LS "Suppress or configure issues")
+      // that has no command of its own, and record the edit.
+      let resolved;
+      const nested = list.flatMap(a => a.command?.arguments?.[0]?.NestedCodeActions ?? []).find(n => !n.command);
+      if (c.codeActions.resolveNested && nested && !res.some(x => x.resolved)) {
+        const rr = await request('codeAction/resolve', nested);
+        const we = rr.result?.edit;
+        resolved = { title: nested.title, path: nested.data?.CodeActionPath, error: rr.error ?? null, edits: countEdits(we), files: filesOf(we),
+          texts: [...Object.values(we?.changes ?? {}).flat(), ...(we?.documentChanges ?? []).flatMap(x => x.edits ?? [])].map(e => e.newText.slice(0, 120)).slice(0, 3) };
+      }
+      res.push({ diagnostic: `${d.code ?? ''} ${d.message.slice(0, 80)}`, line: d.range.start.line, error: r.error ?? null, resolved,
+        actions: list.map(a => ({ title: a.title, kind: a.kind ?? null, command: a.command?.command ?? (typeof a.command === 'string' ? a.command : null), nested: a.data?.NestedCodeActions?.map(n => n.title) ?? undefined })) });
+    }
+    return { items: res };
   });
   await request('shutdown', null, 5000);
   notify('exit', null);

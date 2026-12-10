@@ -1,18 +1,23 @@
 package dev.restudio.dotnet.lsp
 
+import com.google.gson.JsonObject
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.ProjectManager
+import com.redhat.devtools.lsp4ij.LanguageServerManager
 import com.redhat.devtools.lsp4ij.ServerStatus
 import com.redhat.devtools.lsp4ij.client.LanguageClientImpl
 import dev.restudio.dotnet.DotnetBundle
 import dev.restudio.dotnet.run.DotnetBuildBeforeRunTaskProvider
+import dev.restudio.dotnet.settings.DotnetSettings
+import java.nio.file.Path
+import org.eclipse.lsp4j.DidChangeConfigurationParams
 import org.eclipse.lsp4j.MessageParams
 import org.eclipse.lsp4j.MessageType
 import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
-import java.nio.file.Path
 
 /**
  * Loads the solution into Roslyn LS and tells the user when a project does not load.
@@ -46,7 +51,8 @@ class RoslynLanguageClient(project: Project) : LanguageClientImpl(project) {
     }
   }
 
-  override fun findSettings(section: String?): Any? = fixedSetting(section) ?: super.findSettings(section)
+  override fun findSettings(section: String?): Any? =
+    fixedSetting(section) ?: diagnosticSetting(section, DotnetSettings.getInstanceOrNull()) ?: super.findSettings(section)
 
   override fun logMessage(message: MessageParams) {
     super.logMessage(message)
@@ -101,6 +107,35 @@ class RoslynLanguageClient(project: Project) : LanguageClientImpl(project) {
 
     /** The answer of the client for [section], or `null` when the client has no fixed value for it. */
     fun fixedSetting(section: String?): Any? = FIXED_SETTINGS[section]
+
+    /**
+     * The answer for the diagnostics scopes of [settings]: `openFiles`, `fullSolution` or `none`. Roslyn LS 5.13 asks
+     * for these sections for C# and for Visual Basic (LSP probe, case roslyn-closed-full).
+     */
+    fun diagnosticSetting(section: String?, settings: DotnetSettings?): Any? {
+      if (settings == null || section == null) return null
+      val language = section.substringBefore('|')
+      if (language != "csharp" && language != "visual_basic") return null
+      return when (section.substringAfter('|')) {
+        "background_analysis.dotnet_compiler_diagnostics_scope" -> settings.compilerDiagnosticsScope.value
+        "background_analysis.dotnet_analyzer_diagnostics_scope" -> settings.analyzerDiagnosticsScope.value
+        else -> null
+      }
+    }
+
+    /**
+     * Tells each running Roslyn LS that the settings changed. The server then asks for them again with
+     * `workspace/configuration`. The function does not start a server.
+     */
+    fun settingsChanged() {
+      for (project in ProjectManager.getInstance().openProjects) {
+        val manager = LanguageServerManager.getInstance(project)
+        if (manager.getServerStatus(RoslynServerFactory.SERVER_ID) != ServerStatus.started) continue
+        manager.getLanguageServer(RoslynServerFactory.SERVER_ID).thenAccept { item ->
+          item?.workspaceService?.didChangeConfiguration(DidChangeConfigurationParams(JsonObject()))
+        }
+      }
+    }
 
     /** The server puts the name of the request and of the component before the text: `[solution/open] [LanguageServerProjectSystem] ...`. */
     private fun isProjectMessage(text: String): Boolean =

@@ -10,6 +10,7 @@ import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.bind
 import com.intellij.ui.dsl.builder.bindIntValue
 import com.intellij.ui.dsl.builder.bindSelected
+import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.panel
 import com.redhat.devtools.lsp4ij.LanguageServerManager
 import dev.restudio.php.PhpBundle
@@ -17,7 +18,7 @@ import dev.restudio.php.analysis.PhpStan
 import dev.restudio.php.analysis.PhpStanCommand
 import dev.restudio.php.lsp.PhpServerFactory
 
-/** Settings > Languages & Frameworks > PHP: the choice of the language server, the Intelephense licence and PHPStan. */
+/** Settings > Languages & Frameworks > PHP: the language server, the Intelephense licence, PHPStan and the ignored diagnostics. */
 class PhpConfigurable : BoundConfigurable(PhpBundle.message("settings.display.name")) {
   private val settings = PhpSettings.getInstance()
   private val licenceField = JBPasswordField()
@@ -56,6 +57,14 @@ class PhpConfigurable : BoundConfigurable(PhpBundle.message("settings.display.na
           .comment(PhpBundle.message("settings.phpstan.level.comment"))
       }
     }
+    group(PhpBundle.message("settings.diagnostics.group")) {
+      row(PhpBundle.message("settings.diagnostics.ignored")) {
+        textField()
+          .align(AlignX.FILL)
+          .bindText({ settings.ignoredDiagnosticCodes.joinToString(", ") }, { text -> settings.ignoredDiagnosticCodes = text.split(',', ' ').filter(String::isNotBlank) })
+          .comment(PhpBundle.message("settings.diagnostics.ignored.comment"))
+      }
+    }
   }
 
   override fun reset() {
@@ -79,6 +88,7 @@ class PhpConfigurable : BoundConfigurable(PhpBundle.message("settings.display.na
 
   override fun apply() {
     val server = settings.languageServer
+    val ignored = settings.ignoredDiagnosticCodes
     val onSave = settings.phpstanOnSave
     val level = settings.phpstanLevel
     super.apply()
@@ -92,7 +102,8 @@ class PhpConfigurable : BoundConfigurable(PhpBundle.message("settings.display.na
       }
     }
     // The factory reads the setting when the server starts. Thus a restart applies the new choice.
-    if (settings.languageServer != server) restartServers()
+    // Phpactor reads the ignored codes only from the initialization options, so a change also needs a restart.
+    if (settings.languageServer != server || settings.ignoredDiagnosticCodes != ignored) restartServers()
     if (onSave != settings.phpstanOnSave || level != settings.phpstanLevel) {
       for (project in ProjectManager.getInstance().openProjects) PhpStan.getInstance(project).clear()
     }
