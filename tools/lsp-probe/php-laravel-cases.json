@@ -1,0 +1,101 @@
+{
+  "_comment": "Checks for php-compare.mjs on laravelio/laravel.io (see docs/php-servers.md). Paths are relative to the project root.",
+  "servers": {
+    "phpactor": {
+      "command": ["php", "${home}/.restudio-dev/tools/phpactor/2026.10.07.0/phpactor.phar", "language-server"],
+      "env": { "XDG_CACHE_HOME": "${cache}" }
+    },
+    "intelephense": {
+      "command": ["${INTELEPHENSE}", "--stdio"],
+      "initializationOptions": { "storagePath": "${cache}", "globalStoragePath": "${cache}/global" },
+      "settings": { "intelephense": {} }
+    },
+    "intelephense-maxitems": {
+      "_comment": "Intelephense with a larger completion list, to see if a missing item is only cut by the default limit of 100.",
+      "command": ["${INTELEPHENSE}", "--stdio"],
+      "initializationOptions": { "storagePath": "${cache}", "globalStoragePath": "${cache}/global" },
+      "settings": { "intelephense": { "completion": { "maxItems": 2000 } } }
+    }
+  },
+  "readyProbe": { "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "Str::uuid", "offset": 6, "expectFile": "vendor/laravel/framework/src/Illuminate/Support/Str.php" },
+  "readyTimeoutMs": 600000,
+  "cases": [
+    { "id": "D01", "group": "definition: own code", "kind": "definition", "title": "static method Thread::feedPaginated", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "Thread::feedPaginated", "offset": 8, "expectFile": "app/Models/Thread.php", "expectText": "function feedPaginated" },
+    { "id": "D02", "group": "definition: own code", "kind": "definition", "title": "method from a trait $thread->slug()", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "$thread->slug()", "offset": 9, "expectFile": "app/Concerns/HasSlug.php", "expectText": "function slug" },
+    { "id": "D03", "group": "definition: own code", "kind": "definition", "title": "method $thread->isLocked()", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "$thread->isLocked()", "offset": 9, "expectFile": "app/Models/Thread.php", "expectText": "function isLocked" },
+    { "id": "D04", "group": "definition: own code", "kind": "definition", "title": "static factory CreateThread::fromRequest", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "CreateThread::fromRequest", "offset": 14, "expectFile": "app/Jobs/CreateThread.php", "expectText": "function fromRequest" },
+    { "id": "D05", "group": "definition: own code", "kind": "definition", "title": "class constant ThreadPolicy::UPDATE", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "ThreadPolicy::UPDATE", "offset": 14, "expectFile": "app/Policies/ThreadPolicy.php", "expectText": "UPDATE" },
+    { "id": "D06", "group": "definition: own code", "kind": "definition", "title": "trait in use UsesFilters", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "use UsesFilters", "offset": 5, "expectFile": "app/Concerns/UsesFilters.php", "expectText": "trait UsesFilters" },
+    { "id": "D07", "group": "definition: own code", "kind": "definition", "title": "trait method $this->getFilter()", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "$this->getFilter()", "offset": 8, "expectFile": "app/Concerns/UsesFilters.php", "expectText": "function getFilter" },
+    { "id": "D08", "group": "definition: own code", "kind": "definition", "title": "controller class in routes/web.php", "file": "routes/web.php", "find": "[HomeController::class", "offset": 2, "expectFile": "app/Http/Controllers/HomeController.php", "expectText": "class HomeController" },
+    { "id": "D09", "group": "definition: own code", "kind": "definition", "title": "helper from autoload.files canonical()", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "canonical('forum'", "offset": 2, "expectFile": "resources/helpers.php", "expectText": "function canonical" },
+    { "id": "D10", "group": "definition: own code", "kind": "definition", "title": "nullsafe call $thread->author()?->", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "$thread->author()?->", "offset": 10, "expectFile": "app/Concerns/HasAuthor.php", "expectText": "function author" },
+    { "id": "D11", "group": "definition: vendor", "kind": "definition", "title": "Str::uuid", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "Str::uuid", "offset": 6, "expectFile": "Illuminate/Support/Str.php", "expectText": "function uuid" },
+    { "id": "D12", "group": "definition: vendor", "kind": "definition", "title": "inherited static Paginator::resolveCurrentPage", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "Paginator::resolveCurrentPage", "offset": 13, "expectFile": "Illuminate/Pagination/AbstractPaginator.php", "expectText": "function resolveCurrentPage" },
+    { "id": "D13", "group": "definition: vendor", "kind": "definition", "title": "base class Model in extends", "file": "app/Models/Thread.php", "find": "extends Model", "offset": 9, "expectFile": "Illuminate/Database/Eloquent/Model.php", "expectText": "class Model" },
+    { "id": "D14", "group": "definition: vendor", "kind": "definition", "title": "trait of a package use Searchable", "file": "app/Models/Thread.php", "find": "use Searchable;", "offset": 5, "expectFile": "laravel/scout/src/Searchable.php", "expectText": "trait Searchable" },
+    { "id": "D15", "group": "definition: vendor", "kind": "definition", "title": "trait method $this->authorize()", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "$this->authorize(", "offset": 8, "expectFile": "AuthorizesRequests.php", "expectText": "function authorize" },
+    { "id": "D16", "group": "definition: vendor", "kind": "definition", "title": "base method $this->middleware()", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "$this->middleware(", "offset": 8, "expectFile": "Illuminate/Routing/Controller.php", "expectText": "function middleware" },
+    { "id": "D17", "group": "definition: vendor", "kind": "definition", "title": "method on a helper result redirect()->route()", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "redirect()->route(", "offset": 12, "expectFile": "Illuminate/Routing/Redirector.php", "expectText": "function route" },
+    { "id": "D18", "group": "definition: vendor", "kind": "definition", "title": "trait method $request->whenFilled()", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "$request->whenFilled", "offset": 10, "expectFile": "Illuminate/Support/Traits/InteractsWithData.php", "expectText": "function whenFilled" },
+    { "id": "D19", "group": "definition: facades", "kind": "definition", "title": "Cache::remember", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "Cache::remember", "offset": 8, "expectFile": "Illuminate/", "expectText": "remember" },
+    { "id": "D20", "group": "definition: facades", "kind": "definition", "title": "Auth::user", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "Auth::user", "offset": 7, "expectFile": "Illuminate/", "expectText": "user" },
+    { "id": "D21", "group": "definition: facades", "kind": "definition", "title": "Route::get in routes/web.php", "file": "routes/web.php", "find": "Route::get('/'", "offset": 7, "expectFile": "Illuminate/", "expectText": "get" },
+    { "id": "D22", "group": "definition: facades", "kind": "definition", "title": "Gate::policy", "file": "app/Providers/AppServiceProvider.php", "find": "Gate::policy", "offset": 6, "expectFile": "Illuminate/", "expectText": "policy" },
+    { "id": "D23", "group": "definition: helpers", "kind": "definition", "title": "view() function", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "view('forum.overview'", "offset": 1, "expectFile": "Illuminate/Foundation/helpers.php", "expectText": "function view" },
+    { "id": "D24", "group": "definition: helpers", "kind": "definition", "title": "route() function", "file": "app/Models/Thread.php", "find": "route('thread'", "offset": 1, "expectFile": "Illuminate/Foundation/helpers.php", "expectText": "function route" },
+    { "id": "D25", "group": "definition: helpers", "kind": "definition", "title": "redirect() function", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "redirect()->route(", "offset": 2, "expectFile": "Illuminate/Foundation/helpers.php", "expectText": "function redirect" },
+    { "id": "D26", "group": "definition: helpers", "kind": "definition", "title": "now() function", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "now()->addHour", "offset": 1, "expectFile": "helpers.php", "expectText": "function now" },
+    { "id": "D27", "group": "definition: helpers", "kind": "definition", "title": "abort_if() function", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "abort_if(", "offset": 2, "expectFile": "Illuminate/Foundation/helpers.php", "expectText": "function abort_if" },
+    { "id": "D28", "group": "definition: helpers", "kind": "definition", "title": "view name string 'forum.overview' -> Blade file", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "'forum.overview'", "offset": 3, "expectFile": "resources/views/forum/overview.blade.php" },
+    { "id": "D29", "group": "definition: helpers", "kind": "definition", "title": "route name string 'forum' -> routes/web.php", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "route('forum')", "offset": 8, "expectFile": "routes/web.php" },
+    { "id": "D30", "group": "definition: Eloquent magic", "kind": "definition", "title": "local scope User::moderators() -> scopeModerators", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "User::moderators", "offset": 7, "expectFile": "app/Models/User.php", "expectText": "scopeModerators" },
+    { "id": "D31", "group": "definition: Eloquent magic", "kind": "definition", "title": "static builder call Tag::orderBy", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "Tag::orderBy", "offset": 6, "expectFile": "Illuminate/", "expectText": "orderBy" },
+    { "id": "D32", "group": "definition: Eloquent magic", "kind": "definition", "title": "scope on a Builder ->resolved()", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "->resolved()", "offset": 3, "expectFile": "app/Models/Thread.php", "expectText": "scopeResolved" },
+
+    { "id": "C01", "group": "completion: Eloquent", "kind": "completion", "title": "$thread-> (own and Model methods)", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        $thread->|;\n", "expect": ["isSolved", "subject", "slug", "save", "fresh", "toArray"] },
+    { "id": "C02", "group": "completion: Eloquent", "kind": "completion", "title": "$thread->tagsRelation()-> (MorphToMany)", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        $thread->tagsRelation()->|;\n", "expect": ["attach", "sync", "get"] },
+    { "id": "C03", "group": "completion: Eloquent", "kind": "completion", "title": "Thread:: (static own and builder)", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        Thread::|;\n", "expect": ["feedQuery", "query", "where", "find"] },
+    { "id": "C04", "group": "completion: Eloquent", "kind": "completion", "title": "Thread::query()->", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        Thread::query()->|;\n", "expect": ["where", "orderBy", "get", "paginate"] },
+    { "id": "C05", "group": "completion: Eloquent", "kind": "completion", "title": "Thread::where('a', 1)-> (static magic chain)", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        Thread::where('a', 1)->|;\n", "expect": ["get", "first"] },
+    { "id": "C06", "group": "completion: Eloquent", "kind": "completion", "title": "Thread::feedQuery()-> with local scopes", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        Thread::feedQuery()->|;\n", "expect": ["paginate", "resolved", "unresolved"] },
+    { "id": "C07", "group": "completion: Eloquent", "kind": "completion", "title": "User:: local scopes (moderators)", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        User::|;\n", "expect": ["moderators", "mostSolutionsInLastDays"] },
+    { "id": "C08", "group": "completion: Eloquent", "kind": "completion", "title": "$thread->author()-> (User)", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        $thread->author()->|;\n", "expect": ["isModerator", "username", "notify"] },
+    { "id": "C09", "group": "completion: Eloquent", "kind": "completion", "title": "Tag::all()-> (Eloquent Collection)", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        Tag::all()->|;\n", "expect": ["map", "pluck", "modelKeys"] },
+    { "id": "C10", "group": "completion: facades", "kind": "completion", "title": "Cache::", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        Cache::|;\n", "expect": ["remember", "forget", "get"] },
+    { "id": "C11", "group": "completion: facades", "kind": "completion", "title": "Auth::", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        Auth::|;\n", "expect": ["user", "id", "check"] },
+    { "id": "C12", "group": "completion: facades", "kind": "completion", "title": "Auth::user()->", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        Auth::user()->|;\n", "expect": ["getAuthIdentifier"] },
+    { "id": "C13", "group": "completion: facades", "kind": "completion", "title": "Str::", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        Str::|;\n", "expect": ["uuid", "slug", "limit"] },
+    { "id": "C14", "group": "completion: facades", "kind": "completion", "title": "Route:: (routes/web.php)", "file": "routes/web.php", "at": "Route::feeds();", "insert": "Route::|;\n", "expect": ["get", "post", "middleware", "prefix"] },
+    { "id": "C15", "group": "completion: facades", "kind": "completion", "title": "DB:: (Thread.php)", "file": "app/Models/Thread.php", "at": "        return self::query()", "insert": "        DB::|;\n", "expect": ["table", "raw", "transaction"] },
+    { "id": "C16", "group": "completion: framework", "kind": "completion", "title": "$request-> (Illuminate Request)", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        $this->success('Thread successfully deleted!');", "insert": "        $request->|;\n", "expect": ["user", "input", "whenFilled", "validate"] },
+    { "id": "C17", "group": "completion: framework", "kind": "completion", "title": "$this-> in controller (traits and base)", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        $this->success('Thread successfully deleted!');", "insert": "        $this->|;\n", "expect": ["authorize", "success", "dispatchSync", "getFilter", "middleware"] },
+    { "id": "C18", "group": "completion: framework", "kind": "completion", "title": "collect([1])->", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        collect([1])->|;\n", "expect": ["map", "filter", "first"] },
+    { "id": "C19", "group": "completion: framework", "kind": "completion", "title": "now()-> (Carbon)", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        now()->|;\n", "expect": ["addDay", "subWeek", "format"] },
+    { "id": "C20", "group": "completion: framework", "kind": "completion", "title": "redirect()->", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        redirect()->|;\n", "expect": ["route", "back", "to"] },
+    { "id": "C21", "group": "completion: framework", "kind": "completion", "title": "class name not imported: new Fluen", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        new Fluen|;\n", "expect": ["Fluent"] },
+    { "id": "C22", "group": "completion: framework", "kind": "completion", "title": "global helper function: abort_", "file": "app/Http/Controllers/Forum/ThreadsController.php", "at": "        return view('forum.threads.show'", "insert": "        abort_|;\n", "expect": ["abort_if", "abort_unless"] },
+
+    { "id": "H01", "group": "hover", "kind": "hover", "title": "own static method Thread::feedPaginated", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "Thread::feedPaginated", "offset": 8, "expectText": ["feedPaginated", "Paginator"] },
+    { "id": "H02", "group": "hover", "kind": "hover", "title": "facade Cache::remember", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "Cache::remember", "offset": 8, "expectText": ["remember"] },
+    { "id": "H03", "group": "hover", "kind": "hover", "title": "helper view()", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "view('forum.overview'", "offset": 1, "expectText": ["view"] },
+    { "id": "H04", "group": "hover", "kind": "hover", "title": "variable $thread", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "$thread->isLocked()", "offset": 2, "expectText": ["Thread"] },
+    { "id": "H05", "group": "hover", "kind": "hover", "title": "vendor Str::uuid", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "Str::uuid", "offset": 6, "expectText": ["uuid"] },
+    { "id": "H06", "group": "hover", "kind": "hover", "title": "Eloquent scope User::moderators", "file": "app/Http/Controllers/Forum/ThreadsController.php", "find": "User::moderators", "offset": 7, "expectText": ["moderators"] }
+  ],
+  "diagnostics": {
+    "waitMs": 60000,
+    "files": [
+      "app/Http/Controllers/Forum/ThreadsController.php",
+      "app/Models/Thread.php",
+      "app/Models/User.php",
+      "app/Models/Article.php",
+      "app/Providers/AppServiceProvider.php",
+      "routes/web.php",
+      "app/Jobs/CreateThread.php",
+      "app/Policies/ThreadPolicy.php",
+      "app/Http/Controllers/Articles/ArticlesController.php",
+      "resources/helpers.php"
+    ]
+  }
+}
