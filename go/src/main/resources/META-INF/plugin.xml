@@ -44,6 +44,7 @@
     <postStartupActivity implementation="dev.restudio.go.project.GoModuleRootsActivity"/>
     <lang.importOptimizer language="textmate" implementationClass="dev.restudio.go.format.GoImportOptimizer"/>
     <actionOnSave implementation="dev.restudio.go.format.GoOrganizeImportsOnSave"/>
+    <externalAnnotator language="textmate" implementationClass="dev.restudio.go.lint.GolangciLintAnnotator"/>
     <projectConfigurable parentId="language"
                          id="restudio.go.settings"
                          instance="dev.restudio.go.settings.GoSettingsConfigurable"
@@ -51,6 +52,11 @@
                          bundle="messages.GoBundle"/>
     <newProjectWizard.generator implementation="dev.restudio.go.wizard.GoNewProjectWizard"/>
   </extensions>
+
+  <applicationListeners>
+    <listener class="dev.restudio.go.lint.GolangciLintSaveListener"
+              topic="com.intellij.openapi.fileEditor.FileDocumentManagerListener"/>
+  </applicationListeners>
 
   <projectListeners>
     <listener class="dev.restudio.go.project.GoModuleFilesListener"
