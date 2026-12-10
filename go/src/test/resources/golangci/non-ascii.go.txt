@@ -1,0 +1,7 @@
+package p
+
+import "strings"
+
+func F(name string) {
+	s := "ğüşçö"; strings.ToUpper(s + name)
+}

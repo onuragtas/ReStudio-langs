@@ -27,7 +27,8 @@ class GoSettings : SimplePersistentStateComponent<GoSettings.Options>(Options())
 
     /**
      * When `true`, a save runs golangci-lint in the background for a project with a golangci-lint configuration file.
-     * It is off by default until the run time on a real project is known.
+     * It is off by default. On a large package (hugolib in Hugo) a run after an edit takes 4 to 7 s, also with a warm
+     * cache. On a small package it takes approximately 1 s.
      */
     var golangciLintOnSave by property(false)
   }

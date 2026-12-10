@@ -10,6 +10,7 @@ import dev.restudio.go.lint.GolangciLint
 import dev.restudio.go.lint.GolangciLintAnnotator
 import dev.restudio.go.sdk.GoTools
 import java.nio.file.Files
+import java.nio.file.Path
 
 class GolangciLintTest : BasePlatformTestCase() {
   fun `test the plugin registers golangci-lint with a download for each platform`() {
@@ -47,6 +48,54 @@ class GolangciLintTest : BasePlatformTestCase() {
     assertEquals("error", issues[1].issue.severity)
     assertEquals(emptyList<GolangciLint.FileIssue>(), GolangciLint.parse(""))
     assertEquals(emptyList<GolangciLint.FileIssue>(), GolangciLint.parse("""{"Issues":null}"""))
+  }
+
+  /** golangci-lint 2.15.0 on testdata/go/lib (`run ./check` in the module, with testdata/go/.golangci.yml). */
+  fun `test the recorded report of testdata points at the call in check go`() {
+    val issues = GolangciLint.parse(resource("check.json"))
+    assertEquals(1, issues.size)
+    val (file, issue) = issues.single()
+    assertEquals("lib/check/check.go", file)
+    assertEquals(GolangciLint.Issue("staticcheck", "SA4017: ToUpper doesn't have side effects and its return value is ignored", 15, 2, ""), issue)
+
+    val config = Path.of("../testdata/go").toAbsolutePath().normalize()
+    val module = config.resolve("lib")
+    val path = GolangciLint.resolve(file, module, config)
+    assertEquals(module.resolve("check/check.go").toString(), path)
+    val text = Files.readString(Path.of(path!!))
+    val range = rangeIn(text, issue)!!
+    assertEquals("strings", range.substring(text))
+  }
+
+  /** golangci-lint 2.15.0 on a line with non-ASCII text before the issue. The column 21 is a byte count. */
+  fun `test the recorded report with non-ASCII text uses the byte column`() {
+    val issue = GolangciLint.parse(resource("non-ascii.json")).single().issue
+    assertEquals(21, issue.column)
+    val text = resource("non-ascii.go.txt")
+    assertEquals("strings", rangeIn(text, issue)!!.substring(text))
+  }
+
+  /** golangci-lint 2.15.0 gives a compile error as a typecheck issue at line 1. gopls shows it, thus the parser ignores it. */
+  fun `test the parser ignores the recorded typecheck issue`() {
+    assertEquals(emptyList<GolangciLint.FileIssue>(), GolangciLint.parse(resource("typecheck.json")))
+  }
+
+  fun `test a column after a character outside the BMP`() {
+    val text = "\t\"😀\" + x\n"
+    // Bytes: tab 1, quote 2, emoji 3..6, quote 7, space 8, plus 9, space 10, x 11.
+    val bounds = { _: Int -> 0 to text.length - 1 }
+    assertEquals(TextRange(8, 9), GolangciLintAnnotator.rangeOf(text, 1, 1, 11, bounds))
+    assertEquals(TextRange(2, 4), GolangciLintAnnotator.rangeOf(text, 1, 1, 3, bounds))
+  }
+
+  private fun resource(name: String): String = javaClass.getResource("/golangci/$name")!!.readText()
+
+  private fun rangeIn(text: String, issue: GolangciLint.Issue): TextRange? {
+    val starts = listOf(0) + text.indices.filter { text[it] == '\n' }.map { it + 1 }
+    return GolangciLintAnnotator.rangeOf(text, starts.size, issue.line, issue.column) { line ->
+      val start = starts[line]
+      start to (text.indexOf('\n', start).takeIf { it >= 0 } ?: text.length)
+    }
   }
 
   fun `test a relative path resolves from the directory of the configuration first`() {

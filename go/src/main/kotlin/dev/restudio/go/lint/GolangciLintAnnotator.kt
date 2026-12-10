@@ -49,6 +49,8 @@ class GolangciLintAnnotator : ExternalAnnotator<GolangciLintAnnotator.Info, List
      * Returns the range of an issue at [line] and [column] (both start at 1). The range covers the identifier or the
      * character at the column. Without a column, it covers the line without its indent. The result is `null` when the
      * line is not in the text.
+     *
+     * [column] is a count of UTF-8 bytes, as in `go/token`. A line with non-ASCII text has fewer characters than bytes.
      */
     fun rangeOf(text: CharSequence, lineCount: Int, line: Int, column: Int, bounds: (Int) -> Pair<Int, Int>): TextRange? {
       if (line < 1 || line > lineCount) return null
@@ -58,11 +60,29 @@ class GolangciLintAnnotator : ExternalAnnotator<GolangciLintAnnotator.Info, List
         while (start < lineEnd && text[start].isWhitespace()) start++
         return if (start < lineEnd) TextRange(start, lineEnd) else TextRange(lineStart, lineEnd)
       }
-      val start = (lineStart + column - 1).coerceAtMost(lineEnd)
+      val start = offsetOfByteColumn(text, lineStart, lineEnd, column)
       var end = start
       while (end < lineEnd && (text[end].isLetterOrDigit() || text[end] == '_')) end++
       if (end == start && end < lineEnd) end++
+      if (end < lineEnd && Character.isHighSurrogate(text[end - 1]) && Character.isLowSurrogate(text[end])) end++
       return TextRange(start, end)
+    }
+
+    /** Returns the offset in [text] of the UTF-8 byte [column] (starts at 1) in the line from [lineStart] to [lineEnd]. */
+    private fun offsetOfByteColumn(text: CharSequence, lineStart: Int, lineEnd: Int, column: Int): Int {
+      var offset = lineStart
+      var bytes = 1
+      while (offset < lineEnd && bytes < column) {
+        val codePoint = Character.codePointAt(text, offset)
+        bytes += when {
+          codePoint < 0x80 -> 1
+          codePoint < 0x800 -> 2
+          codePoint < 0x10000 -> 3
+          else -> 4
+        }
+        offset += Character.charCount(codePoint)
+      }
+      return offset.coerceAtMost(lineEnd)
     }
   }
 }

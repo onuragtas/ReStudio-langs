@@ -40,6 +40,8 @@ import java.util.concurrent.ConcurrentHashMap
  * Runs golangci-lint on the package of a saved Go file and keeps the issues for [GolangciLintAnnotator].
  *
  * It runs only when the project root has one of [CONFIG_FILES] and [GoSettings.golangciLintOnSave] is `true`.
+ * golangci-lint 2.15.0 sets exit code 3 and writes no report when a linter panics. Then a notification shows the
+ * end of the error output.
  * The run occurs in a background coroutine in the directory of the Go module. A new save in the same module stops the
  * earlier run. golangci-lint reads the files on the disk, so the issues of a file apply only to the document text
  * at the time of the run. A change of the document hides them until the next run.
@@ -197,13 +199,20 @@ class GolangciLint(private val project: Project, private val scope: CoroutineSco
     fun getInstance(project: Project): GolangciLint = project.service()
 
     /**
+     * golangci-lint gives a compile error as a `typecheck` issue at line 1 with no column. gopls already shows the
+     * compile errors at the correct position, thus the parser ignores these issues.
+     */
+    private const val TYPECHECK = "typecheck"
+
+    /**
      * Reads the JSON output of golangci-lint v2: `{"Issues": [{"FromLinter", "Text", "Severity", "Pos": {"Filename",
-     * "Line", "Column"}}], "Report": {...}}`.
+     * "Line", "Column"}}], "Report": {...}}`. The column is a count of UTF-8 bytes.
      */
     fun parse(output: String): List<FileIssue> {
       if (output.isBlank()) return emptyList()
       val json = Gson().fromJson(output, Output::class.java) ?: return emptyList()
       return json.Issues.orEmpty().mapNotNull { issue ->
+        if (issue.FromLinter == TYPECHECK) return@mapNotNull null
         val position = issue.Pos ?: return@mapNotNull null
         val file = position.Filename ?: return@mapNotNull null
         FileIssue(file, Issue(issue.FromLinter.orEmpty(), issue.Text.orEmpty(), position.Line, position.Column, issue.Severity.orEmpty()))
