@@ -149,13 +149,17 @@ From the `initialize` result:
 
 1. Laravel magic, for the two servers: generate stubs with `barryvdh/laravel-ide-helper` (`_ide_helper.php`,
    `_ide_helper_models.php`) or give the same stubs from the plugin. The stubs add `@method` for scopes and
-   `@mixin Builder` for models. This measurement did not try it.
+   `@mixin Builder` for models. This measurement did not try it. Later result (`docs/quality.md`):
+   `ide-helper:generate` and `ide-helper:meta` do not remove the false `worse.missing_member` errors in Phpactor.
+   The plugin ignores this code in Laravel projects.
 2. Phpactor facades: a definition on `Cache::remember` goes to the facade class. The plugin can follow the
    `@method` tag of the facade, or the `getFacadeAccessor()` binding.
 3. Phpactor, before the end of the first index: show the index state in the LSP status widget, and do not show
    `Function not found` until the index is complete.
 4. Phpactor diagnostics: examine why the same file gets different diagnostics in different runs, and think about
-   turning off `worse.missing_member` on `Illuminate\Database\Eloquent\Builder` and models.
+   turning off `worse.missing_member` on `Illuminate\Database\Eloquent\Builder` and models. Cause found
+   (`docs/quality.md`, diag-clean-model): Phpactor discards a lint when another document comes. The plugin lints
+   these files again (`PhpactorRelint`).
 5. Intelephense as the option: send `intelephense.completion.maxItems` with a larger value, so that the first
    completion list is complete.
 

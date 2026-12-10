@@ -73,12 +73,17 @@ object LaravelIdeHelper {
    * The commands that make the helper files. The first word is [PHP] or [COMPOSER]; [hostCommand] and [dockerCommand]
    * change it. When the package is not installed, Composer adds it as a development package first.
    * `ide-helper:models` is not in the list, because it needs a database connection.
+   *
+   * The artisan commands run without a memory limit. With the default limit of 128 MB, `ide-helper:meta` stops with
+   * "Allowed memory size exhausted" on laravel.io (Laravel 13, ide-helper 3.8): it writes an 11 MB file.
    */
   fun commands(installed: Boolean): List<List<String>> = listOfNotNull(
     if (installed) null else listOf(COMPOSER, "require", "--dev", "--no-interaction", PACKAGE),
-    listOf(PHP, "artisan", "ide-helper:generate"),
-    listOf(PHP, "artisan", "ide-helper:meta"),
+    listOf(PHP, *NO_MEMORY_LIMIT, "artisan", "ide-helper:generate"),
+    listOf(PHP, *NO_MEMORY_LIMIT, "artisan", "ide-helper:meta"),
   )
+
+  private val NO_MEMORY_LIMIT = arrayOf("-d", "memory_limit=-1")
 
   /** [command] on this computer. Returns `null` when [php] or [composer] is missing for it. */
   fun hostCommand(command: List<String>, php: String?, composer: List<String>?): List<String>? {

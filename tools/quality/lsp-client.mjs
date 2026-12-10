@@ -7,7 +7,9 @@ import { appendFileSync, writeFileSync } from 'node:fs';
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 export class LspClient {
-  constructor({ command, cwd, env, tracePath, settings, rootUri }) {
+  constructor({ command, cwd, env, tracePath, settings, rootUri, observer }) {
+    // observer(msg) sees each notification in both directions, as the message filter of a plugin.
+    this.observer = observer;
     this.settings = settings ?? {};
     this.rootUri = rootUri;
     this.tracePath = tracePath;
@@ -36,6 +38,7 @@ export class LspClient {
   send(msg) {
     msg.jsonrpc = '2.0';
     this.trace('out', msg);
+    if (msg.id === undefined) this.observer?.(msg);
     const body = Buffer.from(JSON.stringify(msg), 'utf8');
     this.proc.stdin.write(`Content-Length: ${body.length}\r\n\r\n`);
     this.proc.stdin.write(body);
@@ -73,6 +76,7 @@ export class LspClient {
       this.send({ id: msg.id, result });
       return;
     }
+    this.observer?.(msg);
     if (msg.method === 'textDocument/publishDiagnostics') {
       this.diagnostics.set(msg.params.uri, { at: Date.now(), version: msg.params.version, items: msg.params.diagnostics });
     }

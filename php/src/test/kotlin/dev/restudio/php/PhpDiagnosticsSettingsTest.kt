@@ -7,6 +7,7 @@ import dev.restudio.php.settings.PhpSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Phpactor reads `language_server.diagnostic_ignore_codes` from the initialization options (LSP probe, case phpactor-ignore-codes). */
@@ -39,5 +40,13 @@ class PhpDiagnosticsSettingsTest {
     val settings = PhpSettings()
     settings.state.ignoredDiagnosticCodes = "worse.undefined_variable, worse.missing_return_type  worse.undefined_variable"
     assertEquals(listOf("worse.undefined_variable", "worse.missing_return_type"), settings.ignoredDiagnosticCodes)
+  }
+
+  @Test
+  fun `a Laravel project ignores the missing members by default`() {
+    assertEquals(listOf("worse.undefined_variable", "worse.missing_member"), PhpClientFeatures.ignoredCodes(listOf("worse.undefined_variable"), true))
+    assertEquals(listOf("worse.missing_member"), PhpClientFeatures.ignoredCodes(listOf("worse.missing_member"), true))
+    assertEquals(listOf("worse.undefined_variable"), PhpClientFeatures.ignoredCodes(listOf("worse.undefined_variable"), false))
+    assertTrue(PhpSettings().laravelIgnoreMissingMember)
   }
 }

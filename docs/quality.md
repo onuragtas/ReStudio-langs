@@ -53,12 +53,17 @@ not from the server answers.
 | rename (rejected) | ⚠️ 1/2 | ✅ 2/2 | ⚠️ 1/2 | ✅ 1/1 |
 | hover | ✅ 2/2 | ✅ 2/2 | ✅ 2/2 | ✅ 2/2 |
 | signatureHelp | ✅ 1/1 | ✅ 1/1 | ✅ 1/1 | ✅ 1/1 |
-| completion | ✅ 4/4 | ✅ 3/3 | ⚠️ 3/4 | ✅ 4/4 |
+| completion | ✅ 4/4 | ✅ 3/3 | ✅ 4/4 | ✅ 4/4 |
 | documentSymbol | ✅ 1/1 | ✅ 1/1 | ✅ 1/1 | ✅ 1/1 |
 | workspaceSymbol | ✅ 1/1 | ✅ 1/1 | ✅ 1/1 | ✅ 1/1 |
-| diagnostics | ✅ 4/4 | ✅ 5/5 | ⚠️ 2/4 | ✅ 4/4 |
+| diagnostics | ✅ 4/4 | ✅ 5/5 | ✅ 4/4 | ✅ 4/4 |
 | formatting | ✅ 2/2 | ✅ 2/2 | — (1) | ✅ 2/2 |
-| **All** | **33/34** | **30/30** | **25/32** | **32/32** |
+| **All** | **33/34** | **30/30** | **28/32** (4) | **32/32** |
+
+(4) The php column is from a second run on the same day, after the PHP fixes of the `php-quality` branch: 25/32 before,
+28/32 after (2 of 2 runs). The suite now copies two client behaviors of the PHP plugin: it ignores
+`worse.missing_member` (Laravel project) and it sends `didSave` again for the files whose lint Phpactor discarded
+(`clientRelint`, see the failures below). The php timings did not change (completion p50 120-135 ms).
 
 (1) Phpactor has no `textDocument/formatting` (`HandlerNotFound`). The IDE formats PHP with php-cs-fixer or Pint
 (`PhpFormattingService`), not with the server.
@@ -87,10 +92,20 @@ not from the server answers.
 | go / rename-reject-stdlib | Rename on `fmt.Println`: gopls accepts `prepareRename` and edits 4 GOROOT files (`fmt/print.go`, `testing/testing.go` ...) and 4 project files. | Client: block library edits. The branch `claude/rename-preview-d22b82` does this in `core` (GOROOT = file outside the project content). Check this case again after the merge. |
 | php / rename-reject-vendor-method | Rename on `Str::uuid`: Phpactor edits 18 vendor files and 10 project files. The PHP plugin removes the vendor edits, so the project calls change and the vendor declaration does not: the code breaks. | Client: when a rename edits a library declaration, reject the whole rename, not only the library edits. Check the rename-preview branch for this. |
 | php / rename-method-used-in-blade | Rename of `Thread::isSolved()` changes only `Thread.php`. Two Blade templates call `isSolved()` and break. | Server limit (Phpactor does not index Blade). The client can warn: search `*.blade.php` for the old name before it applies the rename. |
-| php / diag-clean-controller | 8 false errors on a clean controller: `worse.missing_member` for Eloquent scopes (`resolved()`, `mostSolutionsInLastDays()`) and for static builder calls (`Tag::orderBy`). `Thread.php` alone gives 1 more (`join`). | Server limit (no Laravel magic). Options: Laravel IDE helper stubs, or ignore `worse.missing_member` by default for Laravel projects (`language_server.diagnostic_ignore_codes`, see the diagnostics branch). |
-| php / def-facade-user, refs-method-via-facade | `Auth::user()->hasTooManyThreadsToday()`: no definition, and Find Usages misses this call. `Auth::user()` returns `Authenticatable`. | Server limit. The same fix as above (IDE helper stubs) helps. |
-| php / compl-class-unimported | `new ArticleRequ` gives 29 items, only imported names. `App\Http\Requests\ArticleRequest` is not in the list. | Phpactor setting or limit. Not examined. Compare with Intelephense (see `docs/php-servers.md` on the php-server-eval branch). |
-| php / diag-clean-model | Phpactor publishes no diagnostics for a file that the client opens in the first seconds or together with other files (5 files opened in 0.4 s: none got diagnostics until it changed). When `Thread.php` opens alone, the diagnostics come in 1 s. | Server behavior. In the IDE: after a restart with several open editors, PHP files show no problems until the user types. Not verified in the IDE. |
+| php / def-facade-user, refs-method-via-facade | `Auth::user()->hasTooManyThreadsToday()`: no definition, and Find Usages misses this call. `Auth::user()` returns `Authenticatable`. | Server limit. The ide-helper files (`ide-helper:generate`, `ide-helper:meta`) do not change it (measured, see below). |
+
+### Fixed on the php-quality branch
+
+| Case | Cause | Fix |
+| --- | --- | --- |
+| php / diag-clean-controller | 8 false errors on a clean controller, all `worse.missing_member`: Eloquent scopes (`resolved()`, `mostSolutionsInLastDays()`) and static builder calls (`Tag::orderBy`). Phpactor does not know the Laravel magic. With `_ide_helper.php` and `.phpstorm.meta.php` (made with the managed PHP and Composer, ide-helper 3.8): still the same 8 errors. | The PHP plugin ignores `worse.missing_member` in a project with a Laravel content root (`PhpSettings.laravelIgnoreMissingMember`, default on; Settings > PHP > Diagnostics). Other projects keep the diagnostic. Cost: Phpactor also does not show a real missing member (a typing error in a method name) in a Laravel project. |
+| php / compl-class-unimported | Not a server limit: Phpactor gives `ArticleRequest (App)` with an `additionalTextEdits` that adds `use App\Http\Requests\ArticleRequest;` (all completors are on by default). The case looked for the label `ArticleRequest`. | The case now expects the Phpactor label and checks the import edit. |
+| php / diag-clean-model | Phpactor `DiagnosticsEngine` keeps only one waiting document. Each `didOpen`/`didChange`/`didSave` replaces it, and a lint that ends after a new document comes is discarded. LSP probe, 5 files opened in 0.4 s after `initialized`: 1 of 5 files got diagnostics. Not related to the index. | `PhpactorRelint` (php plugin) finds the open files without a complete lint and sends `didSave` for them one at a time, when the IDE is quiet for 1.5 s (Phpactor lints on save). Same probe: 5 of 5 files got diagnostics, the last one 17 s after the start. The runner copies the class (`tools/quality/phpactor-relint.mjs`). |
+
+The ide-helper measurement also found a bug in the Generate action: `ide-helper:meta` stops with "Allowed memory size
+of 134217728 bytes exhausted" with the default `memory_limit` of PHP 8.5 (it writes an 11 MB file). The plugin now runs
+the artisan commands with `-d memory_limit=-1`. `ide-helper:models` (not run by the plugin, it needs a database) writes
+`@method` tags for the scopes; its effect was not measured.
 
 Two more problems showed only in the runner, not in the IDE path, and the runner now avoids them:
 
@@ -131,5 +146,10 @@ can differ from macOS.
 - The IDE level (see above). The code paths of the plugins on top of LSP4IJ (filters, rename preview) are not in these
   numbers, except the server settings that the suites copy.
 - Other servers of the same plugins: csharp-ls, Intelephense, `tsc --lsp`, Vue, Angular, Tailwind, ESLint.
-- A second run of each case for flakiness, except `diag-clean-model` (fails in 2 of 2 full runs, passes alone).
+- A second run of each case for flakiness, except the php suite (2 of 2 runs with 28/32 after the php-quality fixes).
+  Before the fix, `diag-clean-model` failed or passed by timing.
+- The relint in the IDE: `PhpactorRelint` has unit tests and the runner copy is measured, but the plugin path
+  (LSP4IJ `didSave` from `PhpClientFeatures`) was not run in the fork IDE.
+- Phpactor cold start: on the first run for a new project path, references and rename fail with
+  `Dirty index file path ... cannot be created` until the index directory exists. Not examined.
 - Large files for .NET and web: the projects have none.

@@ -42,8 +42,8 @@ class LaravelIdeHelperTest : BasePlatformTestCase() {
     assertEquals(
       listOf(
         listOf("composer", "require", "--dev", "--no-interaction", "barryvdh/laravel-ide-helper"),
-        listOf("php", "artisan", "ide-helper:generate"),
-        listOf("php", "artisan", "ide-helper:meta"),
+        listOf("php", "-d", "memory_limit=-1", "artisan", "ide-helper:generate"),
+        listOf("php", "-d", "memory_limit=-1", "artisan", "ide-helper:meta"),
       ),
       LaravelIdeHelper.commands(installed = false),
     )

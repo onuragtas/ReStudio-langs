@@ -11,6 +11,7 @@ import { readFileSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, join, basename, extname } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { LspClient, ok, sleep, clientCapabilities } from './lsp-client.mjs';
+import { PhpactorRelint } from './phpactor-relint.mjs';
 
 const args = process.argv.slice(2);
 const onlyIdx = args.indexOf('--only');
@@ -76,7 +77,14 @@ const rel = uri => {
 // ---------- server ----------
 const env = { ...process.env, ...(suite.env ?? {}) };
 const tracePath = join(outDir, `${suite.name}.trace.jsonl`);
-const client = new LspClient({ command: suite.command, cwd: root, env, tracePath, settings: suite.settings, rootUri });
+// clientRelint: the runner does what the PHP plugin does for Phpactor (PhpactorRelint): it sends didSave for the open
+// documents whose lint the server discarded.
+const relint = suite.clientRelint ? new PhpactorRelint() : null;
+const client = new LspClient({ command: suite.command, cwd: root, env, tracePath, settings: suite.settings, rootUri, observer: relint && (m => relint.observe(m)) });
+const relintTimer = relint && setInterval(() => {
+  const uri = relint.next();
+  if (uri && !client.exited) client.notify('textDocument/didSave', { textDocument: { uri } });
+}, 500);
 
 async function open(rel) {
   const d = doc(rel);
@@ -269,6 +277,12 @@ async function runCase(c) {
         if (!items.length) fail.push('empty list');
         for (const w of e.labels ?? []) if (!labels.includes(w)) fail.push(`no "${w}"`);
         for (const w of e.notLabels ?? []) if (labels.includes(w)) fail.push(`unexpected "${w}"`);
+        // additionalEdit: the item with this label adds an import, as the IDE applies it after the user selects the item.
+        if (e.additionalEdit) {
+          const item = items.find(i => (i.label?.label ?? i.label) === e.additionalEdit.label);
+          const edits = (item?.additionalTextEdits ?? []).map(x => x.newText).join('');
+          if (item && !edits.includes(e.additionalEdit.contains)) fail.push(`no additional edit with "${e.additionalEdit.contains}"`);
+        }
       } finally { if (restore) change(d, d.text); }
       break;
     }
@@ -436,6 +450,7 @@ try {
   out.fatal = String(err.message);
   await client.stop().catch(() => {});
 }
+if (relintTimer) clearInterval(relintTimer);
 out.exited = client.exited;
 out.stderrTail = client.stderr.trim().split('\n').slice(-5).map(s => s.slice(0, 200));
 out.summary = { pass: out.cases.filter(c => c.pass).length, total: out.cases.length };
