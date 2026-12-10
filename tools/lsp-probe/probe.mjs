@@ -158,7 +158,7 @@ try {
           hover: { contentFormat: ['markdown', 'plaintext'] },
           completion: { completionItem: { snippetSupport: true, resolveSupport: { properties: ['documentation', 'detail', 'additionalTextEdits', 'command'] }, labelDetailsSupport: true, insertReplaceSupport: true } },
           definition: { linkSupport: true }, references: {}, rename: { prepareSupport: true },
-          formatting: {}, publishDiagnostics: { relatedInformation: true }, diagnostic: {},
+          formatting: {}, rangeFormatting: { rangesSupport: true }, publishDiagnostics: { relatedInformation: true }, diagnostic: {},
         },
         window: { workDoneProgress: true, showMessage: {} },
       },
@@ -167,6 +167,8 @@ try {
     return {
       serverInfo: r.serverInfo ? { name: r.serverInfo.name, version: String(r.serverInfo.version ?? '').slice(0, 60) } : null,
       resolveProvider: !!caps.completionProvider?.resolveProvider,
+      // The raw value: true, or the options with "rangesSupport" (LSP 3.18 textDocument/rangesFormatting).
+      documentRangeFormattingProvider: caps.documentRangeFormattingProvider ?? null,
       capabilities: ['hoverProvider', 'completionProvider', 'definitionProvider', 'referencesProvider', 'renameProvider', 'documentFormattingProvider', 'diagnosticProvider']
         .filter(k => caps[k]),
     };
@@ -285,6 +287,33 @@ try {
   await run('formatting', async () => {
     const r = ok(await request('textDocument/formatting', { textDocument: td, options: { tabSize: 4, insertSpaces: true } }));
     return { edits: Array.isArray(r) ? r.length : 0 };
+  });
+  // rangeFormatting: remove the indent of all the lines in the open file, then ask the server to format one range.
+  // Record the lines that the edits touch. A server that obeys the range changes only the lines in the range.
+  // Then ask for the whole file, to see how many lines the server would change. The probe restores the text.
+  if (c.rangeFormatting) await run('rangeFormatting', async () => {
+    const flatLines = text.split('\n').map(l => l.trimStart());
+    const flat = flatLines.join('\n');
+    // The IDE sends a changed hunk from the start of its first line to the end of its last line.
+    const end = c.rangeFormatting.endLine;
+    const range = { start: { line: c.rangeFormatting.startLine, character: 0 }, end: { line: end, character: flatLines[end].length } };
+    const options = { tabSize: 4, insertSpaces: true };
+    const linesOf = edits => [...new Set((edits ?? []).flatMap(e => {
+      const n = []; for (let l = e.range.start.line; l <= e.range.end.line; l++) n.push(l); return n;
+    }))].sort((a, b) => a - b);
+    notify('textDocument/didChange', { textDocument: { uri: fileUri, version: ++version }, contentChanges: [{ text: flat }] });
+    try {
+      await sleep(c.rangeFormatting.waitMs ?? 1000);
+      const r = await request('textDocument/rangeFormatting', { textDocument: td, range, options });
+      const whole = await request('textDocument/formatting', { textDocument: td, options });
+      const res = r.error || r.timeout ? { error: r.error ?? 'timeout' } : { edits: (r.result ?? []).length, lines: linesOf(r.result) };
+      res.range = [c.rangeFormatting.startLine, c.rangeFormatting.endLine];
+      res.wholeFile = whole.error || whole.timeout ? { error: whole.error ?? 'timeout' } : { edits: (whole.result ?? []).length, lines: linesOf(whole.result) };
+      res.sample = (r.result ?? []).slice(0, 3);
+      return res;
+    } finally {
+      notify('textDocument/didChange', { textDocument: { uri: fileUri, version: ++version }, contentChanges: [{ text }] });
+    }
   });
   // codeLens: list the code lens commands of the file with their arguments. Resolve a lens without a command.
   if (c.codeLens) await run('codeLens', async () => {
