@@ -4,6 +4,7 @@ import com.intellij.openapi.project.Project
 import dev.restudio.core.sdk.SdkTools
 import dev.restudio.core.sdk.ToolLocator
 import dev.restudio.core.sdk.install.ToolInstaller
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -37,12 +38,16 @@ object DotnetSdk {
    * The environment for each .NET child process.
    *
    * The CLI writes its messages in the system language. The plugin reads some of them, so it asks for English.
+   * The directory of the selected `dotnet` comes first in the PATH. Thus a child process, for example the MSBuild
+   * search of Roslyn LS, does not find an older SDK on the PATH.
    */
   fun environment(): Map<String, String> = buildMap {
-    put("PATH", ToolLocator.childPath())
+    val root = root()
+    val path = ToolLocator.childPath()
+    put("PATH", root?.let { it.toString() + File.pathSeparator + path } ?: path)
     put("DOTNET_CLI_UI_LANGUAGE", "en")
     put("DOTNET_NOLOGO", "1")
-    root()?.let { put("DOTNET_ROOT", it.toString()) }
+    root?.let { put("DOTNET_ROOT", it.toString()) }
   }
 
   /**

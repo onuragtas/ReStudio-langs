@@ -21,6 +21,14 @@ object SdkTools {
   private const val DOTNET_VERSION = "10.0.405"
   private const val NODE_VERSION = "26.15.0"
 
+  /**
+   * The lowest .NET SDK major version that the IDE uses.
+   *
+   * Roslyn LS 5.x is a tool package with runtime-specific packages (`DotNetCliTool Version="2"`). An older SDK stops
+   * with "uses unsupported runner ''", and the server needs the .NET 10 runtime.
+   */
+  const val MIN_DOTNET_SDK: Int = 10
+
   /** The Go archives from go.dev. The archive has the `go` directory. */
   val GO_DOWNLOADS: Map<Platform, InstallRecipe.Download> = mapOf(
     Platform.MAC_ARM64 to go("darwin-arm64", "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0"),
@@ -70,6 +78,7 @@ object SdkTools {
     preferred = { listOfNotNull(System.getenv("DOTNET_ROOT")?.let { Path.of(it, "dotnet") }) },
     fallbacks = { listOf(home.resolve(".dotnet/dotnet"), Path.of("/usr/local/share/dotnet/dotnet")) },
     recipe = InstallRecipe.forCurrentPlatform(DOTNET_DOWNLOADS),
+    accepts = { hasDotnetSdk(it, MIN_DOTNET_SDK) },
   )
 
   val PHP: Tool = Tool("php", CoreBundle.message("tool.php"))
@@ -109,6 +118,23 @@ object SdkTools {
     val flutter = ToolLocator.find(FLUTTER) ?: return null
     val real = runCatching { flutter.toRealPath() }.getOrDefault(flutter)
     return real.parent?.parent?.takeIf { Files.isDirectory(it.resolve("packages")) || Files.isDirectory(it.resolve("bin/cache")) }
+  }
+
+  /**
+   * Returns `true` when the `dotnet` command [dotnet] has an SDK with the major version [minMajor] or higher.
+   *
+   * The function reads the `sdk` directory and starts no process. It follows a symbolic link. For the Homebrew
+   * script `bin/dotnet`, it also reads `libexec/sdk`.
+   */
+  fun hasDotnetSdk(dotnet: Path, minMajor: Int): Boolean {
+    val real = runCatching { dotnet.toRealPath() }.getOrDefault(dotnet)
+    val roots = listOfNotNull(real.parent, real.parent?.parent?.resolve("libexec"))
+    return roots.asSequence()
+      .map { it.resolve("sdk") }
+      .filter { it.isDirectory() }
+      .flatMap { it.listDirectoryEntries().asSequence() }
+      .mapNotNull { it.fileName.toString().substringBefore('.').toIntOrNull() }
+      .any { it >= minMajor }
   }
 
   private fun go(name: String, checksum: String) = InstallRecipe.Download(

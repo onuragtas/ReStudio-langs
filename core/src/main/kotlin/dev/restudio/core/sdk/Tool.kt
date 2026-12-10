@@ -15,6 +15,7 @@ import java.nio.file.Path
  * [fallbacks] gives paths that [ToolLocator] tries after the PATH.
  * [recipe] tells [dev.restudio.core.sdk.install.ToolInstaller] how to install the pinned version.
  * [providedBy] is the tool whose install also installs this tool. For example, the Node.js archive contains npm.
+ * [accepts] tells if a found executable is usable. [ToolLocator] skips the other ones. The pinned version is always usable.
  */
 class Tool(
   val id: String,
@@ -24,6 +25,7 @@ class Tool(
   val fallbacks: () -> List<Path> = { emptyList() },
   val recipe: InstallRecipe? = null,
   val providedBy: Tool? = null,
+  val accepts: (Path) -> Boolean = { true },
 )
 
 /**

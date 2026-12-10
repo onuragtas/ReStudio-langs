@@ -44,6 +44,35 @@ class ToolInstallerTest : BasePlatformTestCase() {
     assertEquals(InstallRecipe.forCurrentPlatform(SdkTools.DOTNET_DOWNLOADS), SdkTools.DOTNET.recipe)
   }
 
+  fun `test a dotnet with an old SDK is not used`() {
+    val root = Files.createTempDirectory("restudio-dotnet")
+    try {
+      val dotnet = Files.writeString(root.resolve("dotnet"), "#!/bin/sh\n")
+      Files.createDirectories(root.resolve("sdk/9.0.300"))
+      assertFalse(SdkTools.hasDotnetSdk(dotnet, SdkTools.MIN_DOTNET_SDK))
+      assertFalse(SdkTools.DOTNET.accepts(dotnet))
+      Files.createDirectories(root.resolve("sdk/10.0.100"))
+      assertTrue(SdkTools.DOTNET.accepts(dotnet))
+    }
+    finally {
+      NioFiles.deleteRecursively(root)
+    }
+  }
+
+  fun `test a Homebrew dotnet script uses the SDKs in libexec`() {
+    val root = Files.createTempDirectory("restudio-dotnet")
+    try {
+      val dotnet = Files.createDirectories(root.resolve("bin")).resolve("dotnet")
+      Files.writeString(dotnet, "#!/bin/sh\n")
+      Files.createDirectories(root.resolve("libexec/sdk/10.0.405"))
+      assertTrue(SdkTools.hasDotnetSdk(dotnet, 10))
+      assertFalse(SdkTools.hasDotnetSdk(dotnet, 11))
+    }
+    finally {
+      NioFiles.deleteRecursively(root)
+    }
+  }
+
   fun `test the Node install also gives npm`() {
     assertSame(SdkTools.NODE, ToolInstaller.installerOf(SdkTools.NPM))
     assertSame(SdkTools.NODE, ToolInstaller.installerOf(SdkTools.NODE))

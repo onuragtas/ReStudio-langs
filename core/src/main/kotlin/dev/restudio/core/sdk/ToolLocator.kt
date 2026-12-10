@@ -20,6 +20,8 @@ import kotlin.io.path.name
  * 2. The pinned version that [ToolInstaller] installs.
  * 3. [Tool.preferred], the PATH, the usual install directories and [Tool.fallbacks].
  * 4. The newest version under `~/.restudio-dev/tools/<tool id>/`.
+ *
+ * Steps 3 and 4 skip a path that [Tool.accepts] rejects, for example a .NET SDK that is too old.
  */
 object ToolLocator {
   /** The root of the tools that [ToolInstaller] installs: `<root>/<tool id>/<version>/`. */
@@ -53,9 +55,10 @@ object ToolLocator {
   /** Returns the path of [tool] without the user override. The settings page shows it. */
   fun detect(tool: Tool): Path? {
     tool.recipe?.let { recipe -> ToolInstaller.installedPath(tool, recipe)?.let { return it } }
-    tool.preferred().firstOrNull { Files.isExecutable(it) }?.let { return it }
-    (pathDirectories() + extraDirectories).map { it.resolve(tool.executable) }.firstOrNull { Files.isExecutable(it) }?.let { return it }
-    tool.fallbacks().firstOrNull { Files.isExecutable(it) }?.let { return it }
+    val candidates = tool.preferred().asSequence() +
+                     (pathDirectories() + extraDirectories).asSequence().map { it.resolve(tool.executable) } +
+                     tool.fallbacks().asSequence()
+    candidates.firstOrNull { Files.isExecutable(it) && tool.accepts(it) }?.let { return it }
     return newestManaged(tool)
   }
 
@@ -83,7 +86,7 @@ object ToolLocator {
     val names = listOfNotNull(tool.recipe?.executable, tool.executable).distinct()
     return managedVersions(tool.id).asSequence()
       .flatMap { version -> names.asSequence().map { version.resolve(it) } }
-      .firstOrNull { Files.isRegularFile(it) }
+      .firstOrNull { Files.isRegularFile(it) && tool.accepts(it) }
   }
 
   private fun pathDirectories(): List<Path> =
