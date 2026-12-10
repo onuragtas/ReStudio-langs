@@ -17,6 +17,7 @@
   <depends>org.jetbrains.plugins.textmate</depends>
 
   <extensions defaultExtensionNs="com.intellij">
+    <nonProjectFileWritingAccessExtension implementation="dev.restudio.php.ide.PhpLibraryWritingAccess"/>
     <!-- The *.php name gives the TextMate file type also without a file on disk, for example for a new file in a diff. -->
     <fileType name="textmate" extensions="php"/>
   </extensions>

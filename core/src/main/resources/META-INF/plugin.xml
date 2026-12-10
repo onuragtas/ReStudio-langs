@@ -34,6 +34,7 @@
                        implementation="dev.restudio.core.lsp.ChangedRangesFormattingService"/>
     <registryKey key="restudio.lsp.rename.preview" defaultValue="true"
                  description="Show the edits of a language server rename in a preview when the rename changes more than one file."/>
+    <usageTypeProvider order="first" implementation="dev.restudio.core.lsp.ReadWriteUsageTypeProvider"/>
     <statusBarWidgetFactory id="dev.restudio.LanguageServerStatus"
                             implementation="dev.restudio.core.lsp.LanguageServerStatusWidgetFactory"/>
   </extensions>

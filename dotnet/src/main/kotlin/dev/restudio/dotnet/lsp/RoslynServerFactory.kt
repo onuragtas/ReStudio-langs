@@ -24,6 +24,7 @@ import java.nio.file.Path
  * version ([DotnetTools.ROSLYN]) and starts the server after the install. A missing .NET SDK installs first. When only csharp-ls is installed, or when the user selects it in the
  * settings, the factory starts csharp-ls.
  * csharp-ls loads the solution from `--solution` and needs no `solution/open` notification (LSP probe, case csharp-ls).
+ * Its definitions of library symbols are `csharp:` URIs ([CSharpLsClientFeatures]).
  */
 class RoslynServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider {
@@ -45,7 +46,8 @@ class RoslynServerFactory : LanguageServerFactory {
 
   override fun getServerInterface(): Class<out LanguageServer> = RoslynLanguageServer::class.java
 
-  override fun createClientFeatures(): LSPClientFeatures = RoslynClientFeatures()
+  override fun createClientFeatures(): LSPClientFeatures =
+    if (selectedServer() == CSharpServer.CSHARP_LS) CSharpLsClientFeatures() else RoslynClientFeatures()
 
   private fun csharpLsCommandLine(project: Project): GeneralCommandLine {
     val server = ManagedServers.require(project, DotnetTools.CSHARP_LS, SERVER_ID)
