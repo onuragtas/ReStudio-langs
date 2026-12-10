@@ -16,7 +16,29 @@
       "offset": 6
     },
     "renameTo": "Greet",
-    "settleMs": 15000
+    "settleMs": 15000,
+    "prepareRename": [
+      {
+        "label": "keyword func",
+        "find": "func main",
+        "offset": 0
+      },
+      {
+        "label": "std library symbol http.HandleFunc",
+        "find": "http.HandleFunc",
+        "offset": 6
+      },
+      {
+        "label": "package name greet",
+        "find": "greet.Hello",
+        "offset": 1
+      },
+      {
+        "label": "string literal",
+        "find": "\"listening",
+        "offset": 3
+      }
+    ]
   },
   "roslyn": {
     "root": "dotnet",
@@ -74,7 +96,29 @@
     "renameTo": "Item",
     "settleMs": 60000,
     "warmupMs": 90000,
-    "initTimeoutMs": 90000
+    "initTimeoutMs": 90000,
+    "prepareRename": [
+      {
+        "label": "keyword public",
+        "find": "public class",
+        "offset": 0
+      },
+      {
+        "label": "library method Sum",
+        "find": "_products.Sum",
+        "offset": 11
+      },
+      {
+        "label": "library type Task",
+        "find": "Task.Delay",
+        "offset": 1
+      },
+      {
+        "label": "keyword var",
+        "find": "var total",
+        "offset": 1
+      }
+    ]
   },
   "csharp-ls": {
     "root": "dotnet",
@@ -116,7 +160,29 @@
       "offset": 3
     },
     "renameTo": "useStateRenamed",
-    "settleMs": 10000
+    "settleMs": 10000,
+    "prepareRename": [
+      {
+        "label": "keyword function",
+        "find": "function App",
+        "offset": 2
+      },
+      {
+        "label": "library symbol useState",
+        "find": "useState(0)",
+        "offset": 2
+      },
+      {
+        "label": "JSX intrinsic element section",
+        "find": "<section",
+        "offset": 2
+      },
+      {
+        "label": "string literal",
+        "find": "\"button\"",
+        "offset": 2
+      }
+    ]
   },
   "tsls-react": {
     "root": "web/react",
@@ -303,7 +369,24 @@
     },
     "renameTo": "Router",
     "settleMs": 60000,
-    "warmupMs": 60000
+    "warmupMs": 60000,
+    "prepareRename": [
+      {
+        "label": "keyword function",
+        "find": "function ()",
+        "offset": 2
+      },
+      {
+        "label": "unresolved class Route",
+        "find": "Route::get",
+        "offset": 1
+      },
+      {
+        "label": "string literal",
+        "find": "'welcome'",
+        "offset": 2
+      }
+    ]
   },
   "dart": {
     "root": "flutter",
@@ -395,5 +478,47 @@
     "warmupMs": 90000,
     "initTimeoutMs": 90000,
     "codeLens": true
+  },
+  "vtsls-react-main": {
+    "root": "web/react",
+    "file": "src/main.tsx",
+    "languageId": "typescriptreact",
+    "command": [
+      "vtsls",
+      "--stdio"
+    ],
+    "symbol": {
+      "find": "createRoot(document",
+      "offset": 2
+    },
+    "renameTo": "useStateRenamed",
+    "settleMs": 10000,
+    "prepareRename": [
+      {
+        "label": "standard library symbol getElementById",
+        "find": "getElementById",
+        "offset": 2
+      },
+      {
+        "label": "standard library symbol document",
+        "find": "document.",
+        "offset": 2
+      },
+      {
+        "label": "keyword import",
+        "find": "import",
+        "offset": 2
+      },
+      {
+        "label": "module path ./index.css",
+        "find": "'./index.css'",
+        "offset": 4
+      },
+      {
+        "label": "non-null operator",
+        "find": "')!",
+        "offset": 2
+      }
+    ]
   }
 }

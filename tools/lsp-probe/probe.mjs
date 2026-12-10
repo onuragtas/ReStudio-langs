@@ -216,6 +216,20 @@ try {
     const r = ok(await request('textDocument/rename', { textDocument: td, position: sym, newName: c.renameTo ?? 'RenamedSymbol' }));
     return { edits: countEdits(r), files: filesOf(r).slice(0, 5) };
   });
+  // prepareRename: for each position, send prepareRename and rename, and keep the raw result or error.
+  // Use it to see how a server rejects a position that cannot be renamed.
+  if (c.prepareRename) await run('prepareRename', async () => {
+    const res = [];
+    for (const p of c.prepareRename) {
+      const position = positionOf(p.find, p.occurrence, p.offset);
+      const raw = r => r.timeout ? { timeout: true } : r.error ? { error: r.error } : { result: r.result };
+      const prep = raw(await request('textDocument/prepareRename', { textDocument: td, position }));
+      const ren = raw(await request('textDocument/rename', { textDocument: td, position, newName: c.renameTo ?? 'RenamedSymbol' }));
+      if (ren.result) ren.result = { edits: countEdits(ren.result), files: filesOf(ren.result).slice(0, 5) };
+      res.push({ label: p.label ?? p.find, position, prepareRename: prep, rename: ren });
+    }
+    return { items: res };
+  });
   await run('formatting', async () => {
     const r = ok(await request('textDocument/formatting', { textDocument: td, options: { tabSize: 4, insertSpaces: true } }));
     return { edits: Array.isArray(r) ? r.length : 0 };
