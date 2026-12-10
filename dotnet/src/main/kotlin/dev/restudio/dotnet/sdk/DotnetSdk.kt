@@ -1,6 +1,7 @@
 package dev.restudio.dotnet.sdk
 
 import com.intellij.openapi.project.Project
+import dev.restudio.core.sdk.SdkTools
 import dev.restudio.core.sdk.ToolLocator
 import dev.restudio.core.sdk.install.ToolInstaller
 import java.nio.file.Files
@@ -15,6 +16,12 @@ import java.nio.file.Path
 object DotnetSdk {
   /** The `dotnet` command for build, run and test. */
   fun command(): Path? = ToolLocator.find("dotnet")
+
+  /**
+   * Finds the `dotnet` command as [command] does. When it is missing, the .NET SDK install starts in the background
+   * and the result is `null`. [project] is the project for the notification.
+   */
+  fun commandOrInstall(project: Project?): Path? = ToolInstaller.findOrInstall(project, SdkTools.DOTNET)
 
   /** The real `dotnet` host executable. */
   fun host(): Path? {

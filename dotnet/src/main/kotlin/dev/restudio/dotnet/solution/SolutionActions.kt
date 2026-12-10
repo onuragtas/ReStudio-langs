@@ -27,7 +27,6 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import dev.restudio.dotnet.DotnetBundle
 import dev.restudio.dotnet.nuget.NuGetToolWindowFactory
-import dev.restudio.dotnet.project.DotnetMsbuild
 import dev.restudio.dotnet.run.DotnetBuildBeforeRunTaskProvider
 import dev.restudio.dotnet.run.DotnetBuildErrorFilter
 import dev.restudio.dotnet.run.DotnetRunConfiguration
@@ -61,8 +60,25 @@ private fun notify(project: Project, text: String, type: NotificationType) {
     .notify(project)
 }
 
-/** Runs `dotnet build`, `dotnet build --no-incremental` or `dotnet clean` for the selected solution or projects, in the Run tool window. */
-abstract class DotnetBuildActionBase(private val arguments: List<String>, private val titleKey: String) : AnAction(), DumbAware {
+/** The kinds of build. Rebuild is `dotnet build --no-incremental`. */
+enum class DotnetBuildKind(private val verb: String, private val options: List<String>, val titleKey: String) {
+  BUILD("build", emptyList(), "solution.build.title"),
+  REBUILD("build", listOf("--no-incremental"), "solution.rebuild.title"),
+  CLEAN("clean", emptyList(), "solution.clean.title");
+
+  /** The `dotnet` arguments for [file], a solution or a project file. */
+  fun arguments(file: Path): List<String> = listOf(verb, file.toString()) + options + "-nologo"
+
+  /** The command line that [dotnet] runs for [file]. The working directory is the directory of [file]. */
+  fun commandLine(dotnet: Path, file: Path): GeneralCommandLine =
+    GeneralCommandLine(listOf(dotnet.toString()) + arguments(file))
+      .withWorkingDirectory(file.parent)
+      .withEnvironment(DotnetSdk.environment())
+      .withCharset(StandardCharsets.UTF_8)
+}
+
+/** Runs a [DotnetBuildKind] for the selected solution or projects, in the Run tool window. */
+abstract class DotnetBuildActionBase(private val kind: DotnetBuildKind) : AnAction(), DumbAware {
   override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
   override fun update(e: AnActionEvent) {
@@ -71,17 +87,17 @@ abstract class DotnetBuildActionBase(private val arguments: List<String>, privat
 
   override fun actionPerformed(e: AnActionEvent) {
     val project = e.project ?: return
-    for (target in solutionTargets(e)) run(project, target.file)
+    val files = solutionTargets(e).map { it.file }
+    // The tool lookup can install the .NET SDK and starts processes. Do it off the EDT.
+    ApplicationManager.getApplication().executeOnPooledThread {
+      val dotnet = DotnetSdk.commandOrInstall(project) ?: return@executeOnPooledThread
+      for (file in files) start(project, dotnet, file)
+    }
   }
 
-  private fun run(project: Project, file: Path) {
-    val dotnet = DotnetSdk.command() ?: return notify(project, DotnetBundle.message("dotnet.not.found"), NotificationType.ERROR)
-    val commandLine = GeneralCommandLine(listOf(dotnet.toString()) + arguments.first() + file.toString() + arguments.drop(1) + "-nologo")
-      .withWorkingDirectory(file.parent)
-      .withEnvironment(DotnetSdk.environment())
-      .withCharset(StandardCharsets.UTF_8)
+  private fun start(project: Project, dotnet: Path, file: Path) {
     val handler = try {
-      KillableColoredProcessHandler(commandLine)
+      KillableColoredProcessHandler(kind.commandLine(dotnet, file))
     }
     catch (exception: ExecutionException) {
       return notify(project, exception.message.orEmpty(), NotificationType.ERROR)
@@ -89,25 +105,32 @@ abstract class DotnetBuildActionBase(private val arguments: List<String>, privat
     ProcessTerminatedListener.attach(handler)
     handler.addProcessListener(object : ProcessListener {
       override fun processTerminated(event: ProcessEvent) {
-        LocalFileSystem.getInstance().refreshNioFiles(listOf(file.parent), true, true, null)
+        LocalFileSystem.getInstance().refreshNioFiles(listOf(file.parent), true, true) {
+          SolutionModel.getInstance(project).refreshView()
+        }
       }
     })
-    RunContentExecutor(project, handler)
-      .withTitle(DotnetBundle.message(titleKey, file.fileName.toString()))
-      .withFilter(DotnetBuildErrorFilter(project))
-      .withActivateToolWindow(true)
-      .withRerun { run(project, file) }
-      .run()
+    ApplicationManager.getApplication().invokeLater({
+      RunContentExecutor(project, handler)
+        .withTitle(DotnetBundle.message(kind.titleKey, file.fileName.toString()))
+        .withFilter(DotnetBuildErrorFilter(project))
+        .withActivateToolWindow(true)
+        .withRerun { ApplicationManager.getApplication().executeOnPooledThread { start(project, dotnet, file) } }
+        .run()
+    }, project.disposed)
   }
 }
 
-class DotnetBuildAction : DotnetBuildActionBase(listOf("build"), "solution.build.title")
+class DotnetBuildAction : DotnetBuildActionBase(DotnetBuildKind.BUILD)
 
-class DotnetRebuildAction : DotnetBuildActionBase(listOf("build", "--no-incremental"), "solution.rebuild.title")
+class DotnetRebuildAction : DotnetBuildActionBase(DotnetBuildKind.REBUILD)
 
-class DotnetCleanAction : DotnetBuildActionBase(listOf("clean"), "solution.clean.title")
+class DotnetCleanAction : DotnetBuildActionBase(DotnetBuildKind.CLEAN)
 
-/** Makes the selected executable project the startup project: it selects (or makes) the .NET run configuration of the project. */
+/**
+ * Makes the selected executable project the startup project of the solution ([StartupProject]).
+ * It also selects the .NET run configuration of the project, and makes one when it does not exist.
+ */
 class DotnetSetStartupProjectAction : AnAction(), DumbAware {
   override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.BGT
 
@@ -121,26 +144,39 @@ class DotnetSetStartupProjectAction : AnAction(), DumbAware {
 
   override fun actionPerformed(e: AnActionEvent) {
     val project = e.project ?: return
-    val file = singleProject(e) ?: return
-    val solutionProject = SolutionModel.getInstance(project).snapshot()?.projects?.get(file) ?: return
-    val runManager = RunManager.getInstance(project)
-    val existing = runManager.getConfigurationSettingsList(DotnetRunConfigurationType.getInstance())
-      .firstOrNull { (it.configuration as? DotnetRunConfiguration)?.projectFile == file.toString() }
-    if (existing != null) {
-      runManager.selectedConfiguration = existing
-      return
+    setStartupProject(project, singleProject(e) ?: return)
+  }
+
+  companion object {
+    /**
+     * Makes [file] the startup project and selects its run configuration. Call it on the EDT.
+     * The new run configuration is made in the background, because it finds the tools.
+     */
+    fun setStartupProject(project: Project, file: Path) {
+      val solutionProject = SolutionModel.getInstance(project).snapshot()?.projects?.get(file) ?: return
+      StartupProject.getInstance(project).setCurrent(file)
+      val runManager = RunManager.getInstance(project)
+      val existing = runManager.getConfigurationSettingsList(DotnetRunConfigurationType.getInstance())
+        .firstOrNull { (it.configuration as? DotnetRunConfiguration)?.projectFile == file.toString() }
+      if (existing != null) {
+        runManager.selectedConfiguration = existing
+        return
+      }
+      ApplicationManager.getApplication().executeOnPooledThread {
+        val factory = DotnetRunConfigurationType.getInstance().configurationFactories.single()
+        val settings = runManager.createConfiguration(solutionProject.name, factory)
+        DotnetRunConfigurationProducer.setUp(settings.configuration as DotnetRunConfiguration, solutionProject.project, programFile(solutionProject).toString())
+        settings.name = settings.configuration.name
+        ApplicationManager.getApplication().invokeLater({
+          runManager.addConfiguration(settings)
+          runManager.selectedConfiguration = settings
+        }, project.disposed)
+      }
     }
-    ApplicationManager.getApplication().executeOnPooledThread {
-      val factory = DotnetRunConfigurationType.getInstance().configurationFactories.single()
-      val settings = runManager.createConfiguration(solutionProject.name, factory)
-      val program = solutionProject.directory.resolve("Program.cs").takeIf { Files.isRegularFile(it) } ?: file
-      DotnetRunConfigurationProducer.setUp(settings.configuration as DotnetRunConfiguration, solutionProject.project, program.toString())
-      settings.name = settings.configuration.name
-      ApplicationManager.getApplication().invokeLater({
-        runManager.addConfiguration(settings)
-        runManager.selectedConfiguration = settings
-      }, project.disposed)
-    }
+
+    /** The file of the entry point for the debug launch: `Program.cs` when it exists, else the project file. */
+    internal fun programFile(solutionProject: SolutionProject): Path =
+      solutionProject.directory.resolve("Program.cs").takeIf { Files.isRegularFile(it) } ?: solutionProject.file
   }
 }
 
@@ -182,7 +218,10 @@ class DotnetAddProjectReferenceAction : AnAction(), DumbAware {
 
   override fun update(e: AnActionEvent) {
     val project = e.project
-    e.presentation.isEnabledAndVisible = project != null && singleProject(e)?.let { SolutionModel.getInstance(project).snapshot()?.projects?.get(it) } != null
+    val solutionProject = project?.let { singleProject(e)?.let { file -> SolutionModel.getInstance(project).snapshot()?.projects?.get(file) } }
+    e.presentation.isVisible = solutionProject != null
+    // Until MSBuild evaluates the project, the current references are not known.
+    e.presentation.isEnabled = solutionProject?.msbuild != null
   }
 
   override fun actionPerformed(e: AnActionEvent) {
@@ -191,35 +230,19 @@ class DotnetAddProjectReferenceAction : AnAction(), DumbAware {
     val snapshot = SolutionModel.getInstance(project).snapshot() ?: return
     val current = snapshot.projects[file] ?: return
     val existing = current.msbuild?.projectReferences.orEmpty().toSet()
-    // A project that references this project cannot be a reference of it: that makes a cycle.
-    val candidates = snapshot.projects.values.filter { it.file != file && !references(snapshot, it.file, file) }.sortedBy { it.name.lowercase() }
+    val candidates = referenceCandidates(snapshot, file)
     val dialog = ProjectReferenceDialog(project, candidates.map { it.file to it.name }, existing)
     if (!dialog.showAndGet()) return
     val selected = dialog.selected()
     val added = selected - existing
     val removed = existing.filter { it in candidates.map(SolutionProject::file) } - selected
-    if (added.isEmpty() && removed.isEmpty()) return
+    val commands = referenceCommands(file, added, removed)
+    if (commands.isEmpty()) return
     object : Task.Backgroundable(project, DotnetBundle.message("solution.reference.progress", current.name), false) {
       override fun run(indicator: ProgressIndicator) {
-        val commands = listOfNotNull(
-          added.takeIf { it.isNotEmpty() }?.let { listOf("add", file.toString(), "reference") + it.map(Path::toString) },
-          removed.takeIf { it.isNotEmpty() }?.let { listOf("remove", file.toString(), "reference") + it.map(Path::toString) },
-        )
-        for (arguments in commands) {
-          val output = DotnetCli.run(file.parent, arguments) ?: return notify(project, DotnetBundle.message("dotnet.not.found"), NotificationType.ERROR)
-          if (output.isTimeout || output.exitCode != 0) notify(project, DotnetBundle.message("nuget.command.failed", DotnetCli.errorSummary(output)), NotificationType.ERROR)
-        }
-        DotnetMsbuild.invalidate(file)
-        LocalFileSystem.getInstance().refreshNioFiles(listOf(file), true, false, null)
+        changeReferences(project, file, commands)
       }
     }.queue()
-  }
-
-  /** `true` when [from] references [to], directly or through other projects. */
-  private fun references(snapshot: SolutionSnapshot, from: Path, to: Path, seen: MutableSet<Path> = HashSet()): Boolean {
-    if (!seen.add(from)) return false
-    val references = snapshot.projects[from]?.msbuild?.projectReferences.orEmpty()
-    return to in references || references.any { references(snapshot, it, to, seen) }
   }
 
   private class ProjectReferenceDialog(project: Project, private val items: List<Pair<Path, String>>, checked: Set<Path>) : DialogWrapper(project) {
@@ -234,5 +257,50 @@ class DotnetAddProjectReferenceAction : AnAction(), DumbAware {
     override fun createCenterPanel(): JComponent = JBScrollPane(list).apply { preferredSize = JBUI.size(360, 300) }
 
     fun selected(): Set<Path> = items.map { it.first }.filter { list.isItemSelected(it) }.toSet()
+  }
+
+  companion object {
+    /**
+     * The projects that [file] can reference, sorted by name. A project that references [file] is not a candidate:
+     * that makes a cycle.
+     */
+    internal fun referenceCandidates(snapshot: SolutionSnapshot, file: Path): List<SolutionProject> =
+      snapshot.projects.values.filter { it.file != file && !references(snapshot, it.file, file) }.sortedBy { it.name.lowercase() }
+
+    /** The `dotnet` arguments that add [added] to and remove [removed] from the references of [file]. */
+    internal fun referenceCommands(file: Path, added: Collection<Path>, removed: Collection<Path>): List<List<String>> = listOfNotNull(
+      added.takeIf { it.isNotEmpty() }?.let { listOf("add", file.toString(), "reference") + it.map(Path::toString) },
+      removed.takeIf { it.isNotEmpty() }?.let { listOf("remove", file.toString(), "reference") + it.map(Path::toString) },
+    )
+
+    /**
+     * Runs [commands] for [file] and evaluates the project again. It blocks, so call it from a background thread.
+     * Returns `false` when a command fails or `dotnet` is missing.
+     */
+    internal fun changeReferences(project: Project, file: Path, commands: List<List<String>>): Boolean {
+      DotnetSdk.commandOrInstall(project) ?: return false
+      var success = true
+      for (arguments in commands) {
+        val output = DotnetCli.run(file.parent, arguments)
+        if (output == null) {
+          notify(project, DotnetBundle.message("dotnet.not.found"), NotificationType.ERROR)
+          return false
+        }
+        if (output.isTimeout || output.exitCode != 0) {
+          notify(project, DotnetBundle.message("solution.reference.failed", DotnetCli.errorSummary(output)), NotificationType.ERROR)
+          success = false
+        }
+      }
+      LocalFileSystem.getInstance().refreshNioFiles(listOf(file), false, false, null)
+      SolutionModel.getInstance(project).evaluateAgain(file)
+      return success
+    }
+
+    /** `true` when [from] references [to], directly or through other projects. */
+    private fun references(snapshot: SolutionSnapshot, from: Path, to: Path, seen: MutableSet<Path> = HashSet()): Boolean {
+      if (!seen.add(from)) return false
+      val references = snapshot.projects[from]?.msbuild?.projectReferences.orEmpty()
+      return to in references || references.any { references(snapshot, it, to, seen) }
+    }
   }
 }

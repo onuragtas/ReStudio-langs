@@ -25,6 +25,9 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
 import dev.restudio.dotnet.DotnetBundle
 import dev.restudio.dotnet.project.DotnetProject
 import dev.restudio.dotnet.sdk.DotnetSdk
+import dev.restudio.dotnet.solution.DotnetSetStartupProjectAction
+import dev.restudio.dotnet.solution.SolutionModel
+import dev.restudio.dotnet.solution.StartupProject
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 
@@ -58,6 +61,15 @@ class DotnetRunConfiguration(project: Project, factory: ConfigurationFactory, na
     set(value) {
       options.appliedLaunchProfile = value
     }
+
+  /** A new configuration without a project runs the startup project of the solution. */
+  override fun onNewConfigurationCreated() {
+    super.onNewConfigurationCreated()
+    if (projectFile.isNotEmpty()) return
+    val snapshot = SolutionModel.getInstance(project).snapshot() ?: return
+    val startup = StartupProject.getInstance(project).current()?.let { snapshot.projects[it] } ?: return
+    DotnetRunConfigurationProducer.setUp(this, startup.project, DotnetSetStartupProjectAction.programFile(startup).toString())
+  }
 
   override fun canRun(executorId: String): Boolean = executorId != DefaultRunExecutor.EXECUTOR_ID && super.canRun(executorId)
 
