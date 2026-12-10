@@ -81,6 +81,7 @@
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
+    <nonProjectFileWritingAccessExtension implementation="dev.restudio.web.ide.WebLibraryWritingAccess"/>
     <!-- package.json is JSON. *.ts and *.tsx go to TextMate. The platform maps *.js to a custom file type (TEXT). -->
     <codeInsight.lineMarkerProvider language="JSON" implementationClass="dev.restudio.web.run.NpmScriptLineMarkerProvider"/>
     <codeInsight.lineMarkerProvider language="textmate" implementationClass="dev.restudio.web.run.VitestLineMarkerProvider"/>
