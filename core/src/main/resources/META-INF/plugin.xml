@@ -28,6 +28,7 @@
                              key="tools.settings.title"
                              instance="dev.restudio.core.sdk.ToolsConfigurable"/>
     <notificationGroup id="ReStudio" displayType="BALLOON" key="notification.group.restudio"/>
+    <usageTypeProvider order="first" implementation="dev.restudio.core.lsp.ReadWriteUsageTypeProvider"/>
     <statusBarWidgetFactory id="dev.restudio.LanguageServerStatus"
                             implementation="dev.restudio.core.lsp.LanguageServerStatusWidgetFactory"/>
   </extensions>

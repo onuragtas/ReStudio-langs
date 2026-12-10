@@ -1,0 +1,67 @@
+{
+  "gopls-library": [
+    {
+      "kind": "markdown",
+      "value": "```go\nfunc uuid.New() uuid.UUID\n```\n\n---\n\nNew creates a new random UUID or panics.  New is equivalent to the expression\n\n\tuuid.Must(uuid.NewRandom())\n\n\n---\n\n[`uuid.New` on pkg.go.dev](https://pkg.go.dev/github.com/google/uuid@v1.6.0#New)"
+    },
+    {
+      "kind": "markdown",
+      "value": "```go\nfunc strings.ToUpper(s string) string\n```\n\n---\n\nToUpper returns s with all Unicode letters mapped to their upper case.\n\n\n---\n\n[`strings.ToUpper` on pkg.go.dev](https://pkg.go.dev/strings#ToUpper)"
+    }
+  ],
+  "gopls-library-workspace": [
+    {
+      "kind": "markdown",
+      "value": "```go\nfunc greet.Hello(name string) string\n```\n\n---\n\nHello returns a greeting for the name.\n\n\n---\n\n[`greet.Hello` on pkg.go.dev](https://pkg.go.dev/example.com/shop/lib/greet#Hello)"
+    },
+    {
+      "kind": "markdown",
+      "value": "```go\nfunc http.HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))\n```\n\n---\n\nHandleFunc registers the handler function for the given pattern in [DefaultServeMux](file:///opt/homebrew/Cellar/go/1.27.3/libexec/src/net/http/server.go#2660,5). The documentation for [ServeMux](file:///opt/homebrew/Cellar/go/1.27.3/libexec/src/net/http/server.go#2647,6) explains how patterns are matched.\n\n\n---\n\n[`http.HandleFunc` on pkg.go.dev](https://pkg.go.dev/net/http#HandleFunc)"
+    }
+  ],
+  "roslyn-library": [
+    {
+      "kind": "markdown",
+      "value": "```csharp\nclass System.Collections.Generic.List<T>\n```\n  \nRepresents a strongly typed list of objects that can be accessed by index\\. Provides methods to search, sort, and manipulate lists\\.  \n  \nT&nbsp;olan&nbsp;Product  \n"
+    },
+    {
+      "kind": "markdown",
+      "value": "```csharp\n(uzantı) decimal IEnumerable<Product>.Sum<Product>(Func<Product, decimal> selector) (+ 9 aşırı yüklemeler)\n```\n  \nComputes the sum of the sequence of&nbsp;decimal&nbsp;values that are obtained by invoking a transform function on each element of the input sequence\\.  \n  \nDöndürülenler:  \n&nbsp;&nbsp;The sum of the projected values\\.  \n  \nÖzel Durumlar:  \n&nbsp;&nbsp;ArgumentNullException  \n&nbsp;&nbsp;OverflowException  \n"
+    },
+    {
+      "kind": "markdown",
+      "value": "```csharp\n(awaitable) Task Task.Delay(int millisecondsDelay) (+ 5 aşırı yüklemeler)\n```\n  \nCreates a task that completes after a specified number of milliseconds\\.  \n  \nDöndürülenler:  \n&nbsp;&nbsp;A task that represents the time delay\\.  \n  \nÖzel Durumlar:  \n&nbsp;&nbsp;ArgumentOutOfRangeException  \n"
+    },
+    {
+      "kind": "markdown",
+      "value": "```csharp\n(yerel değişken) decimal total\n```\n  \n"
+    }
+  ],
+  "csharp-ls-library": [
+    {
+      "kind": "markdown",
+      "value": "```csharp\nList<Product>\n```\n\nRepresents a strongly typed list of objects that can be accessed by index. Provides methods to search, sort, and manipulate lists.\n\nTypes:\n- ``T``: The type of elements in the list."
+    },
+    {
+      "kind": "markdown",
+      "value": "```csharp\ndecimal IEnumerable<Product>.Sum<Product>(Func<Product, decimal> selector)\n```\n\nComputes the sum of the sequence of ``System.Decimal`` values that are obtained by invoking a transform function on each element of the input sequence.\n\nParameters:\n- ``source``: A sequence of values that are used to calculate a sum.\n- ``selector``: A transform function to apply to each element.\n\nReturns: The sum of the projected values.\n\nExceptions:\n- ``System.ArgumentNullException``: ``source`` or ``selector`` is ``null``.\n- ``System.OverflowException``: The sum is larger than Decimal.MaxValue.\n\nTypes:\n- ``TSource``: The type of the elements of ``source``."
+    },
+    {
+      "kind": "markdown",
+      "value": "```csharp\nTask Task.Delay(int millisecondsDelay)\n```\n\nCreates a task that completes after a specified number of milliseconds.\n\nParameters:\n- ``millisecondsDelay``: The number of milliseconds to wait before completing the returned task, or -1 to wait indefinitely.\n\nReturns: A task that represents the time delay.\n\nExceptions:\n- ``System.ArgumentOutOfRangeException``: The ``millisecondsDelay`` argument is less than -1."
+    }
+  ],
+  "phpactor-library": [
+    {
+      "kind": "markdown",
+      "value": "### Route # get\n\n```php\n<?php [virtual] public static function get(string $uri, array|string|callable()|null $action): Ⓒ Route\n```"
+    },
+    {
+      "kind": "markdown",
+      "value": "### Illuminate\\Support\\Facades\\Route\n\n```php\n<?php class Route extends Facade {\n    public static function resolved(Ⓒ Closure $callback): void\n    public static function spy(): Ⓘ MockInterface\n    public static function partialMock(): Ⓘ MockInterface\n    public static function shouldReceive(): Ⓒ Expectation\n    public static function expects(): Ⓒ Expectation\n    public static function swap(mixed $instance): void\n    public static function isFake(): bool\n    public static function getFacadeRoot(): mixed\n    public static function clearResolvedInstance(?string $name): void\n    public static function clearResolvedInstances(): void\n    public static function defaultAliases(): Ⓒ Collection\n    public static function getFacadeApplication(): Ⓘ Application|null\n    public static function setFacadeApplication(Ⓘ Application|null $app): void\n    public static function __callStatic(string $method, array $args): mixed\n    [virtual] public static function get(string $uri, array|string|callable()|null $action): Ⓒ Route\n    [virtual] public static function post(string $uri, array|string|callable()|null $action): Ⓒ Route\n    [virtual] public static function put(string $uri, array|string|callable()|null $action): Ⓒ Route\n    [virtual] public static function patch(string $uri, array|string|callable()|null $action): Ⓒ Route\n    [virtual] public static function delete(string $uri, array|string|callable()|null $action): Ⓒ Route\n    [virtual] public static function options(string $uri, array|string|callable()|null $action): Ⓒ Route\n    [virtual] public static function query(string $uri, array|string|callable()|null $action): Ⓒ Route\n    [virtual] public static function any(string $uri, array|string|callable()|null $action): Ⓒ Route\n    [virtual] public static function fallback(array|string|callable()|null $action): Ⓒ Route\n    [virtual] public static function redirect(string $uri, string $destination, int $status): Ⓒ Route\n    [virtual] public static function permanentRedirect(string $uri, string $destination): Ⓒ Route\n    [virtual] public static function view(string $uri, string $view, array $data): Ⓒ Route\n    [virtual] public static function match(array|string $methods, string $uri, array|string|callable()|null $action): Ⓒ Route\n    [virtual] public static function resources(array $resources, array $options): void\n    [virtual] public static function softDeletableResources(array $resources, array $options): void\n    [virtual] public static function resource(string $name, string $controller, array $options): Ⓒ PendingResourceRegistration\n    [virtual] public static function apiResources(array $resources, array $options): void\n    [virtual] public static function apiResource(string $name, string $controller, array $options): Ⓒ PendingResourceRegistration\n    [virtual] public static function singletons(array $singletons, array $options): void\n    [virtual] public static function singleton(string $name, string $controller, array $options): Ⓒ PendingSingletonResourceRegistration\n    [virtual] public static function apiSingletons(array $singletons, array $options): void\n    [virtual] public static function apiSingleton(string $name, string $controller, array $options): Ⓒ PendingSingletonResourceRegistration\n    [virtual] public static function group(array $attributes, Ⓒ Closure|array|string $routes): Ⓒ Router\n    [virtual] public static function mergeWithLastGroup(array $new, bool $prependExistingPrefix): array\n    [virtual] public static function getLastGroupPrefix(): string\n    [virtual] public static function addRoute(array|string $methods, string $uri, array|string|callable()|null $action): Ⓒ Route\n    [virtual] public static function newRoute(array|string $methods, string $uri, mixed $action): Ⓒ Route\n    [virtual] public static function respondWithRoute(string $name): Ⓒ Response\n    [virtual] public static function dispatch(Ⓒ Request $request): Ⓒ Response\n    [virtual] public static function dispatchToRoute(Ⓒ Request $request): Ⓒ Response\n    [virtual] public static function gatherRouteMiddleware(Ⓒ Route $route): array\n    [virtual] public static function resolveMiddleware(array $middleware, array $excluded): array\n    [virtual] public static function prepareResponse(Ⓒ Request $request, mixed $response): Ⓒ Response\n    [virtual] public static function toResponse(Ⓒ Request $request, mixed $response): Ⓒ Response\n    [virtual] public static function substituteBindings(Ⓒ Route $route): Ⓒ Route\n    [virtual] public static function substituteImplicitBindings(Ⓒ Route $route): void\n    // and 65 more...\n}\n\n```"
+    }
+  ],
+  "vtsls-library": [
+    "\n```typescript\n(alias) useState<number>(initialState: number | (() => number)): [number, React.Dispatch<React.SetStateAction<number>>] (+1 overload)\nimport useState\n```\nReturns a stateful value, and a function to update it.\n\n*@version* — 16.8.0  \n\n*@see* — <https://react.dev/reference/react/useState>"
+  ]
+}
