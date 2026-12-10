@@ -1,0 +1,44 @@
+{
+ "request": {
+  "textDocument": {
+   "uri": "$ROOT/src/App.tsx"
+  },
+  "position": {
+   "line": 7,
+   "character": 28
+  },
+  "newName": "useStateRenamed"
+ },
+ "result": {
+  "changes": {
+   "$ROOT/src/App.tsx": [
+    {
+     "range": {
+      "start": {
+       "line": 0,
+       "character": 9
+      },
+      "end": {
+       "line": 0,
+       "character": 17
+      }
+     },
+     "newText": "useState as useStateRenamed"
+    },
+    {
+     "range": {
+      "start": {
+       "line": 7,
+       "character": 28
+      },
+      "end": {
+       "line": 7,
+       "character": 36
+      }
+     },
+     "newText": "useStateRenamed"
+    }
+   ]
+  }
+ }
+}

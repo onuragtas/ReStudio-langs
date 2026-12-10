@@ -32,6 +32,8 @@
     <!-- Before the LSP4IJ services: LSP4IJ formats only the first of many ranges. -->
     <formattingService id="ReStudioChangedRangesFormattingService" order="first"
                        implementation="dev.restudio.core.lsp.ChangedRangesFormattingService"/>
+    <registryKey key="restudio.lsp.rename.preview" defaultValue="true"
+                 description="Show the edits of a language server rename in a preview when the rename changes more than one file."/>
     <statusBarWidgetFactory id="dev.restudio.LanguageServerStatus"
                             implementation="dev.restudio.core.lsp.LanguageServerStatusWidgetFactory"/>
   </extensions>
