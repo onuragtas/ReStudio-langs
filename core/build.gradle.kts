@@ -21,6 +21,7 @@ dependencies {
     bundledModule("intellij.platform.smRunner")
     bundledModule("intellij.platform.testRunner")
     bundledModule("intellij.libraries.teamcity.service.messages")
+    testBundledPlugin("org.editorconfig.editorconfigjetbrains")
     testFramework(TestFrameworkType.Platform)
   }
   testImplementation("junit:junit:4.13.2")
