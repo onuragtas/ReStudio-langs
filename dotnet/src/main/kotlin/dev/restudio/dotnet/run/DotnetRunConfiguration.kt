@@ -24,6 +24,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
 import dev.restudio.dotnet.DotnetBundle
 import dev.restudio.dotnet.project.DotnetProject
+import dev.restudio.dotnet.sdk.DotnetRuntimes
 import dev.restudio.dotnet.sdk.DotnetSdk
 import dev.restudio.dotnet.solution.DotnetSetStartupProjectAction
 import dev.restudio.dotnet.solution.SolutionModel
@@ -75,7 +76,9 @@ class DotnetRunConfiguration(project: Project, factory: ConfigurationFactory, na
 
   override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
     if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return DotnetRunState(environment, this)
-    if (appliedLaunchProfile != launchProfile) applyLaunchProfile()
+    // The launch holds the paths of the dotnet host and root. They change after an SDK or a runtime install,
+    // so the launch is written again for each debug session.
+    applyLaunchProfile()
     return super.getState(executor, environment)
   }
 
@@ -105,12 +108,15 @@ class DotnetRunConfigurationOptions : DAPRunConfigurationOptions() {
 /** Starts `dotnet run --project` and shows its output in a console. */
 class DotnetRunState(environment: ExecutionEnvironment, private val configuration: DotnetRunConfiguration) : CommandLineState(environment) {
   fun commandLine(): GeneralCommandLine {
-    val dotnet = DotnetSdk.command() ?: throw ExecutionException(DotnetBundle.message("dotnet.not.found"))
+    val need = LocalFileSystem.getInstance().findFileByPath(configuration.projectFile)?.let(DotnetProject::find)?.let(DotnetRuntimes::need)
+    if (need != null && DotnetRuntimes.canInstall(need)) DotnetRuntimes.installAndStop(environment.project, need)
+    val root = DotnetRuntimes.root(need)
+    val dotnet = DotnetSdk.host(root) ?: DotnetSdk.command() ?: throw ExecutionException(DotnetBundle.message("dotnet.not.found"))
     val commandLine = GeneralCommandLine(dotnet.toString(), "run", "--project", configuration.projectFile)
     if (configuration.launchProfile.isNotEmpty()) commandLine.addParameters("--launch-profile", configuration.launchProfile)
     return commandLine
       .withWorkingDirectory(Path.of(configuration.workingDirectory))
-      .withEnvironment(DotnetSdk.environment())
+      .withEnvironment(DotnetSdk.environment(root ?: DotnetSdk.root()))
       .withCharset(StandardCharsets.UTF_8)
   }
 

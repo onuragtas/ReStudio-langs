@@ -13,6 +13,7 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.util.Key
 import dev.restudio.dotnet.DotnetBundle
+import dev.restudio.dotnet.sdk.DotnetRuntimeStep
 import dev.restudio.dotnet.run.DotnetBuildBeforeRunTaskProvider
 import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
@@ -70,6 +71,16 @@ class DotnetTestHostBeforeRunTaskProvider : BeforeRunTaskProvider<DotnetTestHost
 
   override fun executeTask(context: DataContext, configuration: RunConfiguration, environment: ExecutionEnvironment, task: DotnetTestHostBeforeRunTask): Boolean {
     val testConfiguration = configuration as? DotnetTestRunConfiguration ?: return true
+    // The test host runs the tests with the runtime of the test project. Install it first when it is missing.
+    testConfiguration.runtimeNeed()?.let { need ->
+      val installed = DotnetRuntimeStep.ensure(environment.project, need) { reason ->
+        NotificationGroupManager.getInstance().getNotificationGroup(DotnetBuildBeforeRunTaskProvider.NOTIFICATION_GROUP)
+          .createNotification(DotnetBundle.message("test.host.failed"), reason, NotificationType.ERROR)
+          .notify(environment.project)
+        false
+      }
+      if (!installed) return false
+    }
     if (environment.executor.id == DefaultRunExecutor.EXECUTOR_ID) return true
     val resultsDirectory = Files.createTempDirectory("restudio-trx")
     val handler = KillableColoredProcessHandler(testConfiguration.testCommandLine(resultsDirectory, hostDebug = true))

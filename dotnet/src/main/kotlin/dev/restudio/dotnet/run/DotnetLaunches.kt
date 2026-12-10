@@ -4,6 +4,7 @@ import dev.restudio.core.dap.DapLaunch
 import dev.restudio.core.dap.jsonObject
 import dev.restudio.dotnet.debug.NetcoredbgDescriptorFactory
 import dev.restudio.dotnet.project.DotnetProject
+import dev.restudio.dotnet.sdk.DotnetRuntimes
 import dev.restudio.dotnet.sdk.DotnetSdk
 
 /** Builds the netcoredbg launch for a .NET program. */
@@ -18,8 +19,10 @@ object DotnetLaunches {
   fun debug(project: DotnetProject, file: String, profile: LaunchProfile? = null): DapLaunch? {
     val targetPath = project.targetPath ?: return null
     val netcoredbg = DotnetSdk.netcoredbg() ?: return null
-    val host = DotnetSdk.host() ?: return null
-    val environment = DotnetSdk.environment()
+    // The app can need an older runtime than the SDK has. The before-run step installs it (DotnetRuntimes.ensure).
+    val root = DotnetRuntimes.root(DotnetRuntimes.need(project))
+    val host = DotnetSdk.host(root) ?: return null
+    val environment = DotnetSdk.environment(root ?: DotnetSdk.root())
     val programEnvironment = environment.filterKeys { it != "PATH" } + profile?.environment.orEmpty()
     // A profile path can hold an MSBuild macro such as $(ProjectDir). The plugin cannot expand it, so it uses the project directory.
     val cwd = profile?.workingDirectory?.takeIf { it.isNotBlank() && !it.contains("$(") }?.let { project.directory.resolve(it).normalize().toString() }

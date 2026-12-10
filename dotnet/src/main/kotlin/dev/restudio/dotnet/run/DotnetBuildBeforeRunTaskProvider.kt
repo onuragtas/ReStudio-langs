@@ -11,7 +11,11 @@ import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.util.Key
+import com.intellij.openapi.vfs.LocalFileSystem
 import dev.restudio.dotnet.DotnetBundle
+import dev.restudio.dotnet.project.DotnetProject
+import dev.restudio.dotnet.sdk.DotnetRuntimeStep
+import dev.restudio.dotnet.sdk.DotnetRuntimes
 import dev.restudio.dotnet.sdk.DotnetSdk
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
@@ -23,10 +27,10 @@ class DotnetBuildBeforeRunTask : BeforeRunTask<DotnetBuildBeforeRunTask>(DotnetB
 }
 
 /**
- * Runs `dotnet build` before a debug session.
+ * Runs `dotnet build` before a debug session, and installs the .NET runtime that the app needs.
  *
  * netcoredbg starts the built assembly, so the build must be current. `dotnet run` builds by itself,
- * so the step does nothing for the Run executor.
+ * so for the Run executor the step only installs the runtime (see [DotnetRuntimes]).
  */
 class DotnetBuildBeforeRunTaskProvider : BeforeRunTaskProvider<DotnetBuildBeforeRunTask>() {
   override fun getId(): Key<DotnetBuildBeforeRunTask> = ID
@@ -38,7 +42,7 @@ class DotnetBuildBeforeRunTaskProvider : BeforeRunTaskProvider<DotnetBuildBefore
 
   override fun executeTask(context: DataContext, configuration: RunConfiguration, environment: ExecutionEnvironment, task: DotnetBuildBeforeRunTask): Boolean {
     val runConfiguration = configuration as? DotnetRunConfiguration ?: return true
-    if (environment.executor.id == DefaultRunExecutor.EXECUTOR_ID) return true
+    if (environment.executor.id == DefaultRunExecutor.EXECUTOR_ID) return ensureRuntime(environment, runConfiguration.projectFile)
     val dotnet = DotnetSdk.command() ?: return fail(environment, DotnetBundle.message("dotnet.not.found"))
     val commandLine = GeneralCommandLine(dotnet.toString(), "build", runConfiguration.projectFile, "-nologo", "-v", "q")
       .withWorkingDirectory(Path.of(runConfiguration.workingDirectory))
@@ -47,7 +51,13 @@ class DotnetBuildBeforeRunTaskProvider : BeforeRunTaskProvider<DotnetBuildBefore
     val output = CapturingProcessHandler(commandLine).runProcess(BUILD_TIMEOUT_MS)
     if (output.isTimeout) return fail(environment, DotnetBundle.message("build.timeout"))
     if (output.exitCode != 0) return fail(environment, (output.stdout + output.stderr).lines().filter { it.contains("error") }.take(10).joinToString("\n"))
-    return true
+    return ensureRuntime(environment, runConfiguration.projectFile)
+  }
+
+  private fun ensureRuntime(environment: ExecutionEnvironment, projectFile: String): Boolean {
+    val file = LocalFileSystem.getInstance().refreshAndFindFileByPath(projectFile) ?: return true
+    val need = DotnetProject.find(file)?.let(DotnetRuntimes::need) ?: return true
+    return DotnetRuntimeStep.ensure(environment.project, need) { fail(environment, it) }
   }
 
   private fun fail(environment: ExecutionEnvironment, details: String): Boolean {

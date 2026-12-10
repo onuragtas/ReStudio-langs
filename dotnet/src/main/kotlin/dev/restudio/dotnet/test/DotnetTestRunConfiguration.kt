@@ -20,6 +20,7 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.components.BaseState
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
 import dev.restudio.core.testing.DirectoryTestLocator
@@ -29,6 +30,7 @@ import dev.restudio.dotnet.debug.NetcoredbgAttachState
 import dev.restudio.dotnet.project.DotnetProject
 import dev.restudio.dotnet.run.DotnetLaunches
 import dev.restudio.dotnet.run.CSharpEntryPointDetector
+import dev.restudio.dotnet.sdk.DotnetRuntimes
 import dev.restudio.dotnet.sdk.DotnetSdk
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -87,7 +89,10 @@ class DotnetTestRunConfiguration(project: Project, factory: ConfigurationFactory
    * With [hostDebug], the test host waits for a debugger and prints its process ID.
    */
   fun testCommandLine(resultsDirectory: Path, hostDebug: Boolean = false): GeneralCommandLine {
-    val dotnet = DotnetSdk.command() ?: throw ExecutionException(DotnetBundle.message("dotnet.not.found"))
+    val need = runtimeNeed()
+    if (need != null && DotnetRuntimes.canInstall(need)) DotnetRuntimes.installAndStop(project, need)
+    val root = DotnetRuntimes.root(need)
+    val dotnet = DotnetSdk.host(root) ?: DotnetSdk.command() ?: throw ExecutionException(DotnetBundle.message("dotnet.not.found"))
     // The console logger gives a result row for each test as the run goes. The TRX file is the fallback.
     val commandLine = GeneralCommandLine(
       dotnet.toString(), "test", projectFile,
@@ -96,13 +101,17 @@ class DotnetTestRunConfiguration(project: Project, factory: ConfigurationFactory
       "--results-directory", resultsDirectory.toString(),
     )
     if (testFilter.isNotEmpty()) commandLine.addParameters("--filter", testFilter)
-    val environment = DotnetSdk.environment().toMutableMap()
+    val environment = DotnetSdk.environment(root ?: DotnetSdk.root()).toMutableMap()
     if (hostDebug) environment["VSTEST_HOST_DEBUG"] = "1"
     return commandLine
       .withWorkingDirectory(Path.of(workingDirectory))
       .withEnvironment(environment)
       .withCharset(StandardCharsets.UTF_8)
   }
+
+  /** The runtime that the test project needs, or `null` when the IDE cannot tell (see [DotnetRuntimes.need]). */
+  fun runtimeNeed(): DotnetRuntimes.Need? =
+    LocalFileSystem.getInstance().findFileByPath(projectFile)?.let(DotnetProject::find)?.let(DotnetRuntimes::need)
 
   companion object {
     const val TRX_NAME: String = "restudio.trx"

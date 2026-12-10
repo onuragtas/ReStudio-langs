@@ -34,15 +34,18 @@ object DotnetSdk {
   /** The value for `DOTNET_ROOT`: the directory of the real host. */
   fun root(): Path? = host()?.parent
 
+  /** The `dotnet` host in [root], or the real host of [command] when [root] is `null`. */
+  fun host(root: Path?): Path? = root?.resolve("dotnet")?.takeIf { Files.isExecutable(it) } ?: host()
+
   /**
    * The environment for each .NET child process.
    *
    * The CLI writes its messages in the system language. The plugin reads some of them, so it asks for English.
-   * The directory of the selected `dotnet` comes first in the PATH. Thus a child process, for example the MSBuild
+   * [root] is the dotnet root for the process. The default is the selected dotnet; an app can need another root
+   * (see [DotnetRuntimes.root]). The directory of the root comes first in the PATH. Thus a child process, for example the MSBuild
    * search of Roslyn LS, does not find an older SDK on the PATH.
    */
-  fun environment(): Map<String, String> = buildMap {
-    val root = root()
+  fun environment(root: Path? = root()): Map<String, String> = buildMap {
     val path = ToolLocator.childPath()
     put("PATH", root?.let { it.toString() + File.pathSeparator + path } ?: path)
     put("DOTNET_CLI_UI_LANGUAGE", "en")
