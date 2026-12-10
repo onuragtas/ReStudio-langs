@@ -12,6 +12,8 @@ import dev.restudio.core.CoreBundle
 import dev.restudio.core.lsp.diagnostics.DiagnosticsBridge
 import org.eclipse.lsp4j.jsonrpc.Launcher
 import org.eclipse.lsp4j.jsonrpc.MessageConsumer
+import org.eclipse.lsp4j.jsonrpc.MessageTracer
+import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler
 import org.eclipse.lsp4j.jsonrpc.RemoteEndpoint
 import org.eclipse.lsp4j.jsonrpc.messages.Message
 import org.eclipse.lsp4j.services.LanguageServer
@@ -124,22 +126,44 @@ class FilteringLauncherBuilder<S : LanguageServer>(features: TracingClientFeatur
   /** Removes the library edits and shows the rename preview. It applies to all the servers of ReStudio. */
   private val serverEdits = features.createServerEdits()
 
+  /**
+   * The tracer of [traceMessages]. lsp4j applies its tracer to the consumer that it gets in [wrapMessageConsumer].
+   * The tracer finds the direction of a message from the type of that consumer: [RemoteEndpoint] is "received", all
+   * the other consumers are "sending". The ReStudio consumers go around the [RemoteEndpoint], thus the lsp4j tracer would see
+   * all the messages as "sending" and write "Unmatched response message" for each response of the server. This
+   * builder takes the tracer from lsp4j and applies it directly to the two consumers of the connection.
+   */
+  private var tracer: MessageTracer? = null
+
   init {
     super.wrapMessages(filter)
   }
+
+  override fun traceMessages(tracing: PrintWriter): Launcher.Builder<S> {
+    super.traceMessages(tracing)
+    tracer = messageTracer
+    messageTracer = null
+    return this
+  }
+
+  /** [DefaultLauncherBuilder.create] does not give the JSON handler to the tracer. Thus give it here. */
+  override fun createJsonHandler(): MessageJsonHandler = super.createJsonHandler().also { tracer?.setJsonHandler(it) }
 
   override fun wrapMessages(wrapper: Function<MessageConsumer, MessageConsumer>): Launcher.Builder<S> =
     super.wrapMessages { consumer -> wrapper.apply(filter.apply(consumer)) }
 
   /**
    * lsp4j calls this method one time for each direction. The incoming consumer is the [RemoteEndpoint]. The outgoing
-   * consumer writes to the server. [PrepareRenameReasons] goes next to these consumers, after all the other wrappers.
+   * consumer writes to the server. The tracer goes directly around these consumers, thus it sees the real direction
+   * and the messages as they go on the connection. [PrepareRenameReasons] goes next to the tracer, after all the other
+   * wrappers.
    * [ServerEdits] goes before it. Thus [ServerEdits] does not hold the responses to the rename requests of
    * [PrepareRenameReasons].
    */
   override fun wrapMessageConsumer(consumer: MessageConsumer): MessageConsumer {
-    if (consumer is RemoteEndpoint) return super.wrapMessageConsumer(serverEdits.toClient(renameReasons.toClient(consumer)))
-    val chain = super.wrapMessageConsumer(serverEdits.toServer(renameReasons.toServer(consumer)))
+    val traced = tracer?.apply(consumer) ?: consumer
+    if (consumer is RemoteEndpoint) return super.wrapMessageConsumer(serverEdits.toClient(renameReasons.toClient(traced)))
+    val chain = super.wrapMessageConsumer(serverEdits.toServer(renameReasons.toServer(traced)))
     renameReasons.setOutput(chain)
     return chain
   }
