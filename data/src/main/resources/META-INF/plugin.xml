@@ -1,0 +1,22 @@
+<idea-plugin>
+  <id>dev.restudio.data</id>
+  <name>ReStudio Data</name>
+  <vendor>ReStudio</vendor>
+  <description><![CDATA[
+    Database tools: connections, a tree of the schemas, tables and columns, and a console with a result table.
+    Supports PostgreSQL, MySQL, MariaDB, SQLite, Redis and MongoDB.
+  ]]></description>
+
+  <depends>com.intellij.modules.platform</depends>
+  <depends>org.jetbrains.plugins.textmate</depends>
+
+  <resource-bundle>messages.DataBundle</resource-bundle>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <toolWindow id="Databases" anchor="right" icon="AllIcons.Nodes.DataTables"
+                factoryClass="dev.restudio.data.ui.DataToolWindowFactory"/>
+    <fileEditorProvider implementation="dev.restudio.data.ui.DataConsoleEditorProvider"/>
+    <completion.contributor language="any" order="first" implementationClass="dev.restudio.data.completion.DataCompletionContributor"/>
+    <typedHandler implementation="dev.restudio.data.completion.DataConsoleTypedHandler" order="first"/>
+  </extensions>
+</idea-plugin>

@@ -1,0 +1,127 @@
+package dev.restudio.data.completion
+
+import dev.restudio.data.api.CompletionModel
+import dev.restudio.data.model.StatementSplitter
+import dev.restudio.data.mongo.MongoSession
+
+/**
+ * Finds the completion items at the caret of a console. It reads only the text, so it does not need a PSI.
+ *
+ * SQL: after `FROM`, `JOIN`, `INTO`, `UPDATE` and `TABLE` it offers the tables. After `alias.` it offers the columns of
+ * the table with that alias. After `schema.` it offers the tables of the schema. Elsewhere it offers the columns of the
+ * tables in the statement, the tables and the keywords.
+ */
+object ConsoleCompletion {
+  enum class Kind { SCHEMA, TABLE, VIEW, COLUMN, KEYWORD, METHOD }
+
+  data class Item(val text: String, val kind: Kind, val detail: String? = null)
+
+  /** The [prefix] is the text before the caret that the items replace. */
+  data class Result(val prefix: String, val items: List<Item>)
+
+  fun complete(extension: String?, model: CompletionModel, text: CharSequence, offset: Int): Result = when (extension) {
+    "redis" -> redis(model, text, offset)
+    "js" -> mongo(model, text, offset)
+    else -> sql(model, text, offset)
+  }
+
+  fun sql(model: CompletionModel, text: CharSequence, offset: Int): Result {
+    val statement = StatementSplitter.at(text, offset)?.takeIf { offset >= it.startOffset }
+    val start = statement?.startOffset?.coerceAtMost(offset) ?: 0
+    val end = maxOf(statement?.endOffset ?: text.length, offset)
+    val before = text.subSequence(start, offset).toString()
+    val whole = text.subSequence(start, end).toString()
+    val prefix = before.takeLastWhile { it.isLetterOrDigit() || it == '_' || it == '$' }
+    val beforePrefix = before.dropLast(prefix.length)
+
+    if (beforePrefix.endsWith(".")) {
+      val qualifier = unquote(beforePrefix.dropLast(1).takeLastWhile { it.isLetterOrDigit() || it == '_' || it == '"' || it == '`' })
+      val aliases = aliases(whole)
+      val table = aliases[qualifier.lowercase()]?.let { find(model, it) } ?: find(model, qualifier)
+      val items = mutableListOf<Item>()
+      table?.columns?.forEach { items += Item(it, Kind.COLUMN, table.name) }
+      model.tables.filter { it.schema.equals(qualifier, ignoreCase = true) }.forEach { items += tableItem(it) }
+      return Result(prefix, items)
+    }
+
+    if (TABLE_CONTEXT.containsMatchIn(beforePrefix)) {
+      val items = model.tables.map(::tableItem) + schemas(model)
+      return Result(prefix, items)
+    }
+
+    val items = mutableListOf<Item>()
+    val referenced = aliases(whole).values.mapNotNull { find(model, it) }.distinct()
+    for (table in referenced) table.columns.forEach { items += Item(it, Kind.COLUMN, table.name) }
+    model.tables.forEach { items += tableItem(it) }
+    model.keywords.forEach { items += Item(it, Kind.KEYWORD) }
+    return Result(prefix, items)
+  }
+
+  /** The first word of a line is a command. The other words are values, so they get no items. */
+  fun redis(model: CompletionModel, text: CharSequence, offset: Int): Result {
+    val lineStart = text.lastIndexOf('\n', offset - 1) + 1
+    val before = text.subSequence(lineStart, offset).toString()
+    if (before.trimStart().any { it.isWhitespace() }) return Result("", emptyList())
+    return Result(before.trimStart(), model.keywords.map { Item(it, Kind.KEYWORD) })
+  }
+
+  /** `db.` → collections; `db.orders.` → methods; inside the arguments → the fields of the collection and the operators. */
+  fun mongo(model: CompletionModel, text: CharSequence, offset: Int): Result {
+    val lineStart = text.lastIndexOf('\n', offset - 1) + 1
+    val before = text.subSequence(lineStart, offset).toString()
+    val prefix = before.takeLastWhile { it.isLetterOrDigit() || it == '_' || it == '$' }
+    val beforePrefix = before.dropLast(prefix.length)
+    MONGO_COLLECTION.find(beforePrefix)?.let {
+      return Result(prefix, model.tables.map { table -> Item(table.name, Kind.TABLE) } +
+                            listOf(Item("runCommand", Kind.METHOD), Item("getCollection", Kind.METHOD)))
+    }
+    MONGO_METHOD.find(beforePrefix)?.let {
+      return Result(prefix, model.keywords.map { Item(it, Kind.METHOD) })
+    }
+    MONGO_ARGUMENT.find(beforePrefix)?.let { match ->
+      val table = find(model, match.groupValues[1])
+      val fields = table?.columns.orEmpty().map { Item(it, Kind.COLUMN, table?.name) }
+      return Result(prefix, fields + MongoSession.OPERATORS.map { Item(it, Kind.KEYWORD) })
+    }
+    return Result(prefix, emptyList())
+  }
+
+  private fun tableItem(table: CompletionModel.TableInfo) =
+    Item(table.name, if (table.isView) Kind.VIEW else Kind.TABLE, table.schema)
+
+  private fun schemas(model: CompletionModel) =
+    model.tables.mapNotNull { it.schema }.distinct().map { Item(it, Kind.SCHEMA) }
+
+  /** The table with this name; a name without a schema prefers the `public` schema. */
+  private fun find(model: CompletionModel, name: String): CompletionModel.TableInfo? {
+    val parts = name.split('.').map(::unquote)
+    val tableName = parts.last()
+    val schema = parts.getOrNull(parts.size - 2)
+    val matches = model.tables.filter { it.name.equals(tableName, ignoreCase = true) && (schema == null || it.schema.equals(schema, ignoreCase = true)) }
+    return matches.firstOrNull { it.schema == null || it.schema == "public" } ?: matches.firstOrNull()
+  }
+
+  /** The alias (or the table name itself) → the table name, for each table after FROM, JOIN, UPDATE and INTO. */
+  fun aliases(statement: String): Map<String, String> {
+    val result = LinkedHashMap<String, String>()
+    for (match in TABLE_REFERENCE.findAll(statement)) {
+      val table = match.groupValues[1]
+      val alias = match.groupValues[2].takeIf { it.isNotEmpty() && it.uppercase() !in NOT_ALIASES }
+      result[unquote(table.substringAfterLast('.')).lowercase()] = table
+      if (alias != null) result[alias.lowercase()] = table
+    }
+    return result
+  }
+
+  private fun unquote(name: String) = name.trim().removeSurrounding("\"").removeSurrounding("`")
+
+  private val TABLE_CONTEXT = Regex("""(?i)\b(from|join|into|update|table)\s+((?:[\w"`.]+\s*(?:\w+\s*)?,\s*)*)$""")
+  private val TABLE_REFERENCE = Regex("""(?i)\b(?:from|join|update|into)\s+((?:[\w"`]+\.)?[\w"`]+)(?:\s+(?:as\s+)?([A-Za-z_]\w*))?""")
+  private val NOT_ALIASES = setOf(
+    "WHERE", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "ON", "USING", "ORDER", "GROUP", "LIMIT", "SET", "VALUES",
+    "HAVING", "UNION", "OFFSET", "RETURNING", "SELECT", "NATURAL", "OUTER", "WINDOW", "FOR",
+  )
+  private val MONGO_COLLECTION = Regex("""\bdb\.$""")
+  private val MONGO_METHOD = Regex("""\bdb\.(?:\w+|getCollection\([^)]*\))\.(?:\w+\([^)]*\)\.)*$""")
+  private val MONGO_ARGUMENT = Regex("""\bdb\.(\w+)\.\w+\((?:[^()]|\([^()]*\))*$""")
+}
