@@ -1,0 +1,211 @@
+package dev.restudio.data
+
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.restudio.data.DockerSupport.cleanup
+import dev.restudio.data.DockerSupport.docker
+import dev.restudio.data.DockerSupport.freePort
+import dev.restudio.data.DockerSupport.retry
+import dev.restudio.data.DockerSupport.run
+import dev.restudio.data.DockerSupport.waitForPort
+import dev.restudio.data.api.NodeKind
+import dev.restudio.data.api.QueryResult
+import dev.restudio.data.api.RowEdit
+import dev.restudio.data.model.ConnectionConfig
+import dev.restudio.data.model.DataConnector
+import dev.restudio.data.model.DataKind
+import dev.restudio.data.model.TlsMode
+import org.apache.kafka.clients.consumer.ConsumerConfig
+import org.apache.kafka.clients.consumer.KafkaConsumer
+import org.apache.kafka.clients.consumer.OffsetAndMetadata
+import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.serialization.StringDeserializer
+import java.nio.file.Files
+import java.nio.file.Path
+
+/** Kafka, Elasticsearch, TLS and the SSH jump host against real servers in Docker. */
+class DockerSourcesTest : BasePlatformTestCase() {
+  fun `test Kafka`() {
+    if (!DockerSupport.enabled) return
+    val name = "restudio-data-kafka"
+    val port = freePort()
+    cleanup(listOf(name)) {
+      // The broker gives its advertised address to the client, so the address has the mapped port.
+      docker("run", "-d", "--name", name, "-p", "127.0.0.1:$port:9092",
+             "-e", "KAFKA_NODE_ID=1", "-e", "KAFKA_PROCESS_ROLES=broker,controller",
+             "-e", "KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093",
+             "-e", "KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://localhost:$port",
+             "-e", "KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER",
+             "-e", "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT",
+             "-e", "KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093",
+             "-e", "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1", "-e", "KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1",
+             "-e", "KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1", "-e", "KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS=0",
+             "apache/kafka:4.4.0")
+      waitForPort(port)
+      val config = ConnectionConfig().apply { kind = DataKind.KAFKA; host = "localhost"; this.port = port }
+      retry { DataConnector.connect(config, null, null) }.use { session ->
+        assertEquals("The topic \"orders\" is created.", (session.execute("create-topic orders --partitions 2") as QueryResult.Message).text)
+        for (i in 1..3) session.execute("produce orders --key k$i --header source=test \"{\\\"n\\\": $i}\"")
+        val all = retry(30) {
+          (session.execute("consume orders --from-beginning") as QueryResult.Table).also { check(it.rows.size == 3) }
+        }
+        assertEquals(listOf("partition", "offset", "timestamp", "key", "value", "headers"), all.columns)
+        assertEquals(listOf("{\"n\": 1}", "{\"n\": 2}", "{\"n\": 3}"), all.rows.map { it[4] })
+        assertEquals("source=test", all.rows[0][5])
+        assertEquals(listOf("{\"n\": 3}"), (session.execute("consume orders --last 1") as QueryResult.Table).rows.map { it[4] })
+
+        val folders = session.children(null)
+        val orders = session.children(folders[0]).single { it.name == "orders" }
+        assertEquals(NodeKind.COLLECTION, orders.kind)
+        assertEquals("2 partitions", orders.detail)
+        assertEquals(2, session.children(orders).size)
+        assertEquals("consume orders --last 100", session.previewQuery(orders))
+
+        // A consumer group with a committed offset gives a lag.
+        commit(port, "billing", TopicPartition("orders", 0), 0)
+        assertTrue(session.children(folders[1]).any { it.name == "billing" })
+        val lag = session.execute("lag billing") as QueryResult.Table
+        assertEquals(listOf("topic", "partition", "committed", "end", "lag"), lag.columns)
+        val row = lag.rows.single()
+        assertEquals(row[3], row[4])
+        assertTrue((session.execute("describe orders") as QueryResult.Table).rows.any { it[0] == "retention.ms" })
+        assertTrue(session.completionModel().tables.any { it.name == "orders" })
+        session.execute("delete-topic orders")
+      }
+    }
+  }
+
+  private fun commit(port: Int, group: String, partition: TopicPartition, offset: Long) {
+    val properties = mapOf<String, Any>(
+      ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG to "localhost:$port",
+      ConsumerConfig.GROUP_ID_CONFIG to group,
+      ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG to StringDeserializer::class.java,
+      ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG to StringDeserializer::class.java,
+    )
+    KafkaConsumer<String, String>(properties).use { it.commitSync(mapOf(partition to OffsetAndMetadata(offset))) }
+  }
+
+  fun `test Elasticsearch`() {
+    if (!DockerSupport.enabled) return
+    val name = "restudio-data-elastic"
+    val port = freePort()
+    cleanup(listOf(name)) {
+      docker("run", "-d", "--name", name, "-p", "127.0.0.1:$port:9200", "-e", "discovery.type=single-node",
+             "-e", "xpack.security.enabled=false", "-e", "ES_JAVA_OPTS=-Xms512m -Xmx512m", "elasticsearch:9.5.7")
+      val config = ConnectionConfig().apply { kind = DataKind.ELASTICSEARCH; host = "localhost"; this.port = port }
+      retry(180) { DataConnector.connect(config, null, null) }.use { session ->
+        session.execute("PUT /orders\n{\"mappings\": {\"properties\": {\"customer\": {\"type\": \"keyword\"}, \"total\": {\"type\": \"integer\"}, " +
+                        "\"address\": {\"properties\": {\"city\": {\"type\": \"keyword\"}}}}}}")
+        session.execute("PUT /orders/_doc/1?refresh=true\n{\"customer\": \"ada\", \"total\": 120, \"address\": {\"city\": \"London\"}}")
+        session.execute("PUT /orders/_doc/2?refresh=true\n{\"customer\": \"bob\", \"total\": 30}")
+
+        val orders = session.children(null).single { it.name == "orders" }
+        assertTrue(orders.detail, orders.detail!!.startsWith("2 docs"))
+        assertEquals(listOf("address" to "object", "address.city" to "keyword", "customer" to "keyword", "total" to "integer"),
+                     session.children(orders).map { it.name to it.detail })
+        val preview = session.execute(session.previewQuery(orders)!!) as QueryResult.Table
+        assertEquals(listOf("_index", "_id", "_score", "customer", "total", "address"), preview.columns)
+        assertEquals(2, preview.rows.size)
+        val ada = session.execute("GET /orders/_search\n{\"query\": {\"term\": {\"customer\": \"ada\"}}}") as QueryResult.Table
+        assertEquals("{\"city\":\"London\"}", ada.rows.single()[5])
+
+        session.applyEdits(ada.editTarget!!, listOf(RowEdit.Update(mapOf("_index" to "orders", "_id" to "1"), mapOf("total" to "99"))))
+        session.applyEdits(ada.editTarget, listOf(RowEdit.Delete(mapOf("_index" to "orders", "_id" to "2"))))
+        val after = session.execute("GET /orders/_search") as QueryResult.Table
+        assertEquals(listOf("99"), after.rows.map { it[4] })
+
+        val cat = session.execute("GET /_cat/indices?format=json") as QueryResult.Table
+        assertTrue(cat.rows.any { it.contains("orders") })
+        val error = runCatching { session.execute("GET /missing/_search") }.exceptionOrNull()
+        assertTrue(error?.message, error?.message?.contains("index_not_found_exception") == true)
+        assertEquals(listOf("address", "address.city", "customer", "total"), session.completionModel().tables.single { it.name == "orders" }.columns)
+      }
+    }
+  }
+
+  /** A CA and a server certificate for `localhost` and 127.0.0.1, made with openssl. */
+  private fun certificates(dir: Path) {
+    fun openssl(vararg args: String) = run(listOf("openssl") + args)
+    val d = dir.toString()
+    openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=ReStudio Test CA",
+            "-keyout", "$d/ca.key", "-out", "$d/ca.crt")
+    openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost", "-keyout", "$d/server.key", "-out", "$d/server.csr")
+    Files.writeString(dir.resolve("san.ext"), "subjectAltName=DNS:localhost,IP:127.0.0.1\n")
+    openssl("x509", "-req", "-in", "$d/server.csr", "-CA", "$d/ca.crt", "-CAkey", "$d/ca.key", "-CAcreateserial", "-days", "2",
+            "-extfile", "$d/san.ext", "-out", "$d/server.crt")
+    dir.toFile().listFiles()!!.forEach { it.setReadable(true, false) }
+  }
+
+  fun `test TLS for PostgreSQL and Redis`() {
+    if (!DockerSupport.enabled) return
+    val dir = Files.createTempDirectory("restudio-tls")
+    certificates(dir)
+    val postgres = "restudio-data-tls-pg"
+    val redis = "restudio-data-tls-redis"
+    val pgPort = freePort()
+    val redisPort = freePort()
+    try {
+      cleanup(listOf(postgres, redis)) {
+        // PostgreSQL wants its key file to belong to its own user, so the container copies the files first.
+        docker("run", "-d", "--name", postgres, "-p", "127.0.0.1:$pgPort:5432", "-e", "POSTGRES_PASSWORD=secret", "-v", "$dir:/certs:ro",
+               "--entrypoint", "sh", "postgres:17", "-c",
+               "cp /certs/server.* /tmp/ && chown postgres /tmp/server.* && chmod 600 /tmp/server.key && " +
+               "exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tmp/server.crt -c ssl_key_file=/tmp/server.key")
+        docker("run", "-d", "--name", redis, "-p", "127.0.0.1:$redisPort:6379", "-v", "$dir:/certs:ro", "redis:8",
+               "redis-server", "--port", "0", "--tls-port", "6379", "--tls-cert-file", "/certs/server.crt",
+               "--tls-key-file", "/certs/server.key", "--tls-ca-cert-file", "/certs/ca.crt", "--tls-auth-clients", "no")
+        waitForPort(pgPort)
+        waitForPort(redisPort)
+
+        val pg = ConnectionConfig().apply { kind = DataKind.POSTGRESQL; host = "localhost"; port = pgPort; user = "postgres" }
+        fun pgSsl(config: ConnectionConfig) = DataConnector.connect(config, "secret", null).use {
+          (it.execute("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()") as QueryResult.Table).rows.single().single()
+        }
+        assertEquals("t", retry { pgSsl(pg.copy().also { it.tlsMode = TlsMode.REQUIRE }) })
+        assertEquals("t", pgSsl(pg.copy().also { it.tlsMode = TlsMode.VERIFY; it.tlsCaFile = "$dir/ca.crt" }))
+        assertEquals("f", pgSsl(pg.copy().also { it.tlsMode = TlsMode.DISABLE }))
+        // The test CA is not a system CA, so the check fails without the CA file.
+        assertTrue(runCatching { pgSsl(pg.copy().also { it.tlsMode = TlsMode.VERIFY }) }.isFailure)
+
+        val rd = ConnectionConfig().apply { kind = DataKind.REDIS; host = "localhost"; port = redisPort }
+        fun ping(config: ConnectionConfig) = DataConnector.connect(config, null, null).use { (it.execute("PING") as QueryResult.Message).text }
+        assertEquals("PONG", retry(30) { ping(rd.copy().also { it.tlsMode = TlsMode.REQUIRE }) })
+        assertEquals("PONG", ping(rd.copy().also { it.tlsMode = TlsMode.VERIFY; it.tlsCaFile = "$dir/ca.crt" }))
+        assertTrue(runCatching { ping(rd.copy().also { it.tlsMode = TlsMode.VERIFY }) }.isFailure)
+        assertTrue(runCatching { ping(rd.copy().also { it.tlsMode = TlsMode.DISABLE }) }.isFailure)
+      }
+    }
+    finally {
+      dir.toFile().deleteRecursively()
+    }
+  }
+
+  /** The database and the SSH server are only on a Docker network. Only the jump host has a port on this machine. */
+  fun `test SSH jump host`() {
+    if (!DockerSupport.enabled) return
+    val network = "restudio-data-jump"
+    val database = "restudio-data-jump-pg"
+    val server = "restudio-data-jump-server"
+    val jump = "restudio-data-jump-bastion"
+    val jumpPort = freePort()
+    val sshd = "apk add --no-cache openssh >/dev/null && ssh-keygen -A && echo root:sshpass | chpasswd && " +
+               "exec /usr/sbin/sshd -D -e -o PermitRootLogin=yes -o PasswordAuthentication=yes -o AllowTcpForwarding=yes"
+    // Each run makes new SSH servers with new host keys under the same names.
+    Files.deleteIfExists(dev.restudio.data.ssh.SshTunnel.knownHostsFile())
+    cleanup(listOf(database, server, jump), listOf(network)) {
+      docker("network", "create", network)
+      docker("run", "-d", "--name", database, "--network", network, "-e", "POSTGRES_PASSWORD=secret", "postgres:17")
+      docker("run", "-d", "--name", server, "--network", network, "alpine:3", "sh", "-c", sshd)
+      docker("run", "-d", "--name", jump, "--network", network, "-p", "127.0.0.1:$jumpPort:22", "alpine:3", "sh", "-c", sshd)
+      val config = ConnectionConfig().apply {
+        kind = DataKind.POSTGRESQL; host = database; port = 5432; user = "postgres"
+        sshEnabled = true; sshHost = server; sshPort = 22; sshUser = "root"; sshJump = "root@127.0.0.1:$jumpPort"
+      }
+      retry { DataConnector.connect(config, "secret", "sshpass") }.use { session ->
+        assertEquals("1", (session.execute("SELECT 1 AS one") as QueryResult.Table).rows.single().single())
+      }
+      // The key of the SSH server is stored under its own name, not under the local forward.
+      val knownHosts = Files.readString(dev.restudio.data.ssh.SshTunnel.knownHostsFile())
+      assertTrue(knownHosts, knownHosts.lines().any { it.startsWith("$server ") })
+    }
+  }
+}

@@ -56,10 +56,11 @@ class DockerDatabasesTest : BasePlatformTestCase() {
         session.execute("HSET user:1:profile city London lang en")
         session.execute("RPUSH queue:jobs a b c")
         session.execute("ZADD board 10 ada 20 bob")
-        session.execute("SET plain 1")
+        session.execute("SET plain 1 EX 500")
         val top = session.children(null)
         assertEquals(listOf("queue", "user", "board", "plain"), top.map { it.name })
         assertEquals("2 keys", top[1].detail)
+        assertTrue(top[3].detail, top[3].detail!!.matches(Regex("string, TTL \\d+ s")))
         val userIds = session.children(top[1])
         assertEquals(listOf("1"), userIds.map { it.name })
         val keys = session.children(userIds.single())
@@ -68,12 +69,27 @@ class DockerDatabasesTest : BasePlatformTestCase() {
         val hash = session.execute("HGETALL user:1:profile") as QueryResult.Table
         assertEquals(listOf("field", "value"), hash.columns)
         assertEquals(listOf(listOf("city", "London"), listOf("lang", "en")), hash.rows)
-        assertEquals("Ada Lovelace", (session.execute("GET user:1:name") as QueryResult.Message).text)
+        val name = session.execute("GET user:1:name") as QueryResult.Table
+        assertEquals(listOf(listOf("Ada Lovelace")), name.rows)
         val board = session.execute(session.previewQuery(top[2])!!) as QueryResult.Table
         assertEquals(listOf(listOf("ada", "10"), listOf("bob", "20")), board.rows)
         val list = session.execute("LRANGE queue:jobs 0 -1") as QueryResult.Table
         assertEquals(listOf("a", "b", "c"), list.rows.map { it[1] })
         assertEquals("(nil)", (session.execute("GET missing") as QueryResult.Message).text)
+
+        // The values change through the result table.
+        session.applyEdits(name.editTarget!!, listOf(RowEdit.Update(emptyMap(), mapOf("value" to "Grace"))))
+        session.applyEdits((session.execute("GET plain") as QueryResult.Table).editTarget!!, listOf(RowEdit.Update(emptyMap(), mapOf("value" to "2"))))
+        assertTrue((session.execute("TTL plain") as QueryResult.Message).text.toLong() > 0)
+        session.applyEdits(hash.editTarget!!, listOf(RowEdit.Update(mapOf("field" to "city"), mapOf("value" to "Paris")), RowEdit.Delete(mapOf("field" to "lang"))))
+        val ranged = session.execute("LRANGE queue:jobs 1 -1") as QueryResult.Table
+        session.applyEdits(ranged.editTarget!!, listOf(RowEdit.Update(mapOf("#" to "2"), mapOf("value" to "C")), RowEdit.Delete(mapOf("#" to "1"))))
+        session.applyEdits(board.editTarget!!, listOf(RowEdit.Update(mapOf("member" to "ada"), mapOf("score" to "30")), RowEdit.Delete(mapOf("member" to "bob"))))
+        assertEquals(listOf(listOf("Grace")), (session.execute("GET user:1:name") as QueryResult.Table).rows)
+        assertEquals(listOf(listOf("city", "Paris")), (session.execute("HGETALL user:1:profile") as QueryResult.Table).rows)
+        assertEquals(listOf("a", "C"), (session.execute("LRANGE queue:jobs 0 -1") as QueryResult.Table).rows.map { it[1] })
+        assertEquals(listOf(listOf("ada", "30")), (session.execute("ZRANGE board 0 -1 WITHSCORES") as QueryResult.Table).rows)
+        assertNull((session.execute("LRANGE queue:jobs -2 -1") as QueryResult.Table).editTarget)
         val error = runCatching { session.execute("NOSUCHCOMMAND") }.exceptionOrNull()
         assertTrue(error?.message, error?.message?.contains("unknown command") == true)
       }
@@ -130,6 +146,8 @@ class DockerDatabasesTest : BasePlatformTestCase() {
     run("ssh-keygen", "-q", "-t", "ed25519", "-N", "keypass", "-C", "restudio-test", "-f", keyFile.toString())
     val publicKey = Files.readString(keyDir.resolve("id_ed25519.pub")).trim()
     val sshPort = java.net.ServerSocket(0).use { it.localPort }
+    // Each run makes a new SSH server with a new host key.
+    Files.deleteIfExists(dev.restudio.data.ssh.SshTunnel.knownHostsFile())
     fun startServer() {
       docker("rm", "-f", server, check = false)
       docker("run", "-d", "--name", server, "--network", network, "-p", "127.0.0.1:$sshPort:22", "-e", "PUBKEY=$publicKey", "alpine:3",

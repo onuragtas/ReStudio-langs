@@ -19,6 +19,7 @@ import dev.restudio.data.DataBundle
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataConnector
 import dev.restudio.data.model.DataKind
+import dev.restudio.data.model.TlsMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.swing.JComboBox
@@ -67,6 +68,15 @@ class ConnectionDialog(
     row(DataBundle.message("dialog.database")) { textField().bindText(config::database).align(AlignX.FILL) }.visibleIf(server)
     row(DataBundle.message("dialog.user")) { textField().bindText(config::user).align(AlignX.FILL) }.visibleIf(server)
     row(DataBundle.message("dialog.password")) { cell(passwordField).align(AlignX.FILL) }.visibleIf(server)
+    row(DataBundle.message("dialog.tls")) {
+      comboBox(TlsMode.entries, com.intellij.ui.dsl.listCellRenderer.textListCellRenderer("") { it: TlsMode -> DataBundle.message("dialog.tls." + it.name.lowercase()) })
+        .bindItem({ config.tlsMode }, { config.tlsMode = it ?: TlsMode.DISABLE })
+    }.visibleIf(server)
+    row(DataBundle.message("dialog.tls.ca")) {
+      textFieldWithBrowseButton(FileChooserDescriptorFactory.singleFile().withTitle(DataBundle.message("dialog.tls.ca.title")), project)
+        .bindText(config::tlsCaFile).align(AlignX.FILL)
+        .comment(DataBundle.message("dialog.tls.ca.comment"))
+    }.visibleIf(server)
     row(DataBundle.message("dialog.file")) {
       textFieldWithBrowseButton(FileChooserDescriptorFactory.singleFile().withTitle(DataBundle.message("dialog.file.title")), project)
         .bindText(config::file).align(AlignX.FILL)
@@ -87,6 +97,9 @@ class ConnectionDialog(
           .comment(DataBundle.message("dialog.ssh.key.comment"))
       }.enabledIf(enabled)
       row(DataBundle.message("dialog.ssh.secret")) { cell(sshSecretField).align(AlignX.FILL) }.enabledIf(enabled)
+      row(DataBundle.message("dialog.ssh.jump")) {
+        textField().bindText(config::sshJump).align(AlignX.FILL).comment(DataBundle.message("dialog.ssh.jump.comment"))
+      }.enabledIf(enabled)
     }.apply { expanded = config.sshEnabled }.visibleIf(server)
     row {
       button(DataBundle.message("dialog.test")) { testConnection() }

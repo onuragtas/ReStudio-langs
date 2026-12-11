@@ -1,6 +1,9 @@
 package dev.restudio.data.completion
 
 import dev.restudio.data.api.CompletionModel
+import dev.restudio.data.elastic.ElasticRequest
+import dev.restudio.data.elastic.ElasticSession
+import dev.restudio.data.kafka.KafkaCommand
 import dev.restudio.data.model.StatementSplitter
 import dev.restudio.data.mongo.MongoSession
 
@@ -21,6 +24,8 @@ object ConsoleCompletion {
 
   fun complete(extension: String?, model: CompletionModel, text: CharSequence, offset: Int): Result = when (extension) {
     "redis" -> redis(model, text, offset)
+    "kafka" -> kafka(model, text, offset)
+    "es" -> elastic(model, text, offset)
     "js" -> mongo(model, text, offset)
     else -> sql(model, text, offset)
   }
@@ -63,6 +68,38 @@ object ConsoleCompletion {
     val before = text.subSequence(lineStart, offset).toString()
     if (before.trimStart().any { it.isWhitespace() }) return Result("", emptyList())
     return Result(before.trimStart(), model.keywords.map { Item(it, Kind.KEYWORD) })
+  }
+
+  /** The first word is a command; the word after a topic command is a topic; a word that starts with `--` is an option. */
+  fun kafka(model: CompletionModel, text: CharSequence, offset: Int): Result {
+    val lineStart = text.lastIndexOf('\n', offset - 1) + 1
+    val before = text.subSequence(lineStart, offset).toString().trimStart()
+    val prefix = before.takeLastWhile { !it.isWhitespace() }
+    val words = before.dropLast(prefix.length).split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return when {
+      words.isEmpty() -> Result(prefix, model.keywords.map { Item(it, Kind.KEYWORD) })
+      prefix.startsWith("-") -> Result(prefix, KafkaCommand.OPTIONS.map { Item(it, Kind.KEYWORD) })
+      words.size == 1 && words[0] in TOPIC_COMMANDS -> Result(prefix, model.tables.map { Item(it.name, Kind.TABLE) })
+      else -> Result(prefix, emptyList())
+    }
+  }
+
+  /** On the method line: the indices and the API paths. In the body: the fields of the index in the path and the query words. */
+  fun elastic(model: CompletionModel, text: CharSequence, offset: Int): Result {
+    val request = StatementSplitter.requests(text).lastOrNull { it.startOffset <= offset }
+    val lineStart = text.lastIndexOf('\n', offset - 1) + 1
+    val line = text.subSequence(lineStart, offset).toString()
+    if (request == null || lineStart <= request.startOffset) {
+      val prefix = line.takeLastWhile { !it.isWhitespace() && it != '/' }
+      if (!line.trimStart().contains(' ')) return Result(prefix, ElasticRequest.METHODS.map { Item(it, Kind.KEYWORD) })
+      return Result(prefix, model.tables.map { Item(it.name, Kind.TABLE) } + ElasticSession.KEYWORDS.filter { it.startsWith("_") }.map { Item(it, Kind.KEYWORD) })
+    }
+    val path = text.subSequence(request.startOffset, text.indexOf('\n', request.startOffset).let { if (it < 0) text.length else it })
+      .toString().trim().substringAfter(' ').trim().removePrefix("/")
+    val table = find(model, path.substringBefore('/').substringBefore('?'))
+    val prefix = line.takeLastWhile { it.isLetterOrDigit() || it == '_' || it == '.' }
+    val fields = table?.columns.orEmpty().map { Item(it, Kind.COLUMN, table?.name) }
+    return Result(prefix, fields + ElasticSession.KEYWORDS.filter { it.first().isLowerCase() }.map { Item(it, Kind.KEYWORD) })
   }
 
   /** `db.` → collections; `db.orders.` → methods; inside the arguments → the fields of the collection and the operators. */
@@ -121,6 +158,7 @@ object ConsoleCompletion {
     "WHERE", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "ON", "USING", "ORDER", "GROUP", "LIMIT", "SET", "VALUES",
     "HAVING", "UNION", "OFFSET", "RETURNING", "SELECT", "NATURAL", "OUTER", "WINDOW", "FOR",
   )
+  private val TOPIC_COMMANDS = setOf("describe", "consume", "produce", "delete-topic")
   private val MONGO_COLLECTION = Regex("""\bdb\.$""")
   private val MONGO_METHOD = Regex("""\bdb\.(?:\w+|getCollection\([^)]*\))\.(?:\w+\([^)]*\)\.)*$""")
   private val MONGO_ARGUMENT = Regex("""\bdb\.(\w+)\.\w+\((?:[^()]|\([^()]*\))*$""")

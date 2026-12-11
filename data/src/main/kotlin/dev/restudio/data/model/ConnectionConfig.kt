@@ -2,8 +2,11 @@ package dev.restudio.data.model
 
 import dev.restudio.data.api.DataAdapter
 import dev.restudio.data.api.DataSession
+import dev.restudio.data.cassandra.CassandraAdapter
+import dev.restudio.data.elastic.ElasticAdapter
 import dev.restudio.data.jdbc.JdbcAdapter
 import dev.restudio.data.jdbc.JdbcDialect
+import dev.restudio.data.kafka.KafkaAdapter
 import dev.restudio.data.mongo.MongoAdapter
 import dev.restudio.data.redis.RedisAdapter
 import dev.restudio.data.ssh.SshTunnel
@@ -19,7 +22,12 @@ enum class DataKind(val displayName: String, val defaultPort: Int, val usesFile:
   MYSQL("MySQL / MariaDB", 3306),
   SQLITE("SQLite", 0, usesFile = true),
   REDIS("Redis", 6379),
-  MONGODB("MongoDB", 27017);
+  MONGODB("MongoDB", 27017),
+  KAFKA("Kafka", 9092),
+  ELASTICSEARCH("Elasticsearch / OpenSearch", 9200),
+  ORACLE("Oracle", 1521),
+  SQLSERVER("SQL Server", 1433),
+  CASSANDRA("Cassandra", 9042);
 
   fun adapter(): DataAdapter = when (this) {
     POSTGRESQL -> JdbcAdapter(JdbcDialect.POSTGRESQL)
@@ -27,6 +35,11 @@ enum class DataKind(val displayName: String, val defaultPort: Int, val usesFile:
     SQLITE -> JdbcAdapter(JdbcDialect.SQLITE)
     REDIS -> RedisAdapter()
     MONGODB -> MongoAdapter()
+    KAFKA -> KafkaAdapter()
+    ELASTICSEARCH -> ElasticAdapter()
+    ORACLE -> JdbcAdapter(JdbcDialect.ORACLE)
+    SQLSERVER -> JdbcAdapter(JdbcDialect.SQLSERVER)
+    CASSANDRA -> CassandraAdapter()
   }
 
   override fun toString(): String = displayName
@@ -48,6 +61,10 @@ class ConnectionConfig {
   /** The database file, for a kind that [DataKind.usesFile]. */
   var file: String = ""
 
+  var tlsMode: TlsMode = TlsMode.DISABLE
+  /** The CA certificates (PEM) for [TlsMode.VERIFY]. Empty means the system CAs. */
+  var tlsCaFile: String = ""
+
   /** With an SSH tunnel, [host] and [port] are the database address as the SSH server sees it. */
   var sshEnabled: Boolean = false
   var sshHost: String = ""
@@ -55,11 +72,14 @@ class ConnectionConfig {
   var sshUser: String = ""
   /** The private key file. Empty means password authentication. */
   var sshKeyFile: String = ""
+  /** An optional jump host before the SSH server: `[user@]host[:port]`. */
+  var sshJump: String = ""
 
   fun copy(): ConnectionConfig = ConnectionConfig().also {
     it.id = id; it.name = name; it.kind = kind; it.host = host; it.port = port
     it.database = database; it.user = user; it.file = file
-    it.sshEnabled = sshEnabled; it.sshHost = sshHost; it.sshPort = sshPort; it.sshUser = sshUser; it.sshKeyFile = sshKeyFile
+    it.tlsMode = tlsMode; it.tlsCaFile = tlsCaFile
+    it.sshEnabled = sshEnabled; it.sshHost = sshHost; it.sshPort = sshPort; it.sshUser = sshUser; it.sshKeyFile = sshKeyFile; it.sshJump = sshJump
   }
 
   /** True when the connection goes through an SSH tunnel. A file database has no tunnel. */

@@ -4,7 +4,8 @@
   <vendor>ReStudio</vendor>
   <description><![CDATA[
     Database tools: connections, a tree of the schemas, tables and columns, and a console with a result table.
-    Supports PostgreSQL, MySQL, MariaDB, SQLite, Redis and MongoDB.
+    Supports PostgreSQL, MySQL, MariaDB, SQLite, Oracle, SQL Server, Redis, MongoDB, Cassandra, Kafka and
+    Elasticsearch or OpenSearch, with TLS and SSH tunnels.
   ]]></description>
 
   <depends>com.intellij.modules.platform</depends>

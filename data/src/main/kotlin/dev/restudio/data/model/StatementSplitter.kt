@@ -35,12 +35,36 @@ object StatementSplitter {
   }
 
   /** The statement at [offset]. An offset just after a `;` or in the blank space after it belongs to the statement before. */
-  fun at(text: CharSequence, offset: Int, linePerStatement: Boolean = false): TextRange? {
-    val statements = if (linePerStatement) lines(text) else split(text)
+  fun at(text: CharSequence, offset: Int, linePerStatement: Boolean = false, requests: Boolean = false): TextRange? {
+    val statements = when {
+      requests -> requests(text)
+      linePerStatement -> lines(text)
+      else -> split(text)
+    }
     return statements.firstOrNull { offset in it.startOffset..it.endOffset }
            ?: statements.lastOrNull { it.endOffset <= offset }
            ?: statements.firstOrNull()
   }
+
+  /** An HTTP request starts at a line that starts with a method, like in the Kibana Dev Tools. Its body is the lines below it. */
+  fun requests(text: CharSequence): List<TextRange> {
+    val result = mutableListOf<TextRange>()
+    var start = -1
+    var lineStart = 0
+    while (lineStart <= text.length) {
+      val lineEnd = text.indexOf('\n', lineStart).let { if (it < 0) text.length else it }
+      val word = text.subSequence(lineStart, lineEnd).trim().takeWhile { !it.isWhitespace() }.toString().uppercase()
+      if (word in REQUEST_METHODS) {
+        if (start >= 0) add(text, start, lineStart, result)
+        start = lineStart
+      }
+      lineStart = lineEnd + 1
+    }
+    if (start >= 0) add(text, start, text.length, result)
+    return result
+  }
+
+  private val REQUEST_METHODS = setOf("GET", "POST", "PUT", "DELETE", "HEAD", "PATCH")
 
   /** Each non-blank line that is not a comment is one statement, like in `redis-cli`. */
   fun lines(text: CharSequence): List<TextRange> {

@@ -17,6 +17,8 @@ import dev.restudio.data.api.RowEdit
 import dev.restudio.data.api.NodeKind
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.model.ConnectionConfig
+import dev.restudio.data.model.TlsMode
+import dev.restudio.data.model.TlsSupport
 import org.bson.BsonArray
 import org.bson.BsonDocument
 import org.bson.BsonNull
@@ -32,11 +34,21 @@ import java.util.concurrent.TimeUnit
 class MongoAdapter : DataAdapter {
   override fun connect(config: ConnectionConfig, password: String?): DataSession {
     val builder = MongoClientSettings.builder()
-      .applyToClusterSettings { it.hosts(listOf(ServerAddress(config.host, config.port))).serverSelectionTimeout(10, TimeUnit.SECONDS) }
+      .applyToClusterSettings { it.serverSelectionTimeout(10, TimeUnit.SECONDS) }
       .applyToSocketSettings { it.connectTimeout(10, TimeUnit.SECONDS) }
     if (config.host.startsWith("mongodb://") || config.host.startsWith("mongodb+srv://")) {
       // A connection string in the host field, for example for a replica set or Atlas.
       builder.applyConnectionString(ConnectionString(config.host))
+    }
+    else {
+      builder.applyToClusterSettings { it.hosts(listOf(ServerAddress(config.host, config.port))) }
+    }
+    if (config.tlsMode != TlsMode.DISABLE) {
+      builder.applyToSslSettings {
+        it.enabled(true)
+        it.invalidHostNameAllowed(config.tlsMode == TlsMode.REQUIRE)
+        it.context(TlsSupport.sslContext(config.tlsMode, config.tlsCaFile))
+      }
     }
     if (config.user.isNotEmpty()) {
       builder.credential(MongoCredential.createCredential(config.user, AUTH_DATABASE, password.orEmpty().toCharArray()))

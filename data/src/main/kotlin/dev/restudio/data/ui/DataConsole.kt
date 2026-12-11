@@ -123,7 +123,7 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
   fun runAtCaret() {
     val selection = editor.selectionModel
     val text = if (selection.hasSelection()) selection.selectedText.orEmpty().trim()
-    else StatementSplitter.at(document.charsSequence, editor.caretModel.offset, linePerStatement = file.extension == "redis")
+    else StatementSplitter.at(document.charsSequence, editor.caretModel.offset, linePerStatement = file.extension in LINE_CONSOLES, requests = file.extension == "es")
       ?.substring(document.text).orEmpty()
     if (text.isBlank()) return
     run(text)
@@ -311,6 +311,8 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
   }
 
   companion object {
+    /** The consoles where each line is one command. */
+    val LINE_CONSOLES = setOf("redis", "kafka")
     private val SCHEMA_CHANGE = Regex("""(?i)^\s*(create|alter|drop|rename|use)\b|\.(insertOne|insertMany|drop|createIndex)\(""")
 
     /**

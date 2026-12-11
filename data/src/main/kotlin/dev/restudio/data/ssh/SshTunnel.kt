@@ -17,9 +17,9 @@ import java.nio.file.Path
  * Host keys: the first connection to an SSH server stores its key; a later connection with another key fails. This is
  * the `accept-new` rule of OpenSSH. The keys are in the IDE config folder, not in `~/.ssh/known_hosts`.
  */
-class SshTunnel private constructor(private val session: Session, val localPort: Int) : AutoCloseable {
+class SshTunnel private constructor(private val sessions: List<Session>, val localPort: Int) : AutoCloseable {
   override fun close() {
-    session.disconnect()
+    sessions.asReversed().forEach { it.disconnect() }
   }
 
   companion object {
@@ -28,7 +28,11 @@ class SshTunnel private constructor(private val session: Session, val localPort:
     /** The file of the stored host keys. */
     fun knownHostsFile(): Path = PathManager.getConfigDir().resolve("restudio-data").resolve("known_hosts")
 
-    /** [secret] is the SSH password, or the passphrase of the key file. */
+    /**
+     * [secret] is the SSH password, or the passphrase of the key file. With a jump host, the tunnel first connects to the
+     * jump host, forwards a local port to the SSH server, and connects to the SSH server through it. Both use the same
+     * authentication.
+     */
     fun open(config: ConnectionConfig, secret: String?, targetHost: String, targetPort: Int): SshTunnel {
       val jsch = JSch()
       val knownHosts = knownHostsFile()
@@ -40,25 +44,55 @@ class SshTunnel private constructor(private val session: Session, val localPort:
       if (config.sshKeyFile.isNotEmpty()) {
         jsch.addIdentity(expandHome(config.sshKeyFile), secret?.ifEmpty { null }?.toByteArray())
       }
-      val session = jsch.getSession(config.sshUser.ifEmpty { System.getProperty("user.name") }, config.sshHost, config.sshPort)
+      val user = config.sshUser.ifEmpty { System.getProperty("user.name") }
+      val sessions = mutableListOf<Session>()
+      try {
+        val server = if (config.sshJump.isBlank()) connect(jsch, config, secret, user, config.sshHost, config.sshPort, null).also { sessions += it }
+        else {
+          val jump = JumpHost.parse(config.sshJump, user)
+          val first = connect(jsch, config, secret, jump.user, jump.host, jump.port, null).also { sessions += it }
+          val forwarded = first.setPortForwardingL("127.0.0.1", 0, config.sshHost, config.sshPort)
+          // The alias stores the key of the SSH server under its own name, not under the local forward.
+          val alias = if (config.sshPort == 22) config.sshHost else "[${config.sshHost}]:${config.sshPort}"
+          connect(jsch, config, secret, user, "127.0.0.1", forwarded, alias).also { sessions += it }
+        }
+        val port = server.setPortForwardingL("127.0.0.1", 0, targetHost, targetPort)
+        return SshTunnel(sessions, port)
+      }
+      catch (e: Exception) {
+        sessions.asReversed().forEach { it.disconnect() }
+        throw e
+      }
+    }
+
+    private fun connect(jsch: JSch, config: ConnectionConfig, secret: String?, user: String, host: String, port: Int, alias: String?): Session {
+      val session = jsch.getSession(user, host, port)
       if (config.sshKeyFile.isEmpty() && secret != null) session.setPassword(secret.toByteArray())
+      alias?.let { session.hostKeyAlias = it }
       session.setConfig("StrictHostKeyChecking", "yes")
       session.setConfig("PreferredAuthentications", if (config.sshKeyFile.isEmpty()) "password,keyboard-interactive" else "publickey")
       session.userInfo = PasswordOnly(secret)
       session.setServerAliveInterval(30_000)
       session.connect(TIMEOUT_MILLIS)
-      try {
-        val port = session.setPortForwardingL("127.0.0.1", 0, targetHost, targetPort)
-        return SshTunnel(session, port)
-      }
-      catch (e: Exception) {
-        session.disconnect()
-        throw e
-      }
+      return session
     }
 
     private fun expandHome(path: String) =
       if (path.startsWith("~/")) System.getProperty("user.home") + path.substring(1) else path
+  }
+
+  /** A jump host in the `[user@]host[:port]` form. The user defaults to the SSH user, the port to 22. */
+  data class JumpHost(val user: String, val host: String, val port: Int) {
+    companion object {
+      fun parse(text: String, defaultUser: String): JumpHost {
+        val trimmed = text.trim()
+        val user = trimmed.substringBefore('@', "").ifEmpty { defaultUser }
+        val address = trimmed.substringAfter('@')
+        val port = address.substringAfterLast(':', "").toIntOrNull()
+        val host = if (port != null) address.substringBeforeLast(':') else address
+        return JumpHost(user, host, port ?: 22)
+      }
+    }
   }
 
   /** Stores the key of an unknown host. A changed key stays [HostKeyRepository.CHANGED], so the connection fails. */

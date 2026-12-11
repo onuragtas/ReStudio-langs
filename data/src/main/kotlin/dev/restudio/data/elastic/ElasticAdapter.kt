@@ -1,0 +1,260 @@
+package dev.restudio.data.elastic
+
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
+import com.google.gson.Strictness
+import com.google.gson.stream.JsonReader
+import dev.restudio.data.DataBundle
+import dev.restudio.data.api.CompletionModel
+import dev.restudio.data.api.DataAdapter
+import dev.restudio.data.api.DataNode
+import dev.restudio.data.api.DataSession
+import dev.restudio.data.api.EditTarget
+import dev.restudio.data.api.NodeKind
+import dev.restudio.data.api.QueryResult
+import dev.restudio.data.api.RowEdit
+import dev.restudio.data.model.ConnectionConfig
+import dev.restudio.data.model.TlsMode
+import dev.restudio.data.model.TlsSupport
+import java.io.StringReader
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URLEncoder
+import java.util.Base64
+import javax.net.ssl.HttpsURLConnection
+
+/**
+ * Connects to Elasticsearch or OpenSearch through the REST API. The host field takes a host name or a full URL, for
+ * example `https://search.example.com`. The user and the password go as HTTP basic authentication.
+ */
+class ElasticAdapter : DataAdapter {
+  override fun connect(config: ConnectionConfig, password: String?): DataSession {
+    val host = config.host.trimEnd('/')
+    val base = if (host.startsWith("http://") || host.startsWith("https://")) host
+    else (if (config.tlsMode == TlsMode.DISABLE) "http" else "https") + "://$host:${config.port}"
+    val auth = config.user.takeIf { it.isNotEmpty() }?.let {
+      "Basic " + Base64.getEncoder().encodeToString("$it:${password.orEmpty()}".toByteArray())
+    }
+    val client = ElasticClient(base, auth, config.tlsMode, config.tlsCaFile)
+    client.request("GET", "/", null)
+    return ElasticSession(client)
+  }
+}
+
+/** A small REST client. Each request opens its own HTTP connection; the JDK keeps the connections alive. */
+class ElasticClient(private val base: String, private val auth: String?, private val tlsMode: TlsMode, private val caFile: String) {
+  private val sslContext by lazy { TlsSupport.sslContext(tlsMode, caFile) }
+
+  /** The status and the JSON body. A status of 400 or more throws the error reason of the body. */
+  fun request(method: String, path: String, body: String?): JsonElement {
+    val connection = URI.create(base + (if (path.startsWith("/")) path else "/$path")).toURL().openConnection() as HttpURLConnection
+    try {
+      if (connection is HttpsURLConnection) {
+        connection.sslSocketFactory = sslContext.socketFactory
+        connection.hostnameVerifier = TlsSupport.hostnameVerifier(tlsMode)
+      }
+      connection.requestMethod = method
+      connection.connectTimeout = 10_000
+      connection.readTimeout = 60_000
+      connection.setRequestProperty("Accept", "application/json")
+      auth?.let { connection.setRequestProperty("Authorization", it) }
+      if (body != null && body.isNotBlank()) {
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", if (path.contains("_bulk")) "application/x-ndjson" else "application/json")
+        connection.outputStream.use { it.write(body.toByteArray()) }
+      }
+      val status = connection.responseCode
+      val stream = if (status >= 400) connection.errorStream else connection.inputStream
+      val text = stream?.use { it.readBytes().decodeToString() }.orEmpty()
+      val json = if (text.isBlank()) JsonNull.INSTANCE else runCatching { JsonParser.parseString(text) }.getOrElse { JsonPrimitive(text) }
+      if (status >= 400) throw IllegalStateException(DataBundle.message("elastic.error", status, reason(json) ?: text.take(500)))
+      return json
+    }
+    finally {
+      connection.disconnect()
+    }
+  }
+
+  private fun reason(json: JsonElement): String? {
+    val error = (json as? JsonObject)?.get("error") ?: return null
+    if (error is JsonPrimitive) return error.asString
+    val obj = error as? JsonObject ?: return null
+    val root = obj.getAsJsonArray("root_cause")?.firstOrNull() as? JsonObject
+    return listOfNotNull(obj.get("type")?.asString, (root ?: obj).get("reason")?.takeIf { !it.isJsonNull }?.asString).joinToString(": ")
+  }
+}
+
+/**
+ * The tree shows the indices with their fields. The console takes the requests of the Kibana Dev Tools:
+ *
+ * ```
+ * GET /orders/_search
+ * {"query": {"match": {"status": "paid"}}}
+ * ```
+ *
+ * A search result is a table with one row for each hit. The `_source` fields of a hit can change.
+ */
+class ElasticSession(private val client: ElasticClient) : DataSession {
+  override val consoleExtension: String = "es"
+
+  override fun children(parent: DataNode?): List<DataNode> = when (parent?.kind) {
+    null -> indices().map { (name, detail) -> DataNode(NodeKind.COLLECTION, name, mapOf(INDEX to name), detail) }
+    NodeKind.COLLECTION -> fields(parent.path.getValue(INDEX)).map { (name, type) -> DataNode(NodeKind.COLUMN, name, parent.path, type, leaf = true) }
+    else -> emptyList()
+  }
+
+  private fun indices(): List<Pair<String, String>> {
+    val rows = client.request("GET", "/_cat/indices?format=json&h=index,docs.count,store.size,health", null).asJsonArray
+    return rows.map { it.asJsonObject }
+      .map { it.string("index")!! to DataBundle.message("elastic.index.detail", it.string("docs.count") ?: "0", it.string("store.size") ?: "-", it.string("health") ?: "-") }
+      .sortedWith(compareBy({ it.first.startsWith(".") }, { it.first }))
+  }
+
+  /** The fields of the index mapping, with a dot path for an object field, for example `address.city`. */
+  private fun fields(index: String): List<Pair<String, String>> {
+    val mappings = client.request("GET", "/${encode(index)}/_mapping", null).asJsonObject
+    val result = mutableListOf<Pair<String, String>>()
+    fun walk(properties: JsonObject?, prefix: String) {
+      properties?.entrySet()?.forEach { (name, value) ->
+        val field = value.asJsonObject
+        val type = field.string("type") ?: "object"
+        result += "$prefix$name" to type
+        walk(field.getAsJsonObject("properties"), "$prefix$name.")
+      }
+    }
+    mappings.entrySet().forEach { (_, value) -> walk(value.asJsonObject.getAsJsonObject("mappings")?.getAsJsonObject("properties"), "") }
+    return result.distinct()
+  }
+
+  override fun previewQuery(node: DataNode): String? {
+    if (node.kind != NodeKind.COLLECTION) return null
+    return "GET /${node.path.getValue(INDEX)}/_search\n{\"size\": $PREVIEW, \"query\": {\"match_all\": {}}}"
+  }
+
+  override fun execute(text: String): QueryResult {
+    val start = System.nanoTime()
+    val request = ElasticRequest.parse(text)
+    val json = client.request(request.method, request.path, request.body)
+    val millis = (System.nanoTime() - start) / 1_000_000
+    return toResult(json, millis)
+  }
+
+  private fun toResult(json: JsonElement, millis: Long): QueryResult {
+    val hits = (json as? JsonObject)?.getAsJsonObject("hits")?.getAsJsonArray("hits")
+    if (hits != null) return hitsTable(hits, json.asJsonObject, millis)
+    if (json is JsonArray && json.all { it is JsonObject }) {
+      val columns = LinkedHashSet<String>()
+      json.forEach { columns += it.asJsonObject.keySet() }
+      val rows = json.take(MAX_ROWS).map { row -> columns.map { show(row.asJsonObject.get(it)) } }
+      return QueryResult.Table(columns.toList(), rows, json.size() > MAX_ROWS, millis)
+    }
+    if (json is JsonObject) {
+      val rows = json.entrySet().map { (key, value) -> listOf(key, show(value)) }
+      return QueryResult.Table(listOf("key", "value"), rows, false, millis)
+    }
+    return QueryResult.Message(show(json) ?: "", millis)
+  }
+
+  private fun hitsTable(hits: JsonArray, response: JsonObject, millis: Long): QueryResult.Table {
+    val sourceColumns = LinkedHashSet<String>()
+    hits.forEach { hit -> hit.asJsonObject.getAsJsonObject("_source")?.keySet()?.let { sourceColumns += it } }
+    val columns = listOf("_index", "_id", "_score") + sourceColumns
+    val rows = hits.take(MAX_ROWS).map { element ->
+      val hit = element.asJsonObject
+      val source = hit.getAsJsonObject("_source")
+      listOf(hit.string("_index"), hit.string("_id"), show(hit.get("_score"))) + sourceColumns.map { show(source?.get(it)) }
+    }
+    val total = response.getAsJsonObject("hits")?.get("total")?.let { if (it is JsonObject) it.get("value")?.asLong else it.asLong } ?: rows.size.toLong()
+    val target = EditTarget(listOf("_index", "_id"), sourceColumns, emptyMap())
+    return QueryResult.Table(columns, rows, total > rows.size, millis, target)
+  }
+
+  /**
+   * Updates a hit with a partial document and deletes a hit by its id. Each request refreshes the index, so the next
+   * search sees the change. A cell text is read as a JSON value; other text is a string.
+   */
+  override fun applyEdits(target: EditTarget, edits: List<RowEdit>): Int {
+    for (edit in edits) {
+      val index = encode(edit.key.getValue("_index")!!)
+      val id = encode(edit.key.getValue("_id")!!)
+      when (edit) {
+        is RowEdit.Update -> {
+          val doc = JsonObject()
+          edit.changes.forEach { (field, text) -> doc.add(field, value(text)) }
+          client.request("POST", "/$index/_update/$id?refresh=true", JsonObject().apply { add("doc", doc) }.toString())
+        }
+        is RowEdit.Delete -> client.request("DELETE", "/$index/_doc/$id?refresh=true", null)
+      }
+    }
+    return edits.size
+  }
+
+  private fun value(text: String?): JsonElement {
+    if (text == null) return JsonNull.INSTANCE
+    return try {
+      JsonReader(StringReader(text)).use { reader ->
+        reader.strictness = Strictness.STRICT
+        JsonParser.parseReader(reader).also { check(reader.peek() == com.google.gson.stream.JsonToken.END_DOCUMENT) }
+      }
+    }
+    catch (_: Exception) {
+      JsonPrimitive(text)
+    }
+  }
+
+  override fun completionModel(): CompletionModel {
+    val tables = indices().filterNot { it.first.startsWith(".") }.take(MAX_COMPLETION_INDICES).map { (name, _) ->
+      CompletionModel.TableInfo(null, name, runCatching { fields(name).map { it.first } }.getOrDefault(emptyList()))
+    }
+    return CompletionModel(tables, KEYWORDS)
+  }
+
+  override fun close() = Unit
+
+  private fun show(value: JsonElement?): String? = when {
+    value == null || value.isJsonNull -> null
+    value is JsonPrimitive -> value.asString
+    else -> COMPACT.toJson(value)
+  }
+
+  private fun JsonObject.string(name: String): String? = get(name)?.takeIf { !it.isJsonNull }?.asString
+
+  private fun encode(text: String) = URLEncoder.encode(text, Charsets.UTF_8).replace("+", "%20")
+
+  companion object {
+    const val MAX_ROWS = 500
+    const val PREVIEW = 100
+    private const val MAX_COMPLETION_INDICES = 200
+    private const val INDEX = "index"
+    private val COMPACT = GsonBuilder().disableHtmlEscaping().create()
+
+    /** The request words and the query DSL words that the console completion offers. */
+    val KEYWORDS = listOf(
+      "GET", "POST", "PUT", "DELETE", "HEAD", "_search", "_count", "_doc", "_update", "_bulk", "_mapping", "_settings",
+      "_cat/indices", "_cat/health", "_cluster/health", "_aliases", "query", "match", "match_all", "match_phrase", "term",
+      "terms", "range", "bool", "must", "should", "must_not", "filter", "exists", "prefix", "wildcard", "size", "from",
+      "sort", "aggs", "_source", "gte", "lte", "gt", "lt",
+    )
+  }
+}
+
+/** One console request: the method line and the JSON body below it. */
+data class ElasticRequest(val method: String, val path: String, val body: String?) {
+  companion object {
+    val METHODS = setOf("GET", "POST", "PUT", "DELETE", "HEAD", "PATCH")
+
+    fun parse(text: String): ElasticRequest {
+      val lines = text.trim().lines()
+      val first = lines.first().trim().split(Regex("\\s+"), limit = 2)
+      val method = first[0].uppercase()
+      require(method in METHODS && first.size == 2) { DataBundle.message("elastic.error.syntax") }
+      val body = lines.drop(1).joinToString("\n").trim().ifEmpty { null }
+      return ElasticRequest(method, first[1], body)
+    }
+  }
+}
