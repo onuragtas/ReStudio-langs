@@ -18,6 +18,8 @@
     <nonProjectFileWritingAccessExtension implementation="dev.restudio.dotnet.ide.DotnetLibraryWritingAccess"/>
     <!-- The *.cs name gives the TextMate file type also without a file on disk, for example for a new file in a diff. -->
     <fileType name="textmate" extensions="cs"/>
+    <platform.backend.documentation.inlineDocumentationProvider
+        implementation="dev.restudio.dotnet.doc.CSharpInlineDocumentationProvider"/>
   </extensions>
 
   <extensions defaultExtensionNs="com.redhat.devtools.lsp4ij">
