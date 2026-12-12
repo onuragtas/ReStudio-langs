@@ -29,11 +29,9 @@ import org.eclipse.lsp4j.services.LanguageServer
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.eclipse.lsp4j.WorkspaceFolder
-import org.eclipse.lsp4j.TextDocumentPositionParams
 import org.eclipse.lsp4j.jsonrpc.messages.Message
 import org.eclipse.lsp4j.jsonrpc.messages.NotificationMessage
 import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage
-import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage
 import java.net.URI
 
 /**
@@ -97,20 +95,12 @@ class PhpClientFeatures : TracingClientFeatures() {
   }
 
   override fun filterMessage(message: Message): Message {
-    val definition = (message as? RequestMessage)?.takeIf { it.method == DEFINITION }?.params as? TextDocumentPositionParams
-    val hostUri = definition?.textDocument?.uri
     // The filter sees the messages in both directions. The server sends only container URIs, so the change does nothing there.
     dockerTarget?.let { target ->
       when (message) {
         is RequestMessage -> ContainerUris.toContainer(message.params, target)
         is NotificationMessage -> ContainerUris.toContainer(message.params, target)
       }
-    }
-    when (message) {
-      is RequestMessage -> if (message.method == DEFINITION && definition != null && hostUri != null) {
-        PhpDeclarations.getInstance(project).request(message.id, hostUri, definition.textDocument.uri, definition.position)
-      }
-      is ResponseMessage -> PhpDeclarations.getInstance(project).response(message.id, message.result)
     }
     val relint = relint
     if (relint != null && relint.observe(message)) scheduleRelint(relint)
@@ -168,7 +158,6 @@ class PhpClientFeatures : TracingClientFeatures() {
       if (ignoreLaravelMagic) (userCodes + MISSING_MEMBER).distinct() else userCodes
 
     private const val IGNORE_CODES = "language_server.diagnostic_ignore_codes"
-    private const val DEFINITION = "textDocument/definition"
     private const val RELINT_POLL_MS = 500L
   }
 }

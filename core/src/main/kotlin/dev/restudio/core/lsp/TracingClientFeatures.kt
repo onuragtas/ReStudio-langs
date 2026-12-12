@@ -117,9 +117,17 @@ open class TracingClientFeatures : LSPClientFeatures() {
  * so LSP4IJ would remove the filter. Thus this builder joins the two wrappers.
  */
 class FilteringLauncherBuilder<S : LanguageServer>(features: TracingClientFeatures) : DefaultLauncherBuilder<S>(features) {
+  /** Finds a Cmd+click on a declaration for [LspDeclarationProvider]. It applies to all the servers of ReStudio. */
+  private val definitions = DefinitionTracker { path, position ->
+    val project = features.project
+    if (!project.isDisposed) LspDeclarations.getInstance(project).record(path, position)
+  }
+
   private val filter = Function<MessageConsumer, MessageConsumer> { consumer ->
     MessageConsumer { message ->
+      val hostUri = definitions.hostUri(message)
       val filtered = features.filterMessage(message)
+      definitions.observe(filtered, hostUri)
       features.diagnosticsBridge.onMessage(filtered)
       consumer.consume(filtered)
     }
