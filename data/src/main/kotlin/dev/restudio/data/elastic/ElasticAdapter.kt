@@ -30,28 +30,61 @@ import javax.net.ssl.HttpsURLConnection
 
 /**
  * Connects to Elasticsearch or OpenSearch through the REST API. The host field takes a host name or a full URL, for
- * example `https://search.example.com`. The user and the password go as HTTP basic authentication.
+ * example `https://search.example.com`, or a comma-separated list of them. The user and the password go as HTTP basic authentication.
  */
 class ElasticAdapter : DataAdapter {
   override fun connect(config: ConnectionConfig, password: String?): DataSession {
-    val host = config.host.trimEnd('/')
-    val base = if (host.startsWith("http://") || host.startsWith("https://")) host
-    else (if (config.tlsMode == TlsMode.DISABLE) "http" else "https") + "://$host:${config.port}"
+    val scheme = if (config.tlsMode == TlsMode.DISABLE) "http" else "https"
+    val bases = config.host.split(',').map { it.trim().trimEnd('/') }.filter { it.isNotEmpty() }.map { node ->
+      if (node.startsWith("http://") || node.startsWith("https://")) node
+      else ConnectionConfig.parseEndpoints(node, config.port).single().let { (host, port) -> "$scheme://$host:$port" }
+    }
     val auth = config.user.takeIf { it.isNotEmpty() }?.let {
       "Basic " + Base64.getEncoder().encodeToString("$it:${password.orEmpty()}".toByteArray())
     }
-    val client = ElasticClient(base, auth, config.tlsMode, config.tlsCaFile)
+    val client = ElasticClient(bases, auth, config.tlsMode, config.tlsCaFile)
     client.request("GET", "/", null)
     return ElasticSession(client)
   }
 }
 
-/** A small REST client. Each request opens its own HTTP connection; the JDK keeps the connections alive. */
-class ElasticClient(private val base: String, private val auth: String?, private val tlsMode: TlsMode, private val caFile: String) {
+/**
+ * A small REST client. Each request opens its own HTTP connection; the JDK keeps the connections alive.
+ *
+ * With more than one node in [bases], a request that cannot connect goes to the next node. The client then stays on
+ * that node.
+ */
+class ElasticClient(private val bases: List<String>, private val auth: String?, private val tlsMode: TlsMode, private val caFile: String) {
   private val sslContext by lazy { TlsSupport.sslContext(tlsMode, caFile) }
+
+  @Volatile
+  private var current = 0
 
   /** The status and the JSON body. A status of 400 or more throws the error reason of the body. */
   fun request(method: String, path: String, body: String?): JsonElement {
+    require(bases.isNotEmpty()) { DataBundle.message("elastic.error.host") }
+    var failure: java.io.IOException? = null
+    for (attempt in bases.indices) {
+      val index = (current + attempt) % bases.size
+      try {
+        return request(bases[index], method, path, body).also { current = index }
+      }
+      catch (e: java.net.ConnectException) {
+        failure = e
+      }
+      catch (e: java.net.SocketTimeoutException) {
+        // A read timeout can come after the server ran the request, so only a connect timeout goes to the next node.
+        if (e.message?.contains("connect", ignoreCase = true) != true) throw e
+        failure = e
+      }
+      catch (e: java.net.UnknownHostException) {
+        failure = e
+      }
+    }
+    throw failure!!
+  }
+
+  private fun request(base: String, method: String, path: String, body: String?): JsonElement {
     val connection = URI.create(base + (if (path.startsWith("/")) path else "/$path")).toURL().openConnection() as HttpURLConnection
     try {
       if (connection is HttpsURLConnection) {

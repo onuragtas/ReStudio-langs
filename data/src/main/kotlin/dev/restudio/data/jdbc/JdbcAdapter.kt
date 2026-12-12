@@ -116,9 +116,14 @@ class JdbcAdapter(private val dialect: JdbcDialect) : DataAdapter {
     val properties = Properties()
     if (config.user.isNotEmpty()) properties["user"] = config.user
     if (!password.isNullOrEmpty()) properties["password"] = password
-    dialect.tls(config, properties)
-    val connection = dialect.driver().connect(dialect.url(config), properties)
-                     ?: error("The driver does not accept the URL ${dialect.url(config)}")
+    val url = if (config.usesUrl) userUrl(config.url.trim()) else dialect.url(config)
+    // With a URL, the TLS setting "off" leaves the TLS parameters to the URL.
+    if (!config.usesUrl || config.tlsMode != TlsMode.DISABLE) dialect.tls(config, properties)
+    if (config.usesUrl && dialect == JdbcDialect.MYSQL && !config.url.contains("allowPublicKeyRetrieval")) {
+      properties["allowPublicKeyRetrieval"] = "true"
+    }
+    val connection = dialect.driver().connect(url, properties)
+                     ?: error(DataBundle.message("url.error.scheme", dialect.name.lowercase()))
     if (dialect == JdbcDialect.ORACLE) {
       // The driver sets the session number format from the JVM locale. In a Turkish or German IDE the decimal sign is
       // then ",", and a cell text such as "99.5" fails with ORA-01722. The console works with ".".
@@ -126,6 +131,13 @@ class JdbcAdapter(private val dialect: JdbcDialect) : DataAdapter {
     }
     return JdbcSession(dialect, connection)
   }
+
+  /**
+   * The URL that the user typed, for example a multi-host PostgreSQL URL for a failover. The MariaDB driver takes a
+   * `jdbc:mysql:` URL only with `permitMysqlScheme`, so the MySQL scheme changes to the MariaDB scheme.
+   */
+  private fun userUrl(url: String): String =
+    if (dialect == JdbcDialect.MYSQL && url.startsWith("jdbc:mysql:")) "jdbc:mariadb:" + url.removePrefix("jdbc:mysql:") else url
 }
 
 class JdbcSession(private val dialect: JdbcDialect, private val connection: Connection) : DataSession {

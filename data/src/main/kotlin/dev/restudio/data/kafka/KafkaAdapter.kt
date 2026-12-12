@@ -63,7 +63,7 @@ class KafkaAdapter : DataAdapter {
     const val TIMEOUT_SECONDS = 15L
 
     fun properties(config: ConnectionConfig, password: String?): Properties {
-      val servers = if (config.host.contains(',')) config.host else "${config.host}:${config.port}"
+      val servers = config.endpoints().joinToString(",") { (host, port) -> if (host.contains(':')) "[$host]:$port" else "$host:$port" }
       val properties = Properties()
       properties[AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG] = servers
       properties[AdminClientConfig.CLIENT_ID_CONFIG] = "restudio"

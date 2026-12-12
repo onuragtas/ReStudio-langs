@@ -83,7 +83,8 @@ class DockerEnterpriseTest : BasePlatformTestCase() {
     val port = freePort()
     cleanup(listOf(name)) {
       docker("run", "-d", "--name", name, "-p", "127.0.0.1:$port:9042", "-e", "MAX_HEAP_SIZE=512M", "-e", "HEAP_NEWSIZE=128M", "cassandra:5")
-      val config = ConnectionConfig().apply { kind = DataKind.CASSANDRA; host = "127.0.0.1"; this.port = port }
+      // The first contact point does not answer. The driver uses the second one.
+      val config = ConnectionConfig().apply { kind = DataKind.CASSANDRA; host = "127.0.0.1:${freePort()},127.0.0.1"; this.port = port }
       retry(300) { DataConnector.connect(config, null, null) }.use { session ->
         session.execute("CREATE KEYSPACE shop WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1};")
         session.execute("CREATE TABLE shop.orders (customer text, id int, total decimal, note text, PRIMARY KEY (customer, id))")

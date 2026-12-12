@@ -29,7 +29,8 @@ import java.time.Duration
 
 /**
  * Connects to Cassandra (or ScyllaDB) with the Apache Cassandra Java driver. The database field is the default keyspace.
- * The driver finds the local datacenter from the contact point, so the connection needs no datacenter name.
+ * The host field takes one contact point or a comma-separated list. The driver finds the local datacenter from the
+ * contact points, so the connection needs no datacenter name.
  */
 class CassandraAdapter : DataAdapter {
   override fun connect(config: ConnectionConfig, password: String?): DataSession {
@@ -48,7 +49,8 @@ class CassandraAdapter : DataAdapter {
       val builder = CqlSession.builder()
         .withClassLoader(loader)
         .withConfigLoader(options)
-        .addContactPoint(InetSocketAddress(config.host, config.port))
+        // More contact points let the driver start when one node is down. It finds the other nodes itself.
+        .addContactPoints(config.endpoints().map { (host, port) -> InetSocketAddress(host, port) })
       if (config.user.isNotEmpty()) builder.withAuthCredentials(config.user, password.orEmpty())
       if (config.database.isNotEmpty()) builder.withKeyspace(CqlIdentifier.fromInternal(config.database))
       if (config.tlsMode != TlsMode.DISABLE) {

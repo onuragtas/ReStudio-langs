@@ -91,7 +91,8 @@ class DockerSourcesTest : BasePlatformTestCase() {
     cleanup(listOf(name)) {
       docker("run", "-d", "--name", name, "-p", "127.0.0.1:$port:9200", "-e", "discovery.type=single-node",
              "-e", "xpack.security.enabled=false", "-e", "ES_JAVA_OPTS=-Xms512m -Xmx512m", "elasticsearch:9.5.7")
-      val config = ConnectionConfig().apply { kind = DataKind.ELASTICSEARCH; host = "localhost"; this.port = port }
+      // The first node does not answer, so the client goes on to the next one.
+      val config = ConnectionConfig().apply { kind = DataKind.ELASTICSEARCH; host = "127.0.0.1:${freePort()}, localhost"; this.port = port }
       retry(180) { DataConnector.connect(config, null, null) }.use { session ->
         session.execute("PUT /orders\n{\"mappings\": {\"properties\": {\"customer\": {\"type\": \"keyword\"}, \"total\": {\"type\": \"integer\"}, " +
                         "\"address\": {\"properties\": {\"city\": {\"type\": \"keyword\"}}}}}}")

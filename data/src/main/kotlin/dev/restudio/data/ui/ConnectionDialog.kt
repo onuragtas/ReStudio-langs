@@ -38,6 +38,8 @@ class ConnectionDialog(
   private lateinit var kindBox: JComboBox<DataKind>
   private val portField = JBTextField(config.port.takeIf { it > 0 }?.toString().orEmpty(), 6)
   private val portText: String get() = portField.text.trim()
+  private val urlField = JBTextField()
+  private lateinit var urlComment: javax.swing.JEditorPane
 
   /** The password that the user typed. */
   val password: String get() = String(passwordField.password)
@@ -60,12 +62,38 @@ class ConnectionDialog(
       override fun invoke() = !usesFile()
       override fun addListener(listener: (Boolean) -> Unit) = usesFile.addListener { listener(!it) }
     }
+    val multiHost = object : ComponentPredicate() {
+      override fun invoke() = (kindBox.selectedItem as DataKind).multiHost
+      override fun addListener(listener: (Boolean) -> Unit) {
+        kindBox.addItemListener { listener(invoke()) }
+      }
+    }
+    val hasUrl = object : ComponentPredicate() {
+      override fun invoke() = (kindBox.selectedItem as DataKind).urlSchemes.isNotEmpty()
+      override fun addListener(listener: (Boolean) -> Unit) {
+        kindBox.addItemListener { listener(invoke()) }
+      }
+    }
+    val noUrl = object : ComponentPredicate() {
+      override fun invoke() = urlField.text.isBlank() || !hasUrl()
+      override fun addListener(listener: (Boolean) -> Unit) {
+        urlField.document.addDocumentListener(object : com.intellij.ui.DocumentAdapter() {
+          override fun textChanged(e: javax.swing.event.DocumentEvent) = listener(invoke())
+        })
+        hasUrl.addListener { listener(invoke()) }
+      }
+    }
+    row(DataBundle.message("dialog.url")) {
+      cell(urlField).bindText(config::url).align(AlignX.FILL)
+      urlComment = comment("").component
+    }.visibleIf(hasUrl)
     row(DataBundle.message("dialog.host")) {
       textField().bindText(config::host).align(AlignX.FILL)
       label(DataBundle.message("dialog.port"))
       cell(portField)
-    }.visibleIf(server)
-    row(DataBundle.message("dialog.database")) { textField().bindText(config::database).align(AlignX.FILL) }.visibleIf(server)
+    }.visibleIf(server).enabledIf(noUrl)
+    row("") { comment(DataBundle.message("dialog.host.list.comment")) }.visibleIf(multiHost)
+    row(DataBundle.message("dialog.database")) { textField().bindText(config::database).align(AlignX.FILL) }.visibleIf(server).enabledIf(noUrl)
     row(DataBundle.message("dialog.user")) { textField().bindText(config::user).align(AlignX.FILL) }.visibleIf(server)
     row(DataBundle.message("dialog.password")) { cell(passwordField).align(AlignX.FILL) }.visibleIf(server)
     row(DataBundle.message("dialog.tls")) {
@@ -108,9 +136,11 @@ class ConnectionDialog(
 
   init {
     title = DataBundle.message(if (config.id.isEmpty()) "dialog.title.add" else "dialog.title.edit")
+    updateUrlComment()
     // A new connection gets the default port of the kind that the user selects.
     kindBox.addItemListener {
       val kind = kindBox.selectedItem as DataKind
+      updateUrlComment()
       if (DataKind.entries.any { it.defaultPort.toString() == portText } || portText.isEmpty()) {
         portField.text = kind.defaultPort.toString()
       }
@@ -120,9 +150,26 @@ class ConnectionDialog(
 
   override fun createCenterPanel(): JComponent = content
 
+  private fun updateUrlComment() {
+    val examples = when (kindBox.selectedItem as DataKind) {
+      DataKind.POSTGRESQL -> "jdbc:postgresql://host1:5432,host2:5432/db?targetServerType=primary"
+      DataKind.MYSQL -> "jdbc:mysql://host:3306/db"
+      DataKind.ORACLE -> "jdbc:oracle:thin:@(DESCRIPTION=...)"
+      DataKind.SQLSERVER -> "jdbc:sqlserver://host:1433;databaseName=db;multiSubnetFailover=true"
+      DataKind.REDIS -> "redis://host:6379/0, rediss://..., redis-sentinel://host:26379#master"
+      DataKind.MONGODB -> "mongodb://host1,host2/?replicaSet=rs0, mongodb+srv://cluster.example.com"
+      else -> ""
+    }
+    urlComment.text = DataBundle.message("dialog.url.comment", examples)
+  }
+
   override fun doValidate(): ValidationInfo? {
     content.apply()
     if (config.name.isBlank()) return ValidationInfo(DataBundle.message("dialog.error.name"))
+    if (config.usesUrl && config.kind.urlSchemes.none { config.url.trim().startsWith(it) }) {
+      return ValidationInfo(DataBundle.message("dialog.error.url", config.kind.urlSchemes.joinToString()), urlField)
+    }
+    if (config.usesSsh && (config.usesUrl || config.endpoints().size > 1)) return ValidationInfo(DataBundle.message("ssh.error.cluster"))
     if (!config.kind.usesFile && portText.toIntOrNull() !in 1..65535) return ValidationInfo(DataBundle.message("dialog.error.port"))
     if (config.kind.usesFile && config.file.isBlank()) return ValidationInfo(DataBundle.message("dialog.error.file"))
     if (config.usesSsh && sshPortField.text.trim().toIntOrNull() !in 1..65535) return ValidationInfo(DataBundle.message("dialog.error.port"))

@@ -36,12 +36,14 @@ class MongoAdapter : DataAdapter {
     val builder = MongoClientSettings.builder()
       .applyToClusterSettings { it.serverSelectionTimeout(10, TimeUnit.SECONDS) }
       .applyToSocketSettings { it.connectTimeout(10, TimeUnit.SECONDS) }
-    if (config.host.startsWith("mongodb://") || config.host.startsWith("mongodb+srv://")) {
-      // A connection string in the host field, for example for a replica set or Atlas.
-      builder.applyConnectionString(ConnectionString(config.host))
+    // A connection string, for example for a replica set or Atlas. Earlier versions took it in the host field.
+    val text = if (config.usesUrl) config.url.trim() else config.host.takeIf { it.startsWith("mongodb://") || it.startsWith("mongodb+srv://") }
+    val connectionString = text?.let(::ConnectionString)
+    if (connectionString != null) {
+      builder.applyConnectionString(connectionString)
     }
     else {
-      builder.applyToClusterSettings { it.hosts(listOf(ServerAddress(config.host, config.port))) }
+      builder.applyToClusterSettings { it.hosts(config.endpoints().map { (host, port) -> ServerAddress(host, port) }) }
     }
     if (config.tlsMode != TlsMode.DISABLE) {
       builder.applyToSslSettings {
@@ -50,18 +52,20 @@ class MongoAdapter : DataAdapter {
         it.context(TlsSupport.sslContext(config.tlsMode, config.tlsCaFile))
       }
     }
-    if (config.user.isNotEmpty()) {
+    if (config.user.isNotEmpty() && connectionString?.credential == null) {
       builder.credential(MongoCredential.createCredential(config.user, AUTH_DATABASE, password.orEmpty().toCharArray()))
     }
+    // The database of the connection string, for example `/shop` in `mongodb://host/shop`, is the default database.
+    val database = if (connectionString != null) connectionString.database else config.database.ifEmpty { null }
     val client = MongoClients.create(builder.build())
     try {
-      client.getDatabase(config.database.ifEmpty { "admin" }).runCommand(Document("ping", 1))
+      client.getDatabase(database ?: "admin").runCommand(Document("ping", 1))
     }
     catch (e: Exception) {
       client.close()
       throw e
     }
-    return MongoSession(client, config.database.ifEmpty { null })
+    return MongoSession(client, database)
   }
 
   companion object {
