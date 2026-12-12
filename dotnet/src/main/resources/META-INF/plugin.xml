@@ -55,6 +55,8 @@
     <stepsBeforeRunProvider implementation="dev.restudio.dotnet.test.DotnetTestHostBeforeRunTaskProvider"/>
     <notificationGroup id="ReStudio .NET" displayType="BALLOON"/>
     <pluginAdvertiserSuppressor implementation="dev.restudio.dotnet.ide.DotnetAdvertiserSuppressor"/>
+    <!-- The breadcrumbs and the sticky lines come from the blocks, also the closures and the statements. -->
+    <fileBreadcrumbsCollector order="first" implementation="dev.restudio.dotnet.ide.CSharpBreadcrumbsCollector"/>
     <consoleFilterProvider implementation="dev.restudio.dotnet.run.DotnetBuildErrorFilterProvider"/>
     <postStartupActivity implementation="dev.restudio.dotnet.project.DotnetModuleSyncActivity"/>
     <applicationConfigurable parentId="tools"

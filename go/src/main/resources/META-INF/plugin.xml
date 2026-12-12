@@ -42,6 +42,8 @@
     <runConfigurationProducer implementation="dev.restudio.go.run.GoRunConfigurationProducer"/>
     <runConfigurationProducer implementation="dev.restudio.go.test.GoTestRunConfigurationProducer"/>
     <pluginAdvertiserSuppressor implementation="dev.restudio.go.ide.GoAdvertiserSuppressor"/>
+    <!-- The breadcrumbs and the sticky lines come from the blocks, also the closures and the statements. -->
+    <fileBreadcrumbsCollector order="first" implementation="dev.restudio.go.ide.GoBreadcrumbsCollector"/>
     <postStartupActivity implementation="dev.restudio.go.project.GoModuleRootsActivity"/>
     <lang.importOptimizer language="textmate" implementationClass="dev.restudio.go.format.GoImportOptimizer"/>
     <actionOnSave implementation="dev.restudio.go.format.GoOrganizeImportsOnSave"/>

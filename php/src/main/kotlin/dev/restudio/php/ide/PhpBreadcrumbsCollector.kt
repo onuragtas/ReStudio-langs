@@ -1,72 +1,69 @@
 package dev.restudio.php.ide
 
-import com.intellij.codeInsight.breadcrumbs.FileBreadcrumbsCollector
-import com.intellij.openapi.Disposable
-import com.intellij.openapi.editor.Document
-import com.intellij.openapi.editor.Editor
-import com.intellij.openapi.editor.ScrollType
-import com.intellij.openapi.editor.event.DocumentEvent
-import com.intellij.openapi.editor.event.DocumentListener
-import com.intellij.openapi.util.Key
-import com.intellij.openapi.util.TextRange
-import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.ui.components.breadcrumbs.Crumb
-import com.intellij.ui.components.breadcrumbs.StickyLineInfo
-import com.intellij.xml.breadcrumbs.NavigatableCrumb
+import dev.restudio.core.ide.BraceBreadcrumbsCollector
+import dev.restudio.core.ide.BraceScopes
+import dev.restudio.core.ide.BraceSyntax
 
 /**
- * Gives the breadcrumbs and the sticky lines of a PHP file from its blocks ([PhpScopes]).
+ * Gives the breadcrumbs and the sticky lines of a PHP file from its blocks.
  *
- * The language server reports only the classes, the methods and the functions. A sticky line also shows the
- * closures and the statements around the caret. For example, a Slim route shows `$app->group(...)` and
- * `$app->post(...)` above the code.
+ * For example, a Slim route shows `$app->group(...)` and `$app->post(...)` above the code.
  */
-class PhpBreadcrumbsCollector : FileBreadcrumbsCollector() {
-  override fun handlesFile(virtualFile: VirtualFile): Boolean = virtualFile.extension.equals("php", ignoreCase = true)
+class PhpBreadcrumbsCollector : BraceBreadcrumbsCollector(mapOf("php" to PhpBraceSyntax))
 
-  override fun requiresProvider(): Boolean = false
+/**
+ * PHP: the scanner skips the text outside `<?php ... ?>`, the `#` comments and the heredocs. A PHP string can have
+ * more than one line.
+ */
+object PhpBraceSyntax : BraceSyntax(lineComments = listOf("//", "#"), quotes = "\"'`", lineQuotes = false) {
+  override fun codeStart(text: CharSequence): Int = codeAfter(text, 0)
 
-  override fun watchForChanges(file: VirtualFile, editor: Editor, disposable: Disposable, changesHandler: Runnable) {
-    editor.document.addDocumentListener(object : DocumentListener {
-      override fun documentChanged(event: DocumentEvent) = changesHandler.run()
-    }, disposable)
+  override fun skip(text: CharSequence, offset: Int): Int = when {
+    // `#[` starts an attribute, not a comment.
+    text.startsWith("#[", offset) -> offset + 2
+    text.startsWith("?>", offset) -> codeAfter(text, offset + 2).let { if (it < 0) text.length else it }
+    text.startsWith("<<<", offset) -> heredocEnd(text, offset + 3)
+    else -> -1
   }
 
-  override fun computeCrumbs(virtualFile: VirtualFile, document: Document, offset: Int, forcedShown: Boolean?): Iterable<Crumb> =
-    PhpScopes.around(scopes(document), offset).map { PhpCrumb(document, it) }
-
-  override fun computeStickyLineInfos(file: VirtualFile, document: Document, offset: Int): List<StickyLineInfo> =
-    PhpScopes.around(scopes(document), offset).map { StickyLineInfo(it.headerOffset, it.endOffset, null) }
-
-  private class Cache(val stamp: Long, val scopes: List<PhpScope>)
-
-  private fun scopes(document: Document): List<PhpScope> {
-    val stamp = document.modificationStamp
-    document.getUserData(CACHE)?.takeIf { it.stamp == stamp }?.let { return it.scopes }
-    val scopes = PhpScopes.find(document.immutableCharSequence)
-    document.putUserData(CACHE, Cache(stamp, scopes))
-    return scopes
-  }
-
-  private class PhpCrumb(private val document: Document, private val scope: PhpScope) : NavigatableCrumb {
-    override fun getText(): String {
-      val line = document.getLineNumber(scope.headerOffset)
-      val text = document.getText(TextRange(scope.headerOffset, document.getLineEndOffset(line))).trim().removeSuffix("{").trim()
-      return if (text.length > MAX_TEXT) text.take(MAX_TEXT - 1) + "…" else text
+  /** A line comment ends at the line end or at `?>`. */
+  override fun lineCommentEnd(text: CharSequence, from: Int): Int {
+    var i = from
+    while (i < text.length && text[i] != '\n') {
+      if (text[i] == '?' && i + 1 < text.length && text[i + 1] == '>') return i
+      i++
     }
-
-    override fun getAnchorOffset(): Int = scope.headerOffset
-
-    override fun getHighlightRange(): TextRange = TextRange(scope.headerOffset, scope.endOffset)
-
-    override fun navigate(editor: Editor, withSelection: Boolean) {
-      editor.caretModel.moveToOffset(scope.headerOffset)
-      editor.scrollingModel.scrollToCaret(ScrollType.MAKE_VISIBLE)
-    }
+    return i
   }
 
-  private companion object {
-    val CACHE: Key<Cache> = Key.create("restudio.php.scopes")
-    const val MAX_TEXT = 60
+  /** Returns the offset after the next `<?php`, `<?=` or `<?` at [from] or later, or -1. */
+  private fun codeAfter(text: CharSequence, from: Int): Int {
+    val start = BraceScopes.indexOf(text, "<?", from)
+    if (start < 0) return -1
+    var i = start + 2
+    if (text.startsWith("php", i, ignoreCase = true)) i += 3 else if (i < text.length && text[i] == '=') i++
+    return i
+  }
+
+  /** Skips a heredoc or a nowdoc. [from] is after `<<<`. */
+  private fun heredocEnd(text: CharSequence, from: Int): Int {
+    var i = from
+    while (i < text.length && (text[i] == ' ' || text[i] == '\t')) i++
+    if (i < text.length && (text[i] == '\'' || text[i] == '"')) i++
+    val start = i
+    while (i < text.length && (text[i].isLetterOrDigit() || text[i] == '_')) i++
+    val label = text.subSequence(start, i).toString()
+    if (label.isEmpty()) return from
+    // The closing label is the first text on a line, and no letter, digit or underscore comes after it.
+    var line = BraceScopes.lineEnd(text, i) + 1
+    while (line < text.length) {
+      val first = BraceScopes.firstNonBlank(text, line)
+      val after = first + label.length
+      if (text.startsWith(label, first) && (after >= text.length || !(text[after].isLetterOrDigit() || text[after] == '_'))) {
+        return after
+      }
+      line = BraceScopes.lineEnd(text, line) + 1
+    }
+    return text.length
   }
 }

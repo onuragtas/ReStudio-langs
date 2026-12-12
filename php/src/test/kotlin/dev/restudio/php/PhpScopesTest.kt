@@ -2,14 +2,15 @@ package dev.restudio.php
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.restudio.php.ide.PhpBreadcrumbsCollector
-import dev.restudio.php.ide.PhpScopes
+import dev.restudio.core.ide.BraceScopes
+import dev.restudio.php.ide.PhpBraceSyntax
 
 class PhpScopesTest : BasePlatformTestCase() {
   /** Returns the header lines of the scopes around the `|` mark. */
   private fun headers(code: String): List<String> {
     val offset = code.indexOf('|')
     val text = code.removeRange(offset, offset + 1)
-    return PhpScopes.around(PhpScopes.find(text), offset).map { scope ->
+    return BraceScopes.around(BraceScopes.find(text, PhpBraceSyntax), offset).map { scope ->
       val end = text.indexOf('\n', scope.headerOffset).let { if (it < 0) text.length else it }
       text.substring(scope.headerOffset, end).trim()
     }

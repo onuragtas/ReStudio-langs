@@ -93,6 +93,8 @@
     <codeInsight.lineMarkerProvider language="textmate" implementationClass="dev.restudio.web.run.JestLineMarkerProvider"/>
     <codeInsight.lineMarkerProvider language="TEXT" implementationClass="dev.restudio.web.run.JestLineMarkerProvider"/>
     <pluginAdvertiserSuppressor implementation="dev.restudio.web.ide.WebAdvertiserSuppressor"/>
+    <!-- The breadcrumbs and the sticky lines come from the blocks, also the closures and the statements. -->
+    <fileBreadcrumbsCollector order="first" implementation="dev.restudio.web.ide.WebBreadcrumbsCollector"/>
     <textmate.bundleProvider implementation="dev.restudio.web.ide.VueBundleProvider"/>
     <!-- Prettier comes before the language server formatting, but only in a project with Prettier installed. -->
     <formattingService order="first" implementation="dev.restudio.web.ide.PrettierFormattingService"/>
