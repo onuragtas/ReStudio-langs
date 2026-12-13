@@ -20,6 +20,7 @@ import dev.restudio.data.grid.DataGrid
 import dev.restudio.data.grid.GridFiles
 import dev.restudio.data.grid.GridImport
 import dev.restudio.data.grid.GridSql
+import dev.restudio.data.grid.VirtualKeys
 import dev.restudio.data.grid.VirtualRelations
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataConnections
@@ -301,6 +302,8 @@ class SqliteGridTest : BasePlatformTestCase() {
     waitFor { grid.model.rowCount == 6 }
     assertEquals(ResultTableModel.DEFAULT, grid.model.getValueAt(5, 0))
     assertNotNull(grid.model.valueOrNull(5, 2))
+    // The new orders belong to customers that exist.
+    assertTrue((3..5).all { grid.model.valueOrNull(it, 1) in setOf("1", "2") })
     grid.undo()
     assertEquals(3, grid.model.rowCount)
 
@@ -308,6 +311,65 @@ class SqliteGridTest : BasePlatformTestCase() {
     console.run("SELECT 1 AS id, '{\"a\": 1, \"b\": {\"c\": 2}}' AS doc")
     waitFor { console.resultModel.rowCount == 1 }
     assertEquals(listOf("a", "b") to listOf(listOf("1", "{\"c\":2}")), console.resultGrid.expandedJson(1))
+  }
+
+  fun `test a virtual key makes a table without a primary key editable`() {
+    fun rows() = config.kind.adapter().connect(config, null).use { (it.execute("SELECT * FROM visits ORDER BY 1, 2") as QueryResult.Table).rows }
+    config.kind.adapter().connect(config, null).use {
+      it.execute("CREATE TABLE visits (no INTEGER, page TEXT)")
+      it.execute("INSERT INTO visits VALUES (1, 'a'), (2, 'b'), (2, 'c')")
+    }
+    val visits = DataNode(NodeKind.TABLE, "visits", mapOf("type" to "TABLE", "table" to "visits"))
+    val editor = editor(visits)
+    val grid = editor.grid
+    waitFor({ editor.pageText }) { editor.loadedRows == 3 && grid.style != null }
+    assertNull(grid.model.table!!.editTarget)
+    try {
+      grid.setVirtualKey("NO")
+      waitFor { grid.model.table?.editTarget?.keyColumns == listOf("no") }
+      grid.model.setValueAt("changed", 0, 1)
+      editor.submit()
+      waitFor { !grid.model.hasChanges && grid.model.rowCount == 3 && rows()[0] == listOf("1", "changed") }
+
+      // The key 2 is not unique, so the change is an error and the rows stay.
+      var error: String? = null
+      TestDialogManager.setTestDialog { message -> error = message; 0 }
+      grid.model.setValueAt("wrong", 1, 1)
+      editor.submit()
+      waitFor { error != null }
+      assertEquals(listOf(listOf("1", "changed"), listOf("2", "b"), listOf("2", "c")), rows())
+      grid.model.revert()
+
+      grid.removeVirtualKey()
+      waitFor { grid.model.table != null && grid.model.table?.editTarget == null }
+    }
+    finally {
+      VirtualKeys.set(config.id, visits, emptyList())
+    }
+  }
+
+  fun `test pastes the cells that the grid copied`() {
+    val editor = editor(orders)
+    val grid = editor.grid
+    waitFor({ editor.pageText }) { editor.loadedRows == 3 && grid.style != null }
+    grid.hiddenColumns += "customer_id"
+    grid.setHideEmptyColumns(false)
+    grid.table.changeSelection(0, 0, false, false)
+    val row = grid.pasteRows("<default>\t<null>\n50\tx\n")
+    assertEquals(listOf(ResultTableModel.DEFAULT, ResultTableModel.DEFAULT, ResultTableModel.NULL), (0..2).map { grid.model.getValueAt(row[0], it) })
+    assertNull(grid.model.valueOrNull(row[0], 2))
+    assertEquals(listOf("50", ResultTableModel.DEFAULT, "x"), (0..2).map { grid.model.getValueAt(row[1], it) })
+
+    // The copy of the new row with the null gives the same cells again.
+    grid.table.changeSelection(grid.table.convertRowIndexToView(row[0]), 0, false, false)
+    grid.table.changeSelection(grid.table.convertRowIndexToView(row[0]), 1, false, true)
+    val clipboard = java.awt.datatransfer.Clipboard("test")
+    grid.table.transferHandler.exportToClipboard(grid.table, clipboard, javax.swing.TransferHandler.COPY)
+    grid.table.changeSelection(0, 0, false, false)
+    val copy = grid.pasteRows(clipboard.getData(java.awt.datatransfer.DataFlavor.stringFlavor) as String)
+    assertEquals(1, copy.size)
+    assertNull(grid.model.valueOrNull(copy[0], 2))
+    assertEquals(ResultTableModel.DEFAULT, grid.model.getValueAt(copy[0], 0))
   }
 
   fun `test imports a CSV file into the table`() {

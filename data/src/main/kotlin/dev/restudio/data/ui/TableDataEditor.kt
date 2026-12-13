@@ -36,6 +36,7 @@ import dev.restudio.data.grid.DetailPanel
 import dev.restudio.data.grid.FilterHistory
 import dev.restudio.data.grid.GridFiles
 import dev.restudio.data.grid.TransactionActions
+import dev.restudio.data.grid.VirtualKeys
 import dev.restudio.data.model.DataSessions
 import dev.restudio.data.model.Transactions
 import dev.restudio.data.value.ValueViewer
@@ -262,7 +263,10 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
       val result = runCatching {
         sessions.use(file.connectionId) { session ->
           val query = session.pageQuery(file.node, whereText, orderText, limit, offset) ?: error(DataBundle.message("data.editor.unsupported"))
-          val rows = session.execute(query) as? QueryResult.Table ?: error(DataBundle.message("data.editor.no.rows"))
+          val result = session.execute(query) as? QueryResult.Table ?: error(DataBundle.message("data.editor.no.rows"))
+          val key = VirtualKeys.get(file.connectionId, file.node)
+          val rows = if (result.editTarget != null || key.isEmpty()) result
+          else result.copy(editTarget = session.editTarget(file.node, result.columns, key))
           // A count can be slow or fail on a view; the rows still show.
           val count = runCatching {
             (session.execute(session.countQuery(file.node, whereText)!!) as QueryResult.Table).rows.single().single()?.toLong()
@@ -282,7 +286,7 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
           table.emptyText.text = DataBundle.message("console.no.result")
           showPage(rows.rows.size)
           status.text = DataBundle.message("data.editor.status", (System.nanoTime() - start) / 1_000_000) +
-                        if (rows.editTarget == null) "  " + DataBundle.message("data.editor.readonly") else ""
+                        if (rows.editTarget == null) "  " + DataBundle.message("data.editor.readonly.key") else ""
           viewer.show(null, false)
         }
         result.onFailure { e ->

@@ -6,7 +6,7 @@ import com.google.gson.JsonParser
 /**
  * Reads rows from a CSV or JSON file or from the clipboard, for the import into a table and for the paste of rows.
  *
- * The first CSV line is the header. A JSON file is an array of objects; the keys of the objects are the columns.
+ * The first CSV line is the header. A JSON file is an array of objects; the keys of the objects are the columns. [XlsxReader] reads an Excel file.
  */
 object GridImport {
   /** The header and the rows of a file. A null cell is the database null. */

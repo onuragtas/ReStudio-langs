@@ -233,7 +233,15 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
           val name = rows.getString("COLUMN_NAME")
           val type = rows.getString("TYPE_NAME")
           val size = rows.getInt("COLUMN_SIZE")
-          val sized = if (rows.getInt("DATA_TYPE") in SIZED_TYPES && size in 1 until Int.MAX_VALUE) "$type($size)" else type
+          val scale = rows.getInt("DECIMAL_DIGITS")
+          val dataType = rows.getInt("DATA_TYPE")
+          val sized = when {
+            dataType in SIZED_TYPES && size in 1 until Int.MAX_VALUE -> "$type($size)"
+            // A number without a precision has a size that no column has, for example 131089 in PostgreSQL.
+            (dataType == Types.DECIMAL || dataType == Types.NUMERIC) && size in 1..MAX_PRECISION && scale in 0..size && '(' !in type ->
+              type.substringBefore(' ') + (if (scale > 0) "($size,$scale)" else "($size)") + type.removePrefix(type.substringBefore(' '))
+            else -> type
+          }
           val notNull = rows.getInt("NULLABLE") == java.sql.DatabaseMetaData.columnNoNulls
           val detail = buildString {
             append(sized.lowercase())
@@ -578,6 +586,13 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
     val keys = meta.getPrimaryKeys(catalog, schema, table).use { rows ->
       buildList { while (rows.next()) add(rows.getShort("KEY_SEQ") to rows.getString("COLUMN_NAME")) }
     }.sortedBy { it.first }.map { it.second }
+    return editTarget(catalog, schema, table, columns, keys)
+  }
+
+  override fun editTarget(node: DataNode, columns: List<String>, keys: List<String>): EditTarget? =
+    node.path[TABLE]?.let { editTarget(node.path[CATALOG], node.path[SCHEMA], it, columns, keys) }
+
+  private fun editTarget(catalog: String?, schema: String?, table: String, columns: List<String>, keys: List<String>): EditTarget? {
     if (keys.isEmpty() || !columns.containsAll(keys) || columns.size != columns.toSet().size) return null
     val tableColumns = meta.getColumns(catalog, schema, table, "%").use { it.strings("COLUMN_NAME").toSet() }
     val qualified = listOfNotNull(catalog.takeIf { dialect == JdbcDialect.MYSQL }, schema, table).joinToString(".") { quoted(it) }
@@ -702,6 +717,7 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
     private val MYSQL_SYSTEM = setOf("information_schema", "mysql", "performance_schema", "sys")
     private val SQLSERVER_SYSTEM = setOf("sys", "INFORMATION_SCHEMA", "guest")
     private val PLSQL_END = Regex("""(?i)\bend\s*\w*\s*;$""")
+    private const val MAX_PRECISION = 100
     private val SIZED_TYPES = setOf(Types.CHAR, Types.VARCHAR, Types.NCHAR, Types.NVARCHAR, Types.BINARY, Types.VARBINARY)
   }
 }

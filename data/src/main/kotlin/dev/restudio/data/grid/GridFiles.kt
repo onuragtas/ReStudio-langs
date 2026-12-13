@@ -53,9 +53,9 @@ object GridFiles {
     }
   }
 
-  /** Reads a CSV or JSON file. Gives null when the user cancels. */
+  /** Reads a CSV, JSON or Excel file. Gives null when the user cancels. */
   fun chooseImport(project: Project): Pair<Path, GridImport.Data>? {
-    val descriptor = FileChooserDescriptorFactory.singleFile().withExtensionFilter(DataBundle.message("import.filter"), "csv", "tsv", "txt", "json")
+    val descriptor = FileChooserDescriptorFactory.singleFile().withExtensionFilter(DataBundle.message("import.filter"), "csv", "tsv", "txt", "json", "xlsx")
       .withTitle(DataBundle.message("import.title"))
     val file = FileChooser.chooseFile(descriptor, project, null) ?: return null
     val path = file.toNioPath()
@@ -69,6 +69,7 @@ object GridFiles {
   }
 
   fun read(path: Path): GridImport.Data {
+    if (path.fileName.toString().endsWith(".xlsx", ignoreCase = true)) return XlsxReader.read(path)
     val text = Files.readString(path).removePrefix("﻿")
     return if (path.fileName.toString().endsWith(".json", ignoreCase = true)) GridImport.json(text) else GridImport.csv(text)
   }
