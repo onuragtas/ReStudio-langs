@@ -22,6 +22,8 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.dsl.builder.AlignX
+import com.intellij.ui.dsl.builder.COLUMNS_LARGE
+import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.ui.JBUI
 import dev.restudio.data.DataBundle
@@ -130,7 +132,7 @@ class BackupDialog(
     row(DataBundle.message("backup.source")) { label(sourceText()) }
     row(DataBundle.message("backup.method")) { cell(methodBox) }
     row(DataBundle.message("backup.file")) {
-      cell(fileField).align(AlignX.FILL)
+      cell(fileField).columns(COLUMNS_LARGE).resizableColumn().align(AlignX.FILL)
       button(DataBundle.message("backup.browse")) { browse() }
     }
     if (family == Transfers.Family.SQL) row(DataBundle.message("backup.content")) { cell(contentBox) }
@@ -138,7 +140,7 @@ class BackupDialog(
     row { cell(compressBox).comment(DataBundle.message("backup.option.compress.comment")) }
     if (tool != null) {
       row(DataBundle.message("backup.tool.path")) {
-        cell(toolField).align(AlignX.FILL).comment(DataBundle.message("backup.tool.path.comment", tool.command))
+        cell(toolField).columns(COLUMNS_LARGE).resizableColumn().align(AlignX.FILL).comment(DataBundle.message("backup.tool.path.comment", tool.command))
         button(DataBundle.message("backup.browse")) { browseTool(toolField) }
         button(DataBundle.message("backup.tool.check")) { checkTool() }
       }
@@ -270,7 +272,7 @@ class RestoreDialog(
   override fun createCenterPanel(): JComponent = panel {
     row(DataBundle.message("restore.target")) { label(listOfNotNull(config.name, path.values.joinToString("/").ifEmpty { null }).joinToString(" / ")) }
     row(DataBundle.message("backup.file")) {
-      cell(fileField).align(AlignX.FILL)
+      cell(fileField).columns(COLUMNS_LARGE).resizableColumn().align(AlignX.FILL)
       button(DataBundle.message("backup.browse")) {
         val descriptor = FileChooserDescriptorFactory.singleFile().withTitle(DataBundle.message("restore.file.title"))
         FileChooser.chooseFile(descriptor, null, null)?.let { fileField.text = it.path }
@@ -281,7 +283,7 @@ class RestoreDialog(
     row { cell(cleanBox) }
     row { cell(singleBox).comment(DataBundle.message("restore.option.single.comment")) }
     row(DataBundle.message("backup.tool.path")) {
-      cell(toolField).align(AlignX.FILL)
+      cell(toolField).columns(COLUMNS_LARGE).resizableColumn().align(AlignX.FILL)
       button(DataBundle.message("backup.browse")) { BackupDialog.browseTool(toolField) }
     }
   }
