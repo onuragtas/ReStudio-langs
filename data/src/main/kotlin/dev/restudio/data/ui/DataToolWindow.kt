@@ -19,7 +19,6 @@ import com.intellij.ui.ColoredTreeCellRenderer
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.SimpleTextAttributes
-import com.intellij.ui.TreeUIHelper
 import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.tree.TreeUtil
@@ -104,7 +103,8 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
     tree.isRootVisible = false
     tree.showsRootHandles = true
     tree.cellRenderer = Renderer()
-    TreeUIHelper.getInstance().installTreeSpeedSearch(tree)
+    // Typed text finds the rows that the tree shows. The up and down keys go to the previous and next match.
+    com.intellij.ui.TreeSpeedSearch.installOn(tree, false) { path -> speedSearchText((path.lastPathComponent as? DefaultMutableTreeNode)?.userObject) }
     // The tooltip of a row shows the comment of its object.
     javax.swing.ToolTipManager.sharedInstance().registerComponent(tree)
     tree.addTreeWillExpandListener(object : TreeWillExpandListener {
@@ -386,6 +386,14 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
 
   override fun dispose() = Unit
 
+  /** The text of a row that the speed search compares with the typed text: the name, without the details. */
+  private fun speedSearchText(item: Any?): String? = when (item) {
+    is GroupItem -> item.name
+    is ConnectionItem -> item.config.name
+    is NodeItem -> item.node.name
+    else -> null
+  }
+
   private inner class Renderer : ColoredTreeCellRenderer() {
     override fun customizeCellRenderer(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, hasFocus: Boolean) {
       toolTipText = null
@@ -425,6 +433,7 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
         }
         is StateItem -> append(item.text, if (item.error) SimpleTextAttributes.ERROR_ATTRIBUTES else SimpleTextAttributes.GRAYED_ATTRIBUTES)
       }
+      com.intellij.ui.speedSearch.SpeedSearchUtil.applySpeedSearchHighlighting(tree, this, true, selected)
     }
   }
 
