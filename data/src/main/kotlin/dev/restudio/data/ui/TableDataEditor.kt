@@ -389,6 +389,13 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
   internal val loadedRows: Int get() = model.rowCount
   internal val pageText: String get() = pageLabel.text
 
+  /** The name of the column of the selected cell, or null when no cell is selected. */
+  fun selectedColumnName(): String? {
+    val column = table.selectedColumn
+    if (column < 0) return null
+    return model.getColumnName(table.convertColumnIndexToModel(column)).ifEmpty { null }
+  }
+
   override fun getComponent(): JComponent = component
   override fun getPreferredFocusedComponent(): JComponent = table
   override fun getName(): String = file.node.name

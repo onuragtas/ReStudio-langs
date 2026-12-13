@@ -137,6 +137,7 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
       add(RedisPatternAction())
     }
     val actions = DefaultActionGroup(base)
+    actions.add(SelectOpenedAction())
     actions.addSeparator()
     actions.add(filterGroup)
     actions.add(dev.restudio.data.transfer.TransferActions.tasksAction(this))
@@ -296,7 +297,7 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
     val children = (0 until node.childCount).map { node.getChildAt(it) as DefaultMutableTreeNode }
     val child = children.firstOrNull {
       val found = (it.userObject as? NodeItem)?.node
-      found != null && found.kind == step.kind && found.name == step.name
+      found != null && sameKind(found.kind, step.kind) && found.name == step.name
     }
     // The search index of Redis has the keys of the connection database. The tree can show them below its database node.
     val database = children.firstOrNull { (it.userObject as? NodeItem)?.node?.path?.get(RedisSession.DEFAULT) == "true" }
@@ -305,6 +306,33 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
       database != null && step.kind != NodeKind.DATABASE -> revealBelow(database, steps, waited = false)
       else -> select(node)
     }
+  }
+
+  /** A column step also finds a key column, because the caller does not always know which one the column is. */
+  private fun sameKind(found: NodeKind, step: NodeKind): Boolean =
+    found == step || found in COLUMN_KINDS && step in COLUMN_KINDS
+
+  /**
+   * Selects the row of the object that [target] finds, below the connection [connectionId]. The rows that the tree
+   * shows come first. Then the search index gives the path to the object. With [column], the walk continues to the
+   * column of the object. Without a match, the connection row is selected.
+   */
+  fun locate(connectionId: String, target: ((DataNode) -> Boolean)?, column: String? = null) {
+    val connection = connectionRow(connectionId) ?: return
+    val columnStep = listOfNotNull(column?.let { DataNode(NodeKind.COLUMN, it) })
+    if (target == null) {
+      select(connection)
+      return
+    }
+    val shown = connection.breadthFirstEnumeration().asSequence().filterIsInstance<DefaultMutableTreeNode>()
+      .firstOrNull { node -> (node.userObject as? NodeItem)?.node?.let(target) == true }
+    if (shown != null) {
+      revealBelow(shown, columnStep, waited = false)
+      return
+    }
+    val indexed = DataSearchIndex.getInstance().index(connectionId)?.objects?.firstOrNull { target(it.node) }
+    if (indexed != null) revealBelow(connection, indexed.trail + indexed.node + columnStep, waited = false)
+    else select(connection)
   }
 
   private fun select(node: DefaultMutableTreeNode) {
@@ -457,6 +485,43 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
         withContext(Dispatchers.EDT) { DataConnections.getInstance().remove(config.id) }
       }
     }
+  }
+
+  /** Selects in the tree the object of the selected editor: a table, a column of a table, a collection, a key or a console. */
+  private inner class SelectOpenedAction : Action(DataBundle.message("action.select.opened"), AllIcons.General.Locate) {
+    init {
+      templatePresentation.description = DataBundle.message("action.select.opened.description")
+    }
+
+    override fun update(e: AnActionEvent) {
+      e.presentation.isEnabled = openedObject() != null
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val (connectionId, target, column) = openedObject() ?: return
+      locate(connectionId, target, column)
+      tree.requestFocusInWindow()
+    }
+
+    private fun openedObject(): Triple<String, ((DataNode) -> Boolean)?, String?>? {
+      val manager = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project)
+      val file = manager.selectedEditor?.file ?: return null
+      return when (file) {
+        is TableDataFile -> {
+          val column = manager.getEditors(file).filterIsInstance<TableDataEditor>().firstOrNull()?.selectedColumnName()
+          Triple(file.connectionId, samePath(file.node), column)
+        }
+        is SourceFile -> Triple(file.connectionId, file.node?.let(::samePath), null)
+        is RedisKeyFile -> Triple(file.connectionId, { node: DataNode ->
+          node.kind == NodeKind.KEY && node.path[RedisSession.KEY] == file.key &&
+          (file.db == null || node.path[RedisSession.DB] == null || node.path[RedisSession.DB] == file.db.toString())
+        }, null)
+        is DataConsoleFile -> Triple(file.connectionId, null, null)
+        else -> null
+      }
+    }
+
+    private fun samePath(target: DataNode): (DataNode) -> Boolean = { it.kind == target.kind && it.name == target.name && it.path == target.path }
   }
 
   private inner class RefreshAction : Action(DataBundle.message("action.refresh"), AllIcons.Actions.Refresh) {
@@ -840,6 +905,9 @@ private const val DRAG_PREFIX = "restudio-data-connection:"
 
 /** The kinds whose tables open in the data editor ([TableDataEditor]). */
 private val SQL_KINDS = setOf(DataKind.POSTGRESQL, DataKind.MYSQL, DataKind.SQLITE, DataKind.ORACLE, DataKind.SQLSERVER)
+
+/** The kinds of the column rows of a table. */
+private val COLUMN_KINDS = setOf(NodeKind.COLUMN, NodeKind.KEY)
 
 /** The rows that a double-click opens in an editor. */
 internal val OPENABLE = setOf(NodeKind.TABLE, NodeKind.VIEW, NodeKind.COLLECTION, NodeKind.KEY)
