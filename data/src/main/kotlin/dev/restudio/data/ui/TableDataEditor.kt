@@ -117,6 +117,9 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
   private var loadedWhere = ""
   private var loadedOrder = ""
 
+  /** The number of the last load. A result of an older load comes too late and is ignored. */
+  private var loadNumber = 0
+
   /** The shared features of the result table: undo, filters, foreign keys, columns, row tools. */
   internal val grid = DataGrid(project, file.connectionId, table, model, object : DataGrid.Host {
     override val node: DataNode get() = file.node
@@ -131,6 +134,7 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
           offset = 0
           load()
         }
+      override val loadedOrderBy: String get() = loadedOrder
     }
 
     override fun reload() = load()
@@ -248,7 +252,10 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
     if (whereText != loadedWhere || orderText != loadedOrder) offset = 0
     loadedWhere = whereText
     loadedOrder = orderText
+    // The arrows of the column header show the order of the loaded rows.
+    table.tableHeader?.repaint()
     val start = System.nanoTime()
+    val number = ++loadNumber
     status.foreground = JBColor.GRAY
     status.text = DataBundle.message("data.editor.loading")
     sessions.scope.launch {
@@ -264,6 +271,8 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
         }
       }
       withContext(Dispatchers.EDT) {
+        // A new filter, order or page started another load. Its result is the one to show.
+        if (number != loadNumber) return@withContext
         result.onSuccess { (rows, count) ->
           showError(null)
           FilterHistory.add(file.connectionId, file.node, whereText)
