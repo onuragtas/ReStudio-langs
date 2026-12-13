@@ -75,11 +75,14 @@ class WebRunConfigurationTest : BasePlatformTestCase() {
   }
 
   fun `test an npm script runs with its package manager and debugs with js-debug`() {
+    // When js-debug is missing, the producer starts the install in the background and makes no debug launch. Check
+    // the tool before the producer runs, because the install can end before the assertions.
+    val jsDebugInstalled = NodeSdk.jsDebugServer() != null
     val marker = markers(sampleFile("react/package.json"), NpmScriptLineMarkerProvider()).first { it.entryPoint.name == "dev" }
     val configuration = configuration(marker) as NpmScriptRunConfiguration
     assertEquals("npm run dev", configuration.name)
     assertEquals(web.resolve("react").toString(), configuration.workingDirectory)
-    if (NodeSdk.jsDebugServer() == null) return
+    if (!jsDebugInstalled) return
     assertTrue(configuration.command, configuration.command.endsWith("dapDebugServer.js \${port} 127.0.0.1"))
     assertTrue(configuration.launchConfiguration, configuration.launchConfiguration.contains("\"runtimeArgs\": [\"run\", \"dev\"]"))
   }
