@@ -2,6 +2,9 @@ package dev.restudio.data.grid
 
 import com.google.gson.JsonElement
 import com.google.gson.JsonParser
+import dev.restudio.data.DataBundle
+import dev.restudio.data.types.ColumnType
+import dev.restudio.data.types.ValueCheck
 
 /**
  * Reads rows from a CSV or JSON file or from the clipboard, for the import into a table and for the paste of rows.
@@ -93,5 +96,10 @@ object GridImport {
   /** The rows as the values of an insert: only the mapped columns. */
   fun inserts(data: Data, mapping: List<String?>): List<Map<String, String?>> = data.rows.map { row ->
     buildMap { mapping.forEachIndexed { i, column -> if (column != null) put(column, row.getOrNull(i)) } }
+  }
+
+  /** The messages for the values that do not fit the [types] of their columns. The first row of the data has the number 1. */
+  fun errors(rows: List<Map<String, String?>>, types: Map<String, ColumnType>): List<String> = rows.flatMapIndexed { i, row ->
+    row.mapNotNull { (column, value) -> ValueCheck.error(types[column], value)?.let { DataBundle.message("type.error.cell", column, i + 1, it) } }
   }
 }

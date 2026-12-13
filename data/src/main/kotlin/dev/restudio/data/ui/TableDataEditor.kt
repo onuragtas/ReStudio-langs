@@ -92,7 +92,7 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
   private val table = JBTable(model).apply {
     autoResizeMode = JBTable.AUTO_RESIZE_OFF
     setDefaultRenderer(Any::class.java, ResultCellRenderer(this@TableDataEditor.model))
-    setDefaultEditor(Any::class.java, ResultCellEditor())
+    setDefaultEditor(Any::class.java, TypedCellEditor(project, this@TableDataEditor.model))
     putClientProperty("terminateEditOnFocusLost", true)
     emptyText.text = DataBundle.message("data.editor.loading")
   }
@@ -311,6 +311,7 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
   internal fun submit() {
     if (table.isEditing) table.cellEditor.stopCellEditing()
     val target = model.table?.editTarget ?: return
+    if (!CellErrors.check(project, table, model)) return
     val edits = model.edits()
     if (!ConnectionDecor.allowWrite(project, file.connectionId)) return
     sessions.scope.launch {

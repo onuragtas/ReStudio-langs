@@ -19,6 +19,7 @@ import dev.restudio.data.api.RowEdit
 import dev.restudio.data.api.SqlStyle
 import dev.restudio.data.model.DataSessions
 import dev.restudio.data.model.Transactions
+import dev.restudio.data.ui.CellErrors
 import dev.restudio.data.ui.ConnectionDecor
 import dev.restudio.data.ui.ResultTableModel
 import kotlinx.coroutines.Dispatchers
@@ -83,9 +84,18 @@ object GridFiles {
     val dialog = ImportDialog(project, path.fileName.toString(), data, tableColumns)
     if (!dialog.showAndGet()) return
     if (!ConnectionDecor.allowWrite(project, connectionId)) return
-    val edits = GridImport.inserts(data, dialog.mapping).map { RowEdit.Insert(it) }
+    val mapping = dialog.mapping
     val sessions = DataSessions.getInstance(project)
     sessions.scope.launch {
+      val rows = GridImport.inserts(data, mapping)
+      val errors = GridImport.errors(rows, target.types)
+      if (errors.isNotEmpty()) {
+        withContext(Dispatchers.EDT) {
+          Messages.showErrorDialog(project, CellErrors.text(errors, DataBundle.message("type.error.import")), DataBundle.message("type.error.title"))
+        }
+        return@launch
+      }
+      val edits = rows.map { RowEdit.Insert(it) }
       val result = runCatching { sessions.use(connectionId) { it.applyEdits(target, edits) } }
       if (result.isSuccess) Transactions.getInstance(project).markWrite(connectionId)
       withContext(Dispatchers.EDT) {

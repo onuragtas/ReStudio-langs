@@ -143,7 +143,7 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
       autoResizeMode = JBTable.AUTO_RESIZE_OFF
       emptyText.text = DataBundle.message("console.no.result")
       setDefaultRenderer(Any::class.java, ResultCellRenderer(this@ResultTab.model))
-      setDefaultEditor(Any::class.java, ResultCellEditor())
+      setDefaultEditor(Any::class.java, TypedCellEditor(project, this@ResultTab.model))
       putClientProperty("terminateEditOnFocusLost", true)
     }
     val scroll = JBScrollPane(table)
@@ -671,7 +671,7 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
     if (tab.table.isEditing) tab.table.cellEditor?.stopCellEditing()
     val target = tab.model.table?.editTarget ?: return null
     val edits = tab.model.edits()
-    if (edits.isEmpty()) return null
+    if (edits.isEmpty() || !CellErrors.check(project, tab.table, tab.model)) return null
     if (!ConnectionDecor.allowWrite(project, file.connectionId)) return null
     tab.showStatus(DataBundle.message("console.saving"))
     val sessions = DataSessions.getInstance(project)

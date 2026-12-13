@@ -30,6 +30,9 @@ class DockerEnterpriseTest : BasePlatformTestCase() {
         TreeWalk.check(session)
         IndexScenario.check(session, mapOf("orders" to NodeKind.TABLE, "shop" to NodeKind.SCHEMA))
         SqlScenario.check(session, SqlScenario.Dialect(SqlScenario.ANSI, "NVARCHAR2(200)", "NUMBER(10,2)", "DATE", tablesFolder = listOf("SHOP", "tables")))
+        // The session format of the dates must not matter.
+        session.execute("ALTER SESSION SET NLS_DATE_FORMAT = 'DD-MON-RR'")
+        TypesScenario.check(session, TypesScenario.ORACLE, "DATE")
         // A ";" at the end of a SQL statement is removed; a PL/SQL block keeps it.
         assertEquals(listOf(listOf("ada")), (session.execute("SELECT customer FROM orders WHERE id = 1;") as QueryResult.Table).rows)
         assertTrue(session.execute("BEGIN NULL; END;") is QueryResult.Message)
@@ -72,6 +75,9 @@ class DockerEnterpriseTest : BasePlatformTestCase() {
         IndexScenario.check(session, mapOf("orders" to NodeKind.TABLE, "dbo" to NodeKind.SCHEMA))
         SqlScenario.check(session, SqlScenario.Dialect(SqlScenario.ANSI, "NVARCHAR(200)", "DECIMAL(10,2)", "DATE", date = { "'$it'" },
                                                        text = { "N'" + it.replace("'", "''") + "'" }, tablesFolder = listOf("dbo", "tables")))
+        // The language of the login must not change the order of the day and the month.
+        session.execute("SET LANGUAGE British")
+        TypesScenario.check(session, TypesScenario.SQLSERVER, "DATETIME")
         val schema = session.children(null).first()
         assertEquals("dbo", schema.name)
         assertTrue(session.children(null).none { it.name == "sys" || it.name.startsWith("db_") })

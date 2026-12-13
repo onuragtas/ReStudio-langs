@@ -372,6 +372,33 @@ class SqliteGridTest : BasePlatformTestCase() {
     assertEquals(ResultTableModel.DEFAULT, grid.model.getValueAt(copy[0], 0))
   }
 
+  fun `test a value that does not fit stops the submit`() {
+    val editor = editor(orders)
+    val grid = editor.grid
+    waitFor({ editor.pageText }) { editor.loadedRows == 3 }
+    grid.model.setValueAt("abc", 1, 1)
+    val messages = mutableListOf<String>()
+    TestDialogManager.setTestDialog { messages += it; com.intellij.openapi.ui.Messages.OK }
+    try {
+      editor.submit()
+      assertTrue(messages.toString(), messages.single().contains("customer_id, row 2: \"abc\" is not a number"))
+      // The change stays, and the bad cell is selected.
+      assertTrue(grid.model.hasChanges)
+      assertEquals(1 to 1, grid.table.selectedRow to grid.table.selectedColumn)
+      grid.model.setValueAt("1", 1, 1)
+      editor.submit()
+      waitFor({ editor.pageText }) { !grid.model.hasChanges }
+      assertEquals(1, messages.size)
+    }
+    finally {
+      TestDialogManager.setTestDialog(TestDialog.DEFAULT)
+    }
+  }
+
+  fun `test the column types of SQLite`() {
+    config.kind.adapter().connect(config, null).use { TypesScenario.check(it, TypesScenario.SQLITE, "DATETIME") }
+  }
+
   fun `test imports a CSV file into the table`() {
     val file = Files.createTempFile("orders", ".csv")
     Files.writeString(file, "﻿ID,Note,extra\n10,imported,x\n11,\"with, comma\",y\n")
