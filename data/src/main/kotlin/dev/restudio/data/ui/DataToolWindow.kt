@@ -271,21 +271,23 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
    */
   fun reveal(connectionId: String, steps: List<DataNode>) {
     val connection = connectionRow(connectionId) ?: return
-    revealBelow(connection, steps, waited = false)
+    revealBelow(connection, steps)
   }
 
-  private fun revealBelow(node: DefaultMutableTreeNode, steps: List<DataNode>, waited: Boolean) {
-    if (steps.isEmpty()) {
-      select(node)
-      return
-    }
+  private fun revealBelow(node: DefaultMutableTreeNode, steps: List<DataNode>) {
+    if (steps.isEmpty()) select(node) else whenLoaded(node) { revealStep(node, steps) }
+  }
+
+  /** Opens [node] and runs [action] when its rows are there. When they do not load, it selects [node]. */
+  private fun whenLoaded(node: DefaultMutableTreeNode, waited: Boolean = false, action: () -> Unit) {
     if (node in loading || node !in loaded) {
-      // A second wait means that the load failed. The walk stops at this node.
-      if (waited && node !in loading) {
+      // A second wait means that the load failed. A row without a placeholder never loads, for example when the filter
+      // hides the columns. The walk stops at this node.
+      if (node !in loading && (waited || node.childCount == 0)) {
         select(node)
         return
       }
-      afterLoad.getOrPut(node) { mutableListOf() } += { revealBelow(node, steps, waited = true) }
+      afterLoad.getOrPut(node) { mutableListOf() } += { whenLoaded(node, waited = true, action) }
       val path = TreePath(node.path)
       if (node !in loaded) {
         if (tree.isExpanded(path)) load(node) else tree.expandPath(path)
@@ -293,6 +295,10 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
       return
     }
     tree.expandPath(TreePath(node.path))
+    action()
+  }
+
+  private fun revealStep(node: DefaultMutableTreeNode, steps: List<DataNode>) {
     val step = steps.first()
     val children = (0 until node.childCount).map { node.getChildAt(it) as DefaultMutableTreeNode }
     val child = children.firstOrNull {
@@ -302,8 +308,8 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
     // The search index of Redis has the keys of the connection database. The tree can show them below its database node.
     val database = children.firstOrNull { (it.userObject as? NodeItem)?.node?.path?.get(RedisSession.DEFAULT) == "true" }
     when {
-      child != null -> revealBelow(child, steps.drop(1), waited = false)
-      database != null && step.kind != NodeKind.DATABASE -> revealBelow(database, steps, waited = false)
+      child != null -> revealBelow(child, steps.drop(1))
+      database != null && step.kind != NodeKind.DATABASE -> revealBelow(database, steps)
       else -> select(node)
     }
   }
@@ -313,26 +319,26 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
     found == step || found in COLUMN_KINDS && step in COLUMN_KINDS
 
   /**
-   * Selects the row of the object that [target] finds, below the connection [connectionId]. The rows that the tree
-   * shows come first. Then the search index gives the path to the object. With [column], the walk continues to the
-   * column of the object. Without a match, the connection row is selected.
+   * Selects the row of [target] below the connection [connectionId]. The walk loads only the rows on the way to the
+   * object. With [column], it continues to the column of the object. An object that the tree does not show, for example
+   * because of a filter, gives the selection of its nearest parent. A null [target] selects the connection row.
    */
-  fun locate(connectionId: String, target: ((DataNode) -> Boolean)?, column: String? = null) {
+  fun locate(connectionId: String, target: DataNode?, column: String? = null) {
     val connection = connectionRow(connectionId) ?: return
-    val columnStep = listOfNotNull(column?.let { DataNode(NodeKind.COLUMN, it) })
-    if (target == null) {
-      select(connection)
-      return
+    if (target == null) select(connection)
+    else locateBelow(connection, TreeTarget(target), listOfNotNull(column?.let { DataNode(NodeKind.COLUMN, it) }))
+  }
+
+  private fun locateBelow(node: DefaultMutableTreeNode, target: TreeTarget, columnStep: List<DataNode>): Unit = whenLoaded(node) {
+    val children = (0 until node.childCount).map { node.getChildAt(it) as DefaultMutableTreeNode }
+    fun find(accepts: (DataNode) -> Boolean) = children.firstOrNull { row -> (row.userObject as? NodeItem)?.node?.let(accepts) == true }
+    val row = find(target::isAt)
+    val parent = find(target::isBelow)
+    when {
+      row != null -> revealBelow(row, columnStep)
+      parent != null -> locateBelow(parent, target, columnStep)
+      else -> select(node)
     }
-    val shown = connection.breadthFirstEnumeration().asSequence().filterIsInstance<DefaultMutableTreeNode>()
-      .firstOrNull { node -> (node.userObject as? NodeItem)?.node?.let(target) == true }
-    if (shown != null) {
-      revealBelow(shown, columnStep, waited = false)
-      return
-    }
-    val indexed = DataSearchIndex.getInstance().index(connectionId)?.objects?.firstOrNull { target(it.node) }
-    if (indexed != null) revealBelow(connection, indexed.trail + indexed.node + columnStep, waited = false)
-    else select(connection)
   }
 
   private fun select(node: DefaultMutableTreeNode) {
@@ -503,25 +509,19 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
       tree.requestFocusInWindow()
     }
 
-    private fun openedObject(): Triple<String, ((DataNode) -> Boolean)?, String?>? {
-      val manager = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project)
-      val file = manager.selectedEditor?.file ?: return null
-      return when (file) {
-        is TableDataFile -> {
-          val column = manager.getEditors(file).filterIsInstance<TableDataEditor>().firstOrNull()?.selectedColumnName()
-          Triple(file.connectionId, samePath(file.node), column)
+    private fun openedObject(): Triple<String, DataNode?, String?>? {
+      val editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedEditor
+      return when (val file = editor?.file) {
+        is TableDataFile -> Triple(file.connectionId, file.node, (editor as? TableDataEditor)?.selectedColumnName())
+        is SourceFile -> Triple(file.connectionId, file.node, null)
+        is RedisKeyFile -> {
+          val path = mapOf(RedisSession.KEY to file.key) + listOfNotNull(file.db?.let { RedisSession.DB to it.toString() })
+          Triple(file.connectionId, DataNode(NodeKind.KEY, file.key, path), null)
         }
-        is SourceFile -> Triple(file.connectionId, file.node?.let(::samePath), null)
-        is RedisKeyFile -> Triple(file.connectionId, { node: DataNode ->
-          node.kind == NodeKind.KEY && node.path[RedisSession.KEY] == file.key &&
-          (file.db == null || node.path[RedisSession.DB] == null || node.path[RedisSession.DB] == file.db.toString())
-        }, null)
         is DataConsoleFile -> Triple(file.connectionId, null, null)
         else -> null
       }
     }
-
-    private fun samePath(target: DataNode): (DataNode) -> Boolean = { it.kind == target.kind && it.name == target.name && it.path == target.path }
   }
 
   private inner class RefreshAction : Action(DataBundle.message("action.refresh"), AllIcons.Actions.Refresh) {

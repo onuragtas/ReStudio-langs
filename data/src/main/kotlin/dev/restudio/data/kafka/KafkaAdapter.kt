@@ -311,11 +311,11 @@ class KafkaSession(internal val admin: Admin, internal val properties: Propertie
     private const val MAX_ROWS = 500
     private const val PREVIEW = 100
     private const val POLL_MILLIS = 8_000L
-    private const val FOLDER = "folder"
-    private const val TOPICS = "topics"
-    private const val GROUPS = "groups"
-    private const val TOPIC = "topic"
-    private const val GROUP = "group"
+    internal const val FOLDER = "folder"
+    internal const val TOPICS = "topics"
+    internal const val GROUPS = "groups"
+    internal const val TOPIC = "topic"
+    internal const val GROUP = "group"
   }
 }
 

@@ -380,7 +380,7 @@ class RedisKeyEditor(private val project: Project, private val file: RedisKeyFil
     write({ data -> data.rename(newName) }) {
       val manager = FileEditorManager.getInstance(project)
       manager.closeFile(file)
-      RedisKeyFile.open(project, file.connectionId, file.connectionName, newName)
+      RedisKeyFile.open(project, file.connectionId, file.connectionName, newName, file.db)
     }
   }
 
