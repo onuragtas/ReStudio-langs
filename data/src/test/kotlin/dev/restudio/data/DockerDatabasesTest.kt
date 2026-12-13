@@ -4,6 +4,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.restudio.data.api.DataSession
 import dev.restudio.data.api.DataNode
 import dev.restudio.data.api.NodeKind
+import dev.restudio.data.schema.SchemaObjects
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.api.RowEdit
 import dev.restudio.data.model.ConnectionConfig
@@ -292,7 +293,7 @@ class DockerDatabasesTest : BasePlatformTestCase() {
     assertEquals(schemaKind, schema.kind)
     val tables = session.children(session.children(schema).single { it.name == "tables" })
     val orders = tables.single { it.name == "orders" }
-    val columns = session.children(orders)
+    val columns = SchemaObjects.columns(session, orders)
     assertEquals(listOf("id", "customer", "data"), columns.map { it.name })
     assertEquals(NodeKind.KEY, columns[0].kind)
     assertEquals("varchar(40) not null", columns[1].detail)

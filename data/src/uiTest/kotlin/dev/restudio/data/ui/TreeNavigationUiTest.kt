@@ -35,11 +35,11 @@ class TreeNavigationUiTest {
       tree.unload("shop")
       table.clickCell(1, 2)
       selectOpened()
-      tree.waitSelected("shop", "tables", "orders", "total")
+      tree.waitSelected("shop", "tables", "orders", "columns", "total")
       // A primary key column has another kind of row.
       table.clickCell(0, 0)
       selectOpened()
-      tree.waitSelected("shop", "tables", "orders", "id")
+      tree.waitSelected("shop", "tables", "orders", "columns", "id")
       ScreenReference.paint(tree, UiTestIde.screenshotDir.resolve("tree-locate.png"))
     }
   }
