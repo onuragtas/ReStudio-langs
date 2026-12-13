@@ -85,18 +85,9 @@ class ElasticIndexEditor(project: Project, file: SourceFile) : SourceEditor(proj
       Separator.getInstance(),
     )
     actions += grid.toolbarActions()
-    val firstRow = JPanel(BorderLayout()).apply {
-      add(toolbar("ReStudioElasticIndex", actions, table), BorderLayout.WEST)
-      add(JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
-        add(JBLabel(DataBundle.message("elastic.editor.sort")))
-        add(sort)
-        add(grid.search)
-        add(previous)
-        add(pageLabel)
-        add(next)
-        add(pageSize)
-      }, BorderLayout.EAST)
-    }
+    val order = listOf(JBLabel(DataBundle.message("elastic.editor.sort")), sort)
+    val firstRow = WrapRow(toolbar("ReStudioElasticIndex", actions, table),
+                           WrapRow.paging(grid.search, order, listOf(previous, pageLabel, next, pageSize)))
     val queryRow = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
       border = JBUI.Borders.empty(0, 6, 4, 6)
       add(JBLabel(DataBundle.message("elastic.editor.query")), BorderLayout.WEST)

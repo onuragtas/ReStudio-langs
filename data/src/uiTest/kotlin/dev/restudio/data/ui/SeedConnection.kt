@@ -61,14 +61,15 @@ data class SeedConnection(
   }
 }
 
-/** A SQLite file with the table `orders` and three rows. The test reads the file to check the writes of the IDE. */
-class ShopDatabase(dir: Path) {
+/** A SQLite file with the table `orders` and three rows. More [rows] can follow. The test reads the file to check the writes of the IDE. */
+class ShopDatabase(dir: Path, rows: Int = 3) {
   val file: Path = dir.resolve("shop.db")
 
   init {
     sql { statement ->
       statement.executeUpdate("CREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT NOT NULL DEFAULT 'new', total REAL)")
       statement.executeUpdate("INSERT INTO orders (customer, total) VALUES ('ada', 10.5), ('bob', 20), ('cem', 30.25)")
+      for (i in 4..rows) statement.executeUpdate("INSERT INTO orders (customer, total) VALUES ('customer $i', $i)")
     }
   }
 
@@ -81,6 +82,11 @@ class ShopDatabase(dir: Path) {
       buildList { while (rows.next()) add(rows.getString(1)) }
     }
   }
+
+  /** The first cell of the first row of [query]. */
+  fun value(query: String): String? = sql { statement -> statement.executeQuery(query).use { it.next(); it.getString(1) } }
+
+  fun execute(text: String) = sql { it.executeUpdate(text) }
 
   private fun <T> sql(block: (java.sql.Statement) -> T): T =
     DriverManager.getConnection("jdbc:sqlite:$file").use { connection -> connection.createStatement().use(block) }

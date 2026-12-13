@@ -32,7 +32,6 @@ import java.awt.CardLayout
 import java.awt.FlowLayout
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
-import java.awt.GridLayout
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JComponent
 import javax.swing.JPanel
@@ -100,19 +99,8 @@ class MongoCollectionEditor(project: Project, file: SourceFile) : SourceEditor(p
     actions += action("mongo.builder.action", AllIcons.General.Filter) { openBuilder() }
     actions += valuePanelToggle()
     val bar = toolbar("ReStudioMongoCollection", actions, table)
-    val paging = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
-      add(JBLabel(DataBundle.message("mongo.editor.view")))
-      add(viewBox)
-      add(grid.search)
-      add(previous)
-      add(pageLabel)
-      add(next)
-      add(pageSize)
-    }
-    val firstRow = JPanel(BorderLayout()).apply {
-      add(bar, BorderLayout.WEST)
-      add(paging, BorderLayout.EAST)
-    }
+    val view = listOf(JBLabel(DataBundle.message("mongo.editor.view")), viewBox)
+    val firstRow = WrapRow(bar, WrapRow.paging(grid.search, view, listOf(previous, pageLabel, next, pageSize)))
     val filters = JPanel(GridBagLayout()).apply {
       border = JBUI.Borders.empty(0, 6, 4, 6)
       val c = GridBagConstraints().apply { fill = GridBagConstraints.HORIZONTAL; insets = JBUI.insetsRight(6) }
@@ -124,7 +112,8 @@ class MongoCollectionEditor(project: Project, file: SourceFile) : SourceEditor(p
       add(projection, c.apply { gridx = 5; weightx = 0.2; insets = JBUI.emptyInsets() })
     }
     val north = JPanel(BorderLayout()).apply {
-      add(JPanel(GridLayout(2, 1)).apply { add(firstRow); add(filters) }, BorderLayout.NORTH)
+      add(firstRow, BorderLayout.NORTH)
+      add(filters, BorderLayout.CENTER)
       add(errorBanner, BorderLayout.SOUTH)
       border = JBUI.Borders.customLineBottom(JBUI.CurrentTheme.ToolWindow.borderColor())
     }

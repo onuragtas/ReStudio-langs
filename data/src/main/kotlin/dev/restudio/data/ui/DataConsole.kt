@@ -233,13 +233,10 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
     resultActions.addAll(CopyAction(), ExportAction(), Separator.getInstance(), ValuePanelAction(), dev.restudio.data.ai.AiActions.ExplainError(this))
     val resultToolbar = ActionManager.getInstance().createActionToolbar("ReStudioDataResult", resultActions, true)
     resultToolbar.targetComponent = tabs
-    val header = JPanel(BorderLayout()).apply {
-      add(status, BorderLayout.CENTER)
-      add(JPanel(BorderLayout()).apply {
-        add(searchHolder, BorderLayout.WEST)
-        add(resultToolbar.component, BorderLayout.EAST)
-      }, BorderLayout.EAST)
-    }
+    val header = WrapRow(status, JPanel(BorderLayout()).apply {
+      add(searchHolder, BorderLayout.WEST)
+      add(resultToolbar.component, BorderLayout.CENTER)
+    })
     addTab()
     tabs.addChangeListener {
       if (results.isEmpty()) return@addChangeListener

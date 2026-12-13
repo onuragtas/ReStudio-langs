@@ -1,6 +1,7 @@
 package dev.restudio.data.ui
 
 import com.intellij.driver.client.Driver
+import com.intellij.driver.sdk.ui.ui
 import com.intellij.ide.starter.di.di
 import com.intellij.ide.starter.driver.engine.runIdeWithDriver
 import com.intellij.ide.starter.ide.installer.ExistingIdeInstaller
@@ -77,6 +78,9 @@ object UiTestIde {
       }
       catch (e: Throwable) {
         runCatching { takeScreenshot(screenshotDir.resolve(testName).createDirectories().toString()) }
+          .onFailure(e::addSuppressed)
+        // This picture does not need the screen recording permission of macOS.
+        runCatching { ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), screenshotDir.resolve(testName).resolve("window.png")) }
           .onFailure(e::addSuppressed)
         throw e
       }

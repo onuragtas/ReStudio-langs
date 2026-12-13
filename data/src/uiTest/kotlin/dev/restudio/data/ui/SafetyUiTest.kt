@@ -23,7 +23,7 @@ class SafetyUiTest {
       waitRows(table, 3)
       ui.x("//div[@class='EditorsSplitters']//div[@class='JBLabel' and @visible_text='PROD · shop']").shouldBeVisible()
 
-      ideFrame { action("Add Row").click() }
+      addRow(table)
       waitRows(table, 4)
       ideFrame { action("Submit Changes").click() }
       ui.dialog(title = "Protected Connection") { pressButton("No") }

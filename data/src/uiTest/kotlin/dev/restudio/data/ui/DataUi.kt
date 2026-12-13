@@ -1,6 +1,7 @@
 package dev.restudio.data.ui
 
 import com.intellij.driver.client.Driver
+import com.intellij.driver.sdk.closeToolWindow
 import com.intellij.driver.sdk.openToolWindow
 import com.intellij.driver.sdk.ui.Finder
 import com.intellij.driver.sdk.ui.components.UiComponent
@@ -124,4 +125,42 @@ fun Finder.toggleOn(text: String) {
 interface SwingActionButton {
   fun isSelected(): Boolean
   fun click()
+}
+
+/** The area of the open editors, with their tabs. */
+fun Finder.editors(): UiComponent = x("//div[@class='EditorsSplitters']")
+
+/** A component of the open editor. [condition] is an XPath condition. */
+fun Finder.inEditor(condition: String): UiComponent = x("//div[@class='EditorsSplitters']//div[$condition]")
+
+/** The label of the open editor that contains [text]. */
+fun Finder.label(text: String): UiComponent = inEditor("@class='JBLabel' and contains(@visible_text, '$text')")
+
+/** The ORDER BY box of the open data editor. */
+fun Finder.orderByField(): UiComponent =
+  x("//div[@class='EditorsSplitters']//div[@class='JBLabel' and @visible_text='ORDER BY']/following-sibling::div[@class='JBTextField'][1]")
+
+/** Hides the "Databases" tool window. */
+fun Driver.hideDatabases() = closeToolWindow("Databases")
+
+/** The tab of an editor. Its color shows if the window has the focus. */
+fun Finder.editorTab(name: String): UiComponent = inEditor("@class='EditorTabLabel' and contains(@accessiblename, '$name')")
+
+/** Adds a row to the data editor. A click can get lost while the editor builds its toolbar, so this tries again. */
+fun Driver.addRow(table: JTableUiComponent) {
+  val rows = table.rowCount()
+  waitFor("The table has a new row", 30.seconds, interval = 5.seconds) {
+    if (table.rowCount() == rows) ui.action("Add Row").click()
+    Thread.sleep(1000)
+    table.rowCount() == rows + 1
+  }
+}
+
+/** Opens the dialog of a new connection. The tool window can drop a click while it loads, so this tries again. */
+fun Driver.openConnectionDialog() {
+  waitFor("The connection dialog opens", 60.seconds, interval = 3.seconds) {
+    if (ui.xx("//div[@title='New Connection']").list().isEmpty()) ui.action("New Connection…").click()
+    Thread.sleep(1000)
+    ui.xx("//div[@title='New Connection']").list().isNotEmpty()
+  }
 }
