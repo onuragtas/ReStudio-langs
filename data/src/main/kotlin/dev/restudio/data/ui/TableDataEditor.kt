@@ -131,6 +131,7 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
           offset = 0
           load()
         }
+      override val loadedOrderBy: String get() = loadedOrder
     }
 
     override fun reload() = load()
@@ -248,6 +249,8 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
     if (whereText != loadedWhere || orderText != loadedOrder) offset = 0
     loadedWhere = whereText
     loadedOrder = orderText
+    // The arrows of the column header show the order of the loaded rows.
+    table.tableHeader?.repaint()
     val start = System.nanoTime()
     status.foreground = JBColor.GRAY
     status.text = DataBundle.message("data.editor.loading")

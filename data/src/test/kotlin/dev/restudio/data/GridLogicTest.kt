@@ -19,6 +19,7 @@ import dev.restudio.data.grid.GridImport
 import dev.restudio.data.grid.GridSql
 import dev.restudio.data.grid.ImageValues
 import dev.restudio.data.grid.SqlFilters
+import dev.restudio.data.grid.SqlOrder
 import dev.restudio.data.ui.ResultTableModel
 import java.io.ByteArrayInputStream
 import java.util.zip.ZipInputStream
@@ -228,5 +229,18 @@ class GridLogicTest : BasePlatformTestCase() {
     assertEquals(3, ImageValues.image(java.util.Base64.getEncoder().encodeToString(png))!!.width)
     assertNull(ImageValues.image("hello world"))
     assertNull(ImageValues.image("\\x00112233"))
+  }
+
+  fun `test the sort direction of a column in the ORDER BY text`() {
+    assertEquals(true, SqlOrder.direction("\"note\"", "note", ansi))
+    assertEquals(false, SqlOrder.direction("\"note\" DESC", "note", ansi))
+    assertEquals(true, SqlOrder.direction("NOTE asc", "note", ansi))
+    assertEquals(false, SqlOrder.direction("id, `note` desc nulls last", "note", mysql))
+    assertEquals(true, SqlOrder.direction("id, `note` desc", "id", mysql))
+    assertNull(SqlOrder.direction("\"notes\" DESC", "note", ansi))
+    assertNull(SqlOrder.direction("", "note", ansi))
+    assertNull(SqlOrder.direction("lower(note)", "note", null))
+    assertEquals(false, SqlOrder.direction("\"a,\"\"b\" DESC", "a,\"b", ansi))
+    assertEquals(listOf("coalesce(a, b) DESC", "'x,y'", "c"), SqlOrder.terms("coalesce(a, b) DESC, 'x,y', c"))
   }
 }

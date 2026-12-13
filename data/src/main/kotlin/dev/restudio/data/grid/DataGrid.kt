@@ -45,9 +45,12 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.util.UUID
 import javax.swing.RowFilter
+import javax.swing.JLabel
+import javax.swing.SwingConstants
 import javax.swing.SwingUtilities
 import javax.swing.event.DocumentEvent
 import javax.swing.event.TableModelEvent
+import javax.swing.table.TableCellRenderer
 import javax.swing.table.TableColumn
 import javax.swing.table.TableRowSorter
 
@@ -81,6 +84,9 @@ class DataGrid(
   interface ServerFilter {
     var where: String
     var orderBy: String
+
+    /** The ORDER BY text of the shown rows. It can differ from [orderBy] while the user types. */
+    val loadedOrderBy: String get() = orderBy
   }
 
   val history = GridHistory(model)
@@ -128,6 +134,11 @@ class DataGrid(
     override fun isSortable(column: Int) = host.serverFilter == null
     override fun getComparator(column: Int): Comparator<*> = CELL_ORDER
     override fun useToString(column: Int) = false
+
+    // A click cycles the order of the column: ascending, descending, none.
+    override fun toggleSortOrder(column: Int) {
+      if (sortDirection(column) == false) sortKeys = emptyList() else super.toggleSortOrder(column)
+    }
   }
 
   // The result.
@@ -340,6 +351,7 @@ class DataGrid(
         false -> "$name DESC"
         null -> ""
       }
+      table.tableHeader?.repaint()
       return
     }
     sorter.sortKeys = when (ascending) {
@@ -348,22 +360,52 @@ class DataGrid(
     }
   }
 
+  /**
+   * The order of the model [column]: true for ascending, false for descending, null for no order. The data editor
+   * reads its ORDER BY box, and the console reads the sort of the shown rows.
+   */
+  fun sortDirection(column: Int): Boolean? {
+    val server = host.serverFilter
+    if (server != null) return SqlOrder.direction(server.loadedOrderBy, model.getColumnName(column), style)
+    // As the platform header, only the first sort key shows.
+    val key = sorter.sortKeys.firstOrNull()?.takeIf { it.column == column } ?: return null
+    return when (key.sortOrder) {
+      javax.swing.SortOrder.ASCENDING -> true
+      javax.swing.SortOrder.DESCENDING -> false
+      else -> null
+    }
+  }
+
   private fun installHeader() {
     val header = table.tableHeader
+    // The header shows an arrow at the sorted columns. The data editor sorts in the database, so the row sorter
+    // has no sort keys there, and the arrow comes from the ORDER BY box.
+    val headerRenderer = header.defaultRenderer
+    header.defaultRenderer = TableCellRenderer { owner, value, selected, focused, row, view ->
+      val component = headerRenderer.getTableCellRendererComponent(owner, value, selected, focused, row, view)
+      if (component is JLabel && view >= 0) {
+        component.icon = when (sortDirection(owner.convertColumnIndexToModel(view))) {
+          true -> AllIcons.General.ArrowUp
+          false -> AllIcons.General.ArrowDown
+          null -> null
+        }
+        component.horizontalTextPosition = SwingConstants.LEADING
+      }
+      component
+    }
     var menuColumn = -1
     header.addMouseListener(object : MouseAdapter() {
       override fun mouseClicked(e: MouseEvent) {
-        val server = host.serverFilter ?: return
+        if (host.serverFilter == null) return
         if (!SwingUtilities.isLeftMouseButton(e) || e.clickCount != 1) return
         val view = header.columnAtPoint(e.point).takeIf { it >= 0 } ?: return
         val column = table.convertColumnIndexToModel(view)
-        val style = style ?: return
-        val name = style.name(model.getColumnName(column))
+        if (style == null) return
         // A click cycles the order of the column: ascending, descending, none.
-        sortBy(column, when (server.orderBy.trim()) {
-          name -> false
-          "$name DESC" -> null
-          else -> true
+        sortBy(column, when (sortDirection(column)) {
+          true -> false
+          false -> null
+          null -> true
         })
       }
 
