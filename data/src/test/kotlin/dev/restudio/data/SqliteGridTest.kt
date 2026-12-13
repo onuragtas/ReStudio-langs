@@ -429,7 +429,9 @@ class SqliteGridTest : BasePlatformTestCase() {
   private fun headerIcon(grid: DataGrid, column: Int): javax.swing.Icon? {
     val view = grid.table.convertColumnIndexToView(column)
     val header = grid.table.tableHeader
-    val label = header.defaultRenderer.getTableCellRendererComponent(grid.table, grid.table.getColumnName(view), false, false, -1, view)
-    return (label as javax.swing.JLabel).icon
+    // The header shows the column icon, the filter mark and the order mark.
+    val cell = header.defaultRenderer.getTableCellRendererComponent(grid.table, grid.table.getColumnName(view), false, false, -1, view)
+    assertEquals(2, (cell as javax.swing.JPanel).componentCount)
+    return grid.sortMark(column)
   }
 }

@@ -2,6 +2,7 @@ package dev.restudio.data
 
 import dev.restudio.data.api.DataSession
 import dev.restudio.data.api.NodeKind
+import dev.restudio.data.schema.SchemaObjects
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.api.RowEdit
 import junit.framework.TestCase.assertEquals
@@ -43,8 +44,8 @@ object SqlScenario {
     var nodes = session.children(null)
     for (name in d.tablesFolder) nodes = session.children(nodes.single { it.name == name })
     val table = nodes.single { it.name == TABLE }
-    assertEquals(listOf("id", "select", "Fiyat", "when"), session.children(table).map { it.name })
-    assertEquals(NodeKind.KEY, session.children(table).first().kind)
+    assertEquals(listOf("id", "select", "Fiyat", "when"), SchemaObjects.columns(session, table).map { it.name })
+    assertEquals(NodeKind.KEY, SchemaObjects.columns(session, table).first().kind)
 
     // The preview keeps every character and the NULL values.
     val preview = session.previewQuery(table)!!

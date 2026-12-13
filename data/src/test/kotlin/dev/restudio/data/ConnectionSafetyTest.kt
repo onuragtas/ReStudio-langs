@@ -135,9 +135,9 @@ class ConnectionSafetyTest : BasePlatformTestCase() {
   }
 
   fun `test the filter text keeps the connections with found objects or a matching name`() {
-    val shop = ConnectionConfig().apply { name = "Shop" }
-    val cache = ConnectionConfig().apply { name = "cache"; group = "Prod" }
-    val other = ConnectionConfig().apply { name = "other" }
+    val shop = ConnectionConfig().apply { id = "1"; name = "Shop" }
+    val cache = ConnectionConfig().apply { id = "2"; name = "cache"; group = "Prod" }
+    val other = ConnectionConfig().apply { id = "3"; name = "other" }
     val item = dev.restudio.data.search.IndexedObject(DataNode(NodeKind.TABLE, "orders"), emptyList())
     val result = TreeFilter.filtered("prod", listOf(shop, cache, other), mapOf(shop.id to listOf(item)))
     assertEquals(listOf("Shop", "cache"), result.map { it.config.name })

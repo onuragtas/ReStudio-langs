@@ -377,6 +377,13 @@ class DataGrid(
     }
   }
 
+  /** The arrow of the header of the model [column] for its order, or null when the column has no order. */
+  internal fun sortMark(column: Int): javax.swing.Icon? = when (sortDirection(column)) {
+    true -> AllIcons.General.ArrowUp
+    false -> AllIcons.General.ArrowDown
+    null -> null
+  }
+
   private fun installHeader() {
     val header = table.tableHeader
     // The header shows an arrow at the sorted columns. The data editor sorts in the database, so the row sorter
@@ -392,11 +399,7 @@ class DataGrid(
       val name = model.getColumnName(column)
       component.icon = if (name in model.table?.editTarget?.keyColumns.orEmpty()) AllIcons.Nodes.Padlock else AllIcons.Nodes.DataColumn
       component.horizontalTextPosition = SwingConstants.TRAILING
-      val sort = when (sortDirection(column)) {
-        true -> AllIcons.General.ArrowUp
-        false -> AllIcons.General.ArrowDown
-        null -> IconLoader.getDisabledIcon(AllIcons.ObjectBrowser.Sorted)
-      }
+      val sort = sortMark(column) ?: IconLoader.getDisabledIcon(AllIcons.ObjectBrowser.Sorted)
       val filter = if (name in valueFilters) AllIcons.General.Filter else IconLoader.getDisabledIcon(AllIcons.General.Filter)
       marks.icon = com.intellij.ui.RowIcon(filter, sort)
       cell.removeAll()

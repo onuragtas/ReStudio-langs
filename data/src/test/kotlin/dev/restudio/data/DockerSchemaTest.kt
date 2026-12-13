@@ -85,7 +85,7 @@ class DockerSchemaTest : BasePlatformTestCase() {
     assertTrue(ddl.ddl(extension), ddl.ddl(extension).startsWith("CREATE EXTENSION IF NOT EXISTS \"pg_trgm\""))
     assertEquals("DROP EXTENSION \"pg_trgm\"", ddl.dropSql(extension))
     val events = session.children(folders.single { it.name == "tables" }).single { it.name == "events" }
-    val partitions = session.children(session.children(events).single { it.kind == NodeKind.FOLDER })
+    val partitions = session.children(session.children(events).single { it.name == "partitions" })
     assertEquals(listOf("events_2026"), partitions.map { it.name })
     assertEquals(NodeKind.TABLE, partitions.single().kind)
     assertTrue(partitions.single().detail.orEmpty(), partitions.single().detail.orEmpty().startsWith("FOR VALUES FROM ('2026-01-01')"))
