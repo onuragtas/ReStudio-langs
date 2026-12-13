@@ -149,6 +149,16 @@ jobs:
         shell: bash
         run: xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24' ./gradlew :data:uiTest --no-build-cache -Prestudio.data.docker=true -Prestudio.uiTest.idePath="$RESTUDIO_IDE"
 
+      - name: Show the UI of the failed UI tests
+        if: failure()
+        shell: bash
+        run: |
+          for f in $(find data/build/ui-test/out -path '*ui-hierarchy*' -name '*.html' 2>/dev/null); do
+            echo "::group::$f"
+            grep -o '<div[^>]*\(title\|accessiblename\)="[^"]*"[^>]*>' "$f" | grep -o 'class="[^"]*"\|title="[^"]*"\|accessiblename="[^"]*"' | paste -sd ' ' | fold -w 400 | head -80
+            echo "::endgroup::"
+          done
+
       - name: Keep the UI test output
         if: always()
         uses: actions/upload-artifact@v5
@@ -157,3 +167,4 @@ jobs:
           path: |
             data/build/reports/tests/uiTest/
             data/build/ui-test/screenshots/
+            data/build/ui-test/out/ide-tests/tests/**/log/

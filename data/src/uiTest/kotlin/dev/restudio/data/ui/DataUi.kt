@@ -20,7 +20,10 @@ import kotlin.time.Duration.Companion.seconds
 /** Waits for the project and opens the "Databases" tool window. */
 fun Driver.openDatabases(): JTreeUiComponent {
   waitForProjectOpen(3.minutes)
-  openToolWindow("Databases")
+  // On a slow computer the tool window is registered some time after the project opens. Until then the lookup fails.
+  waitFor("The Databases tool window opens", 2.minutes, interval = 3.seconds) {
+    runCatching { openToolWindow("Databases") }.isSuccess
+  }
   return databasesTree()
 }
 
