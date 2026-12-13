@@ -6,6 +6,7 @@ import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
+import com.intellij.ui.ScreenUtil
 import com.intellij.ui.components.JBPasswordField
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextField
@@ -192,7 +193,7 @@ class ConnectionDialog(
           })
       }.rowComment(DataBundle.message("dialog.ai.access.comment"))
     }.apply {
-      expanded = config.connectionType != ConnectionType.NONE || config.color.isNotBlank() || config.group.isNotBlank()
+      expanded = config.hasEnvironment
       addExpandedListener { SwingUtilities.invokeLater(::fitHeight) }
     }
     row(DataBundle.message("dialog.query.timeout")) {
@@ -253,9 +254,12 @@ class ConnectionDialog(
       validate()
     }
     // The window stays on the screen. The form scrolls when it is higher.
-    val screen = com.intellij.ui.ScreenUtil.getScreenRectangle(window)
-    val maxHeight = screen.height * 9 / 10
-    if (window.height > maxHeight) setSize(window.width, maxHeight)
+    val screen = ScreenUtil.getScreenRectangle(window)
+    val bounds = window.bounds
+    bounds.height = minOf(bounds.height, screen.height * 9 / 10)
+    // The window grows down, so a window near the bottom of the screen moves up.
+    ScreenUtil.moveToFit(bounds, screen, null)
+    if (bounds != window.bounds) window.bounds = bounds
   }
 
   /** The button is next to OK, so it stays visible when the fields of a type make the form longer. */

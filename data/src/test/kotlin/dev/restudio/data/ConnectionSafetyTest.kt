@@ -127,4 +127,13 @@ class ConnectionSafetyTest : BasePlatformTestCase() {
     assertEquals("user:*", filter.pattern("r1"))
     assertEquals("", filter.pattern("r2"))
   }
+
+  fun `test the dialog opens the Environment section only for a value that is not the default`() {
+    assertFalse(ConnectionConfig().hasEnvironment)
+    val changes = listOf<ConnectionConfig.() -> Unit>(
+      { connectionType = ConnectionType.PROD }, { color = "#FF0000" }, { group = "Prod" }, { confirmWrites = true }, { readOnly = true },
+      { aiAccess = dev.restudio.data.ai.AiAccess.SAMPLE_ROWS },
+    )
+    changes.forEachIndexed { i, change -> assertTrue("change $i", ConnectionConfig().apply(change).hasEnvironment) }
+  }
 }

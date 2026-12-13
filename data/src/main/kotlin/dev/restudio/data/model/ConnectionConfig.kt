@@ -119,6 +119,11 @@ class ConnectionConfig {
   /** What the AI can see of the connection. */
   var aiAccess: dev.restudio.data.ai.AiAccess = dev.restudio.data.ai.AiAccess.DEFAULT
 
+  /** True when an option of the Environment section has a value that is not the default, so the dialog opens the section. */
+  val hasEnvironment: Boolean
+    get() = connectionType != ConnectionType.NONE || color.isNotBlank() || group.isNotBlank() || confirmWrites || readOnly ||
+            aiAccess != dev.restudio.data.ai.AiAccess.DEFAULT
+
   /** The number of rows of each table that the AI sees with [dev.restudio.data.ai.AiAccess.SAMPLE_ROWS]. */
   var aiSampleRows: Int = 5
 

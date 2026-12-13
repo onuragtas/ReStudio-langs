@@ -1,6 +1,7 @@
 package dev.restudio.data.ui
 
 import com.intellij.driver.client.Driver
+import com.intellij.driver.client.Remote
 import com.intellij.driver.model.OnDispatcher
 import com.intellij.driver.sdk.closeToolWindow
 import com.intellij.driver.sdk.ui.components.UiComponent
@@ -8,8 +9,16 @@ import com.intellij.driver.sdk.ui.components.elements.comboBox
 import com.intellij.driver.sdk.ui.components.elements.dialog
 import com.intellij.driver.sdk.ui.remote.Window
 import com.intellij.driver.sdk.ui.ui
+import com.intellij.driver.sdk.waitFor
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import java.awt.Rectangle
+import kotlin.time.Duration.Companion.seconds
+
+@Remote("com.intellij.ui.ScreenUtil")
+interface Screens {
+  fun getMainScreenBounds(): Rectangle
+}
 
 /** The layout of the main screens: the parts in an 800 px wide window, and the comparison with the reference pictures. */
 class LayoutUiTest {
@@ -57,6 +66,21 @@ class LayoutUiTest {
         resize(760, 800)
         ScreenReference.check("connection-dialog", x("//div[@class='DialogRootPane']"),
                               listOf(x("//div[@class='JBTextField' and @accessiblename='Name:']"), x("//div[@class='JButton' and @visible_text='OK']")))
+
+        // The Environment section opens and closes. The window grows, and it stays on the screen.
+        val screen = driver.utility(Screens::class).getMainScreenBounds()
+        fun environment() = x("//div[@class='JBLabel' and contains(@accessiblename, 'Environment')]")
+        fun readOnly() = xx("//div[@class='JBCheckBox' and contains(@accessiblename, 'Read-only')]").list()
+        check(readOnly().isEmpty()) { "The Environment section is open in a new connection" }
+        driver.withContext(OnDispatcher.EDT) { driver.cast(component, Window::class).setBounds(40, screen.y + screen.height - 700, 760, 700) }
+        environment().click()
+        waitFor("The Environment section is open", 15.seconds) { readOnly().isNotEmpty() }
+        waitFor("The dialog is on the screen", 15.seconds, getter = { screenBounds }, checker = { it.height > 700 && screen.contains(it) })
+        checkVisible(dialogButtons())
+        ScreenReference.paint(x("//div[@class='DialogRootPane']"), UiTestIde.screenshotDir.resolve("connection-dialog-environment.png"))
+        environment().click()
+        waitFor("The Environment section is closed", 15.seconds) { readOnly().isEmpty() }
+
         // A low window cuts the form, and the buttons stay.
         resize(760, 350)
         checkVisible(dialogButtons())
