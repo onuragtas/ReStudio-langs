@@ -344,7 +344,8 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
   private fun select(node: DefaultMutableTreeNode) {
     val path = TreePath(node.path)
     tree.selectionPath = path
-    tree.scrollPathToVisible(path)
+    // The tree does not scroll to the right for a long detail, because that hides the arrows and the names.
+    TreeUtil.scrollToVisible(tree, path, false)
   }
 
   /** True when the tree shows the rows below the connection [connectionId]. */
