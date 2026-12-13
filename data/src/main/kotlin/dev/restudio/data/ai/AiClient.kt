@@ -18,6 +18,8 @@ data class AiEndpoint(
   val model: String,
   val apiKey: String?,
   val maxTokens: Int,
+  /** The program of [AiProvider.CLAUDE_CODE], or the full command of [AiProvider.COMMAND]. */
+  val command: String = "",
 )
 
 /** An error of the AI service. The message comes from the service; it never contains the API key. */
@@ -27,7 +29,7 @@ class AiException(message: String) : IOException(message)
  * Sends a request to the AI service and streams the answer. It uses the JDK HTTP client and server-sent events.
  *
  * The Anthropic provider calls the Messages API. The OpenAI-compatible provider calls `chat/completions`, so local
- * models in Ollama or LM Studio work.
+ * models in Ollama or LM Studio work. The command-line providers do not use HTTP: [AiCommand] runs them.
  */
 class AiClient(private val endpoint: AiEndpoint, private val http: HttpClient = defaultHttp) {
   /**
@@ -36,6 +38,7 @@ class AiClient(private val endpoint: AiEndpoint, private val http: HttpClient = 
    */
   fun complete(request: AiRequest, cancelled: () -> Boolean = { false }, onText: (String) -> Unit = {}): String {
     require(endpoint.provider != AiProvider.OFF) { "The AI is off" }
+    if (endpoint.provider.isCommand) return AiCommand(endpoint).complete(request, cancelled, onText)
     val http = httpRequest(request)
     val response = try {
       this.http.send(http, HttpResponse.BodyHandlers.ofLines())
@@ -161,7 +164,11 @@ class AiClient(private val endpoint: AiEndpoint, private val http: HttpClient = 
 
     /** The client of the IDE settings. It reads the API key from the password safe, so do not call it on the EDT. */
     fun fromSettings(): AiClient = AiClient(
-      AiEndpoint(AiSettings.provider, AiSettings.effectiveBaseUrl, AiSettings.effectiveModel, AiSecrets.apiKey, AiSettings.maxTokens.coerceAtLeast(256)),
+      AiEndpoint(
+        AiSettings.provider, AiSettings.effectiveBaseUrl, AiSettings.effectiveModel,
+        if (AiSettings.provider.isCommand) null else AiSecrets.apiKey,
+        AiSettings.maxTokens.coerceAtLeast(256), AiSettings.command,
+      ),
     )
 
     /** The message of an HTTP error, from the JSON error of the service when it has one. */

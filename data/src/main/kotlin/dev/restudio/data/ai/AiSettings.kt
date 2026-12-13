@@ -13,7 +13,16 @@ enum class AiProvider(val defaultBaseUrl: String, val defaultModel: String) {
   ANTHROPIC("https://api.anthropic.com", "claude-opus-5-5"),
 
   /** A server with the OpenAI chat completions API, for example Ollama or LM Studio on this computer. */
-  OPENAI_COMPATIBLE("http://localhost:11434/v1", "llama3.1");
+  OPENAI_COMPATIBLE("http://localhost:11434/v1", "llama3.1"),
+
+  /** The Claude Code program on this computer, with the login of the user. It needs no API key. */
+  CLAUDE_CODE("", ""),
+
+  /** A command of the user that reads the prompt from its input and writes the answer to its output. */
+  COMMAND("", "");
+
+  /** True when the provider runs a program and does not call a service. */
+  val isCommand: Boolean get() = this == CLAUDE_CODE || this == COMMAND
 }
 
 /**
@@ -38,6 +47,11 @@ object AiSettings {
   var model: String
     get() = properties.getValue(PREFIX + "model").orEmpty()
     set(value) = properties.setValue(PREFIX + "model", value.trim(), "")
+
+  /** The program of [AiProvider.CLAUDE_CODE] (empty means `claude`), or the command of [AiProvider.COMMAND]. */
+  var command: String
+    get() = properties.getValue(PREFIX + "command").orEmpty()
+    set(value) = properties.setValue(PREFIX + "command", value.trim(), "")
 
   var maxTokens: Int
     get() = properties.getInt(PREFIX + "maxTokens", DEFAULT_MAX_TOKENS)

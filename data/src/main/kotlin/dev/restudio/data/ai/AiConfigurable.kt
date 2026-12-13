@@ -16,6 +16,7 @@ import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.dsl.builder.selected
 import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
+import com.intellij.ui.layout.selectedValueMatches
 import com.intellij.util.ui.JBFont
 import dev.restudio.data.DataBundle
 import dev.restudio.data.ai.mcp.McpServer
@@ -41,23 +42,28 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
   override fun createPanel(): DialogPanel {
     loadSecrets()
     return panel {
+      lateinit var provider: com.intellij.ui.dsl.builder.Cell<com.intellij.openapi.ui.ComboBox<AiProvider>>
       row(DataBundle.message("ai.settings.provider")) {
-        comboBox(AiProvider.entries, textListCellRenderer("") { it: AiProvider -> DataBundle.message("ai.provider." + it.name.lowercase()) })
+        provider = comboBox(AiProvider.entries, textListCellRenderer("") { it: AiProvider -> DataBundle.message("ai.provider." + it.name.lowercase()) })
           .bindItem({ AiSettings.provider }, { AiSettings.provider = it ?: AiProvider.OFF })
           .comment(DataBundle.message("ai.settings.provider.comment"))
       }
+      val service = provider.component.selectedValueMatches { it?.isCommand != true }
+      row(DataBundle.message("ai.settings.command")) {
+        textField().bindText(AiSettings::command).align(AlignX.FILL).comment(DataBundle.message("ai.settings.command.comment"))
+      }.visibleIf(provider.component.selectedValueMatches { it?.isCommand == true })
       row(DataBundle.message("ai.settings.base.url")) {
         textField().bindText(AiSettings::baseUrl).align(AlignX.FILL).comment(DataBundle.message("ai.settings.base.url.comment"))
-      }
+      }.visibleIf(service)
       row(DataBundle.message("ai.settings.model")) {
         textField().bindText(AiSettings::model).columns(30).comment(DataBundle.message("ai.settings.model.comment", AiProvider.ANTHROPIC.defaultModel))
-      }
+      }.visibleIf(provider.component.selectedValueMatches { it != AiProvider.COMMAND })
       row(DataBundle.message("ai.settings.key")) {
         cell(keyField).align(AlignX.FILL).comment(DataBundle.message("ai.settings.key.comment"))
-      }
+      }.visibleIf(service)
       row(DataBundle.message("ai.settings.max.tokens")) {
         intTextField(256..128_000).bindIntText(AiSettings::maxTokens).columns(8)
-      }
+      }.visibleIf(service)
       group(DataBundle.message("ai.settings.mcp")) {
         lateinit var enabled: com.intellij.ui.dsl.builder.Cell<javax.swing.JCheckBox>
         row {
