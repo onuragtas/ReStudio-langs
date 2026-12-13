@@ -1,5 +1,6 @@
 package dev.restudio.data.mongo
 
+import com.intellij.openapi.application.PathManager
 import dev.restudio.data.DataBundle
 import org.bson.BsonArray
 import org.bson.BsonDocument
@@ -75,8 +76,8 @@ class LegacyMongoClient private constructor(private val bridge: Any) : AutoClose
     /** The folder `lib/mongo-legacy` next to the jar of the plugin, or the folder of the system property. */
     fun libraryDirectory(): Path? {
       System.getProperty(DIRECTORY_PROPERTY)?.let { return Path.of(it) }
-      val location = LegacyMongoClient::class.java.protectionDomain?.codeSource?.location ?: return null
-      return runCatching { Path.of(location.toURI()).parent?.resolve("mongo-legacy") }.getOrNull()
+      // The plugin class loader of the IDE gives no code source, so the path comes from the class file.
+      return PathManager.getJarForClass(LegacyMongoClient::class.java)?.parent?.resolve("mongo-legacy")
     }
 
     fun open(settings: Settings): LegacyMongoClient {

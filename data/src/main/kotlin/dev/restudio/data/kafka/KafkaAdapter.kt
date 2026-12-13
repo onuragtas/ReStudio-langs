@@ -48,7 +48,7 @@ import javax.net.ssl.SSLEngine
 class KafkaAdapter : DataAdapter {
   override fun connect(config: ConnectionConfig, password: String?): DataSession {
     val properties = properties(config, password)
-    val admin = Admin.create(properties)
+    val admin = KafkaClassLoader.use { Admin.create(properties) }
     try {
       admin.describeCluster().clusterId().get(TIMEOUT_SECONDS, TimeUnit.SECONDS)
     }
@@ -230,7 +230,7 @@ class KafkaSession(internal val admin: Admin, internal val properties: Propertie
       put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false)
       put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, MAX_ROWS)
     }
-    KafkaConsumer<ByteArray, ByteArray>(consumerProperties).use { consumer ->
+    KafkaClassLoader.use { KafkaConsumer<ByteArray, ByteArray>(consumerProperties) }.use { consumer ->
       val all = consumer.partitionsFor(topic, Duration.ofSeconds(TIMEOUT)).map { TopicPartition(topic, it.partition()) }
       require(all.isNotEmpty()) { DataBundle.message("kafka.error.topic", topic) }
       val partitions = command.option("partition")?.toInt()?.let { p -> all.filter { it.partition() == p } } ?: all
@@ -281,12 +281,12 @@ class KafkaSession(internal val admin: Admin, internal val properties: Propertie
     return QueryResult.Message(DataBundle.message("kafka.sent", metadata.partition(), metadata.offset()), millis)
   }
 
-  internal fun producer(): KafkaProducer<ByteArray, ByteArray> = producer ?: KafkaProducer<ByteArray, ByteArray>(Properties().apply {
+  internal fun producer(): KafkaProducer<ByteArray, ByteArray> = producer ?: Properties().apply {
     putAll(properties)
     put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer::class.java)
     put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer::class.java)
     put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 30_000)
-  }).also { producer = it }
+  }.let { settings -> KafkaClassLoader.use { KafkaProducer<ByteArray, ByteArray>(settings) } }.also { producer = it }
 
   /** UTF-8 text, or `0x…` hex for binary data. */
   internal fun text(bytes: ByteArray): String = try {

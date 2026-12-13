@@ -8,7 +8,7 @@ They use IDE Starter and UI Driver (`TestFrameworkType.Starter`).
 ```
 export JAVA_HOME=/opt/homebrew/opt/openjdk@25
 ./gradlew :data:uiTest --no-build-cache
-./gradlew :data:uiTest --no-build-cache -Prestudio.data.docker=true   # also the Redis test
+./gradlew :data:uiTest --no-build-cache -Prestudio.data.docker=true   # also the Docker tests
 ./gradlew :data:uiTest --no-build-cache --tests 'dev.restudio.data.ui.TableUiTest'
 ```
 
@@ -45,3 +45,4 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@25
 | `SafetyUiTest` | A PROD connection shows the banner. A write asks for confirmation; "No" keeps the data. |
 | `SchemaUiTest` | New Table dialog creates a table. Show DDL opens the DDL. |
 | `RedisUiTest` | Docker only. The key editor of a hash: add a field, set the TTL. |
+| `SourcesUiTest` | Docker only. Kafka shows its topics, and the legacy MongoDB driver opens a collection of MongoDB 3.6. |

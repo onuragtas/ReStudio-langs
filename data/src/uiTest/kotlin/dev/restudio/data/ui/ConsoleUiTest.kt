@@ -17,11 +17,13 @@ class ConsoleUiTest {
     UiTestIde.run("consoleRunsQueriesIntoTabs", project, listOf(shop)) {
       val tree = openDatabases()
       tree.open("shop")
-      tree.clickPath("shop", fullMatch = false)
       val consoleXpath = "//div[@class='EditorsSplitters']//div[@class='EditorComponentImpl']"
-      // The toolbar updates after the selection, so the first click can find the action off.
+      // The tree can drop the first click while it loads, and the toolbar updates after the selection. So each try selects the row again.
       waitFor("The console opens", 60.seconds) {
-        if (ui.xx(consoleXpath).list().isEmpty()) ideFrame { action("Open Console").click() }
+        if (ui.xx(consoleXpath).list().isEmpty()) {
+          tree.clickPath("shop", fullMatch = false)
+          ideFrame { action("Open Console").click() }
+        }
         ui.xx(consoleXpath).list().isNotEmpty()
       }
       val editor = ui.codeEditor(consoleXpath)

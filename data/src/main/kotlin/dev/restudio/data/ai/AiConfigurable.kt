@@ -30,8 +30,10 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
   /** The API key in the password safe, after the background read. Null until the read ends. */
   private var savedKey: String? = null
   private val mcpStatus = JLabel()
-  private val mcpConfig = JBTextArea(7, 60).apply {
+  private val mcpConfig = JBTextArea(10, 48).apply {
     isEditable = false
+    // The line with the token is long. Without the wrap, it makes the page wider than the window.
+    lineWrap = true
     font = JBFont.create(java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, font.size))
   }
   private var mcpToken: String? = null

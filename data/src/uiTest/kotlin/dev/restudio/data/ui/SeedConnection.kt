@@ -15,6 +15,7 @@ data class SeedConnection(
   val port: Int = 0,
   val connectionType: String = "NONE",
   val confirmWrites: Boolean = false,
+  val mongoDriver: String = "AUTO",
 ) {
   companion object {
     /**
@@ -41,6 +42,7 @@ data class SeedConnection(
           if (c.port != 0) add("port" to c.port.toString())
           if (c.connectionType != "NONE") add("connectionType" to c.connectionType)
           if (c.confirmWrites) add("confirmWrites" to "true")
+          if (c.mongoDriver != "AUTO") add("mongoDriver" to c.mongoDriver)
         }
         "      <ConnectionConfig>\n" + options.joinToString("\n") { (k, v) -> "        <option name=\"$k\" value=\"${xml(v)}\" />" } + "\n      </ConnectionConfig>"
       }

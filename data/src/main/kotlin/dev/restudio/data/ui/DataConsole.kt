@@ -49,6 +49,7 @@ import dev.restudio.data.console.ParametersDialog
 import dev.restudio.data.console.QueryHistory
 import dev.restudio.data.console.QueryHistoryDialog
 import dev.restudio.data.console.QueryParameters
+import dev.restudio.data.console.SchemaChange
 import dev.restudio.data.console.ScriptItem
 import dev.restudio.data.console.ScriptParser
 import dev.restudio.data.console.ScriptRunner
@@ -468,13 +469,12 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
       Transactions.getInstance(project).afterStatements(id, extension, outcomes.filter { it.error == null }.map { it.text })
       val now = System.currentTimeMillis()
       outcomes.forEach { QueryHistory.add(id, QueryHistory.Entry(it.text, now - it.millis, it.millis, it.error)) }
-      // A changed schema or database changes the completion names and the tree.
-      val schemaChanged = outcomes.any { it.error == null && SCHEMA_CHANGE.containsMatchIn(it.text) }
-      if (schemaChanged) DataCompletionCache.getInstance(project).invalidate(id)
+      val done = outcomes.filter { it.error == null }.map { it.text }
+      if (done.any(SchemaChange::changesNames)) DataCompletionCache.getInstance(project).invalidate(id)
       withContext(Dispatchers.EDT) {
         variables.putAll(scriptVariables)
         showReport(tab, report, script)
-        if (schemaChanged) ConsoleSettings.afterSchemaChange(project, id)
+        if (done.any(SchemaChange::changesTree)) ConsoleSettings.afterSchemaChange(project, id)
       }
     }
     tab.running = job
@@ -876,7 +876,6 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
     private const val TITLE_LENGTH = 32
     private const val MAX_SCRIPT_TABS = 10
     private const val TIMEOUT_CHECK_MILLIS = 200L
-    private val SCHEMA_CHANGE = Regex("""(?i)^\s*(create|alter|drop|rename|use)\b|\.(insertOne|insertMany|drop|createIndex)\(""")
 
     /**
      * Opens the console of the connection. An open console of the connection is reused; a new one gets the saved text.

@@ -7,6 +7,7 @@ import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.ui.components.JBPasswordField
+import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.bindIntText
@@ -17,6 +18,7 @@ import com.intellij.ui.dsl.builder.selected
 import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.layout.ComponentPredicate
+import com.intellij.util.ui.JBUI
 import dev.restudio.data.DataBundle
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.ConnectionType
@@ -27,8 +29,12 @@ import dev.restudio.data.model.MongoDriver
 import dev.restudio.data.model.TlsMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.awt.event.ActionEvent
+import javax.swing.Action
 import javax.swing.JComboBox
 import javax.swing.JComponent
+import javax.swing.ScrollPaneConstants
+import javax.swing.SwingUtilities
 
 /** Adds or edits a connection. [config] gets the values when the user clicks OK. */
 class ConnectionDialog(
@@ -185,9 +191,6 @@ class ConnectionDialog(
     row(DataBundle.message("dialog.query.timeout")) {
       intTextField(0..86_400).bindIntText(config::queryTimeout).columns(6).comment(DataBundle.message("dialog.query.timeout.comment"))
     }
-    row {
-      button(DataBundle.message("dialog.test")) { testConnection() }
-    }
   }
 
   init {
@@ -200,6 +203,7 @@ class ConnectionDialog(
       if (DataKind.entries.any { it.defaultPort.toString() == portText } || portText.isEmpty()) {
         portField.text = kind.defaultPort.toString()
       }
+      SwingUtilities.invokeLater(::fitHeight)
     }
     customColor.isSelected = config.color.isNotBlank()
     colorPanel.selectedColor = ConnectionDecor.color(config)
@@ -220,7 +224,32 @@ class ConnectionDialog(
 
   private fun typeColor() = ConnectionDecor.color(ConnectionConfig().also { it.connectionType = typeBox.selectedItem as ConnectionType })
 
-  override fun createCenterPanel(): JComponent = content
+  /** The form scrolls, because it can be higher than the screen. */
+  override fun createCenterPanel(): JComponent {
+    content.registerValidators(disposable)
+    // The scroll bar is over the content, so the fields leave room for it.
+    content.border = JBUI.Borders.emptyRight(12)
+    return JBScrollPane(content, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER).apply {
+      border = JBUI.Borders.empty()
+    }
+  }
+
+  /**
+   * Each type has its own rows, so the window gets a new height. The first pass gives the comments their width, and the
+   * second pass reads the height of their wrapped lines.
+   */
+  private fun fitHeight() {
+    if (isDisposed) return
+    repeat(2) {
+      pack()
+      validate()
+    }
+  }
+
+  /** The button is next to OK, so it stays visible when the fields of a type make the form longer. */
+  override fun createLeftSideActions(): Array<Action> = arrayOf(object : DialogWrapperAction(DataBundle.message("dialog.test")) {
+    override fun doAction(e: ActionEvent) = testConnection()
+  })
 
   private fun updateUrlComment() {
     val examples = when (kindBox.selectedItem as DataKind) {
@@ -236,6 +265,7 @@ class ConnectionDialog(
   }
 
   override fun doValidate(): ValidationInfo? {
+    content.validateAll().firstOrNull()?.let { return it }
     content.apply()
     if (config.name.isBlank()) return ValidationInfo(DataBundle.message("dialog.error.name"))
     if (config.usesUrl && config.kind.urlSchemes.none { config.url.trim().startsWith(it) }) {
