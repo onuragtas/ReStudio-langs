@@ -31,7 +31,7 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
   /** The API key in the password safe, after the background read. Null until the read ends. */
   private var savedKey: String? = null
   private val mcpStatus = JLabel()
-  private val mcpConfig = JBTextArea(10, 48).apply {
+  private val mcpConfig = JBTextArea(10, 36).apply {
     isEditable = false
     // The line with the token is long. Without the wrap, it makes the page wider than the window.
     lineWrap = true
@@ -46,20 +46,20 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
       row(DataBundle.message("ai.settings.provider")) {
         provider = comboBox(AiProvider.entries, textListCellRenderer("") { it: AiProvider -> DataBundle.message("ai.provider." + it.name.lowercase()) })
           .bindItem({ AiSettings.provider }, { AiSettings.provider = it ?: AiProvider.OFF })
-          .comment(DataBundle.message("ai.settings.provider.comment"))
+          .comment(DataBundle.message("ai.settings.provider.comment"), COMMENT_WIDTH)
       }
       val service = provider.component.selectedValueMatches { it?.isCommand != true }
       row(DataBundle.message("ai.settings.command")) {
-        textField().bindText(AiSettings::command).align(AlignX.FILL).comment(DataBundle.message("ai.settings.command.comment"))
+        textField().bindText(AiSettings::command).align(AlignX.FILL).comment(DataBundle.message("ai.settings.command.comment"), COMMENT_WIDTH)
       }.visibleIf(provider.component.selectedValueMatches { it?.isCommand == true })
       row(DataBundle.message("ai.settings.base.url")) {
-        textField().bindText(AiSettings::baseUrl).align(AlignX.FILL).comment(DataBundle.message("ai.settings.base.url.comment"))
+        textField().bindText(AiSettings::baseUrl).align(AlignX.FILL).comment(DataBundle.message("ai.settings.base.url.comment"), COMMENT_WIDTH)
       }.visibleIf(service)
       row(DataBundle.message("ai.settings.model")) {
-        textField().bindText(AiSettings::model).columns(30).comment(DataBundle.message("ai.settings.model.comment", AiProvider.ANTHROPIC.defaultModel))
+        textField().bindText(AiSettings::model).columns(30).comment(DataBundle.message("ai.settings.model.comment", AiProvider.ANTHROPIC.defaultModel), COMMENT_WIDTH)
       }.visibleIf(provider.component.selectedValueMatches { it != AiProvider.COMMAND })
       row(DataBundle.message("ai.settings.key")) {
-        cell(keyField).align(AlignX.FILL).comment(DataBundle.message("ai.settings.key.comment"))
+        cell(keyField).align(AlignX.FILL).comment(DataBundle.message("ai.settings.key.comment"), COMMENT_WIDTH)
       }.visibleIf(service)
       row(DataBundle.message("ai.settings.max.tokens")) {
         intTextField(256..128_000).bindIntText(AiSettings::maxTokens).columns(8)
@@ -68,11 +68,11 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
         lateinit var enabled: com.intellij.ui.dsl.builder.Cell<javax.swing.JCheckBox>
         row {
           enabled = checkBox(DataBundle.message("ai.settings.mcp.enabled")).bindSelected(AiSettings::mcpEnabled)
-            .comment(DataBundle.message("ai.settings.mcp.enabled.comment"))
+            .comment(DataBundle.message("ai.settings.mcp.enabled.comment"), COMMENT_WIDTH)
         }
         row {
           checkBox(DataBundle.message("ai.settings.mcp.writes")).bindSelected(AiSettings::mcpAllowWrites)
-            .comment(DataBundle.message("ai.settings.mcp.writes.comment"))
+            .comment(DataBundle.message("ai.settings.mcp.writes.comment"), COMMENT_WIDTH)
         }.enabledIf(enabled.selected)
         row { cell(mcpStatus) }
         row(DataBundle.message("ai.settings.mcp.config")) {
@@ -146,5 +146,10 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
 
   private fun background(block: () -> Unit) {
     ApplicationManager.getApplication().executeOnPooledThread(block)
+  }
+
+  private companion object {
+    /** The longest comment line. With the default of 70 characters, the page is wider than the Settings window. */
+    const val COMMENT_WIDTH = 55
   }
 }

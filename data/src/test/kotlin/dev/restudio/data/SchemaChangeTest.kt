@@ -7,8 +7,8 @@ import org.junit.Test
 
 class SchemaChangeTest {
   @Test
-  fun useChangesTheNamesButNotTheTree() {
-    for (text in listOf("use shop", "USE shop;", "  use shop")) {
+  fun useAndInsertChangeTheNamesButNotTheTree() {
+    for (text in listOf("use shop", "USE shop;", "  use shop", "db.users.insertOne({a: 1})", "db.users.insertMany([{a: 1}])")) {
       assertTrue(text, SchemaChange.changesNames(text))
       assertFalse(text, SchemaChange.changesTree(text))
     }
