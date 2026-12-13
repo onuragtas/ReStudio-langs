@@ -17,17 +17,32 @@ import kotlin.time.Duration.Companion.seconds
 
 /** The page objects and the steps that the data UI tests share. */
 
-/** Waits for the project and opens the "Databases" tool window. */
+/** Waits for the project, closes the "Project" tool window that the tests do not use, and opens the "Databases" tool window. */
 fun Driver.openDatabases(): JTreeUiComponent {
   waitForProjectOpen(3.minutes)
   // On a slow computer the tool window is registered some time after the project opens. Until then the lookup fails.
-  waitFor("The Databases tool window opens", 2.minutes, interval = 3.seconds) {
-    runCatching { openToolWindow("Databases") }.isSuccess
+  // "Project" uses the same place and can open after "Databases", so this repeats until "Databases" stays.
+  var stable = 0
+  waitFor("The Databases tool window stays open", 2.minutes, interval = 1.seconds) {
+    val open = ui.xx(DATABASES_TREE).list().isNotEmpty() && ui.xx("//div[@class='ProjectViewTree']").list().isEmpty()
+    if (open) {
+      stable++
+    }
+    else {
+      stable = 0
+      runCatching {
+        closeToolWindow("Project")
+        openToolWindow("Databases")
+      }
+    }
+    stable >= 4
   }
   return databasesTree()
 }
 
-fun Driver.databasesTree(): JTreeUiComponent = ui.tree("//div[@class='DataExplorer']//div[@class='Tree']")
+private const val DATABASES_TREE = "//div[@class='DataExplorer']//div[@class='Tree']"
+
+fun Driver.databasesTree(): JTreeUiComponent = ui.tree(DATABASES_TREE)
 
 /** A button of a toolbar. The text is the action text, for example "Submit Changes". */
 fun Finder.action(text: String): UiComponent =

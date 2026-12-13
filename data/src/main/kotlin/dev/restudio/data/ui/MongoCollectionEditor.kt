@@ -55,7 +55,7 @@ class MongoCollectionEditor(project: Project, file: SourceFile) : SourceEditor(p
   private val table = JBTable(model).apply {
     autoResizeMode = JBTable.AUTO_RESIZE_OFF
     setDefaultRenderer(Any::class.java, ResultCellRenderer(this@MongoCollectionEditor.model))
-    setDefaultEditor(Any::class.java, ResultCellEditor())
+    setDefaultEditor(Any::class.java, TypedCellEditor(project, this@MongoCollectionEditor.model))
     putClientProperty("terminateEditOnFocusLost", true)
     emptyText.text = DataBundle.message("data.editor.loading")
   }
@@ -247,6 +247,7 @@ class MongoCollectionEditor(project: Project, file: SourceFile) : SourceEditor(p
   /** Writes the cell changes, the new rows and the deleted rows of the table, like the data editor. */
   private fun submit() {
     if (table.isEditing) table.cellEditor.stopCellEditing()
+    if (!CellErrors.check(project, table, model)) return
     val target = model.table?.editTarget ?: return
     val edits = model.edits()
     if (!allowWrite()) return

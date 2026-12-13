@@ -13,12 +13,15 @@ import dev.restudio.data.mongo.MongoCollectionData
 import dev.restudio.data.mongo.MongoFilterBuilder
 import dev.restudio.data.mongo.MongoFilterBuilder.Condition
 import dev.restudio.data.mongo.MongoFilterBuilder.Operator
+import dev.restudio.data.mongo.MongoJson
 import dev.restudio.data.mongo.MongoQuery
 import dev.restudio.data.mongo.MongoServerData
+import dev.restudio.data.ui.ResultTableModel
 import junit.framework.TestCase.assertEquals
 import junit.framework.TestCase.assertNull
 import junit.framework.TestCase.assertTrue
 import org.apache.kafka.common.TopicPartition
+import org.bson.BsonDocument
 import org.bson.BsonString
 import java.time.Instant
 
@@ -64,6 +67,27 @@ fun checkMongoEditor(session: DataSession, version: String = "8.") {
   assertEquals(8L, data.page(MongoQuery(), 0, 1).total)
   assertEquals(2L, data.delete(listOf(BsonString("b"), BsonString("c"))))
   assertTrue("address.city" in data.fields())
+
+  // A changed cell and a saved document keep the types of the fields.
+  data.insert("{_id: '7', zip: '01234', big: NumberLong(5), at: ISODate('2026-03-04T10:20:30Z'), o: {n: NumberLong(1)}}")
+  val typed = MongoQuery(filter = "{_id: '7'}")
+  val model = ResultTableModel().apply { set(data.table(data.page(typed, 0, 1), true)) }
+  fun set(field: String, text: String) = model.setValueAt(text, 0, model.table!!.columns.indexOf(field))
+  set("zip", "12345")
+  set("big", "6")
+  set("at", "2026-03-05 00:00:00")
+  set("o", "{\"n\": 2}")
+  session.applyEdits(model.table!!.editTarget!!, model.edits())
+  val changed = BsonDocument.parse("{_id: '7', zip: '12345', big: NumberLong(6), at: ISODate('2026-03-05T00:00:00Z'), o: {n: NumberLong(2)}}")
+  assertEquals(changed, data.page(typed, 0, 1).documents.single())
+  data.replace(BsonString("7"), MongoJson.pretty(changed))
+  assertEquals(changed, data.page(typed, 0, 1).documents.single())
+  // A bad value writes nothing, also not the good change before it.
+  val table = model.table!!
+  val good = RowEdit.Update(mapOf("_id" to "7"), mapOf("zip" to "1"), model.edits().single().types)
+  assertTrue(runCatching { session.applyEdits(table.editTarget!!, listOf(good, good.copy(changes = mapOf("big" to "x")))) }.isFailure)
+  assertEquals(changed, data.page(typed, 0, 1).documents.single())
+  assertEquals(1L, data.delete(listOf(BsonString("7"))))
 
   // The filter of the query builder runs on the server.
   val built = MongoFilterBuilder.build(listOf(Condition("age", Operator.GT, "45"), Condition("name", Operator.REGEX, "^p")))
@@ -143,6 +167,43 @@ fun checkKafkaEditors(session: DataSession, commit: (group: String, partition: T
   session.execute("delete-topic events")
 }
 
+/** A changed cell gets the type of the mapping, and the check finds the bad values before the write. */
+private fun checkElasticTypes(session: DataSession) {
+  ElasticIndexData.createIndex(session, "typed", ElasticIndexData.createBody("{\"number_of_replicas\": 0}",
+    """{"properties": {"zip": {"type": "keyword"}, "n": {"type": "integer"}, "at": {"type": "date"}, "ok": {"type": "boolean"}, "o": {"properties": {"a": {"type": "long"}, "b": {"type": "long"}}}}}"""))
+  try {
+    val data = ElasticIndexData(session, "typed")
+    data.save("a", """{"zip": "01234", "n": 1, "at": "2026-03-04T10:20:30Z", "ok": true, "o": {"a": 1, "b": 2}}""")
+    data.save("b", """{"zip": ["1", "2"], "n": [1, 2]}""")
+    val model = ResultTableModel().apply { set(data.search("", "[{\"_doc\": \"asc\"}]", 0, 10).table) }
+    val columns = model.table!!.columns
+    fun set(row: Int, field: String, text: String) = model.setValueAt(text, row, columns.indexOf(field))
+    set(0, "n", "1.5")
+    set(0, "at", "noon")
+    set(1, "n", "[1, \"x\"]")
+    assertEquals(3, model.errors().size)
+    model.revert()
+    set(0, "zip", "12345")
+    set(0, "n", "7")
+    set(0, "at", "2026-03-05 11:00:00+3")
+    set(0, "ok", "false")
+    set(0, "o", "{\"a\": 5}")
+    set(1, "zip", "[\"1\", \"3\"]")
+    assertEquals(emptyList<Any>(), model.errors())
+    session.applyEdits(model.table!!.editTarget!!, model.edits())
+    fun source(id: String) = com.google.gson.JsonParser.parseString(data.document(id))
+    // The object has no "b" now: the write replaces the object and does not merge it.
+    assertEquals(com.google.gson.JsonParser.parseString("""{"zip": "12345", "n": 7, "at": "2026-03-05T11:00:00+03:00", "ok": false, "o": {"a": 5}}"""), source("a"))
+    assertEquals(com.google.gson.JsonParser.parseString("""{"zip": ["1", "3"], "n": [1, 2]}"""), source("b"))
+    // A new row uses the types of the mapping.
+    session.applyEdits(model.table!!.editTarget!!, listOf(RowEdit.Insert(mapOf("_id" to "c", "zip" to "99", "n" to "3"))))
+    assertEquals(com.google.gson.JsonParser.parseString("""{"zip": "99", "n": 3}"""), source("c"))
+  }
+  finally {
+    ElasticIndexData.deleteIndex(session, "typed")
+  }
+}
+
 /** The Elasticsearch index editor and the index management against a real server. */
 fun checkElasticEditors(session: DataSession) {
   ElasticIndexData.createIndex(session, "people", ElasticIndexData.createBody(
@@ -175,6 +236,7 @@ fun checkElasticEditors(session: DataSession) {
   assertEquals(41, data.search("{\"ids\": {\"values\": [\"c\"]}}", "", 0, 1).sources.single().get("age").asInt)
   data.delete(listOf("b", "c"))
   assertEquals(6L, data.search("", "", 0, 1).total)
+  checkElasticTypes(session)
 
   // Mapping, settings and aliases.
   assertTrue(data.mapping().contains("\"age\""))

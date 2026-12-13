@@ -17,7 +17,7 @@ import javax.swing.table.DefaultTableCellRenderer
  * A cell is editable when the result has an edit target and the column is one of its editable columns. The text
  * [NULL] in a cell is the database null.
  */
-class ResultTableModel : AbstractTableModel() {
+class ResultTableModel : AbstractTableModel(), TypedCells {
   var table: QueryResult.Table? = null
     private set
   private val changes = HashMap<Int, MutableMap<Int, String?>>()
@@ -60,7 +60,7 @@ class ResultTableModel : AbstractTableModel() {
 
   private val baseRows: Int get() = table?.rows?.size ?: 0
 
-  fun isInserted(row: Int): Boolean = row >= baseRows
+  override fun isInserted(row: Int): Boolean = row >= baseRows
 
   /** Adds an empty new row and gives its index. */
   fun addRow(): Int = addRow(emptyMap())
@@ -151,16 +151,20 @@ class ResultTableModel : AbstractTableModel() {
     fireTableDataChanged()
   }
 
-  /** The type of a column, or null when the source does not give one. */
-  fun type(column: Int): ColumnType? = table?.editTarget?.types?.get(getColumnName(column))
+  /** The type of a cell, or null when the source does not give one. */
+  override fun type(row: Int, column: Int): ColumnType? {
+    val target = table?.editTarget ?: return null
+    if (target.rowTypes.isEmpty() || isInserted(row)) return target.types[getColumnName(column)]
+    return target.rowTypes.getOrNull(row)?.getOrNull(column)
+  }
 
   /** The message for a changed cell that does not fit its column, or null. The other cells come from the database, so they are good. */
   fun error(row: Int, column: Int): String? = error(row, column, showMissing)
 
   private fun error(row: Int, column: Int, missing: Boolean): String? = when {
     isDeleted(row) -> null
-    isChanged(row, column) -> ValueCheck.error(type(column), value(row, column))
-    isInserted(row) && missing -> ValueCheck.missing(type(column))
+    isChanged(row, column) -> ValueCheck.error(type(row, column), value(row, column))
+    isInserted(row) && missing -> ValueCheck.missing(type(row, column))
     else -> null
   }
 
@@ -177,12 +181,17 @@ class ResultTableModel : AbstractTableModel() {
     val table = table ?: return emptyList()
     val target = table.editTarget ?: return emptyList()
     fun key(row: Int) = target.keyColumns.associateWith { table.rows[row][table.columns.indexOf(it)] }
+    fun types(row: Int, changes: Set<Int>): Map<String, ColumnType> {
+      if (target.rowTypes.isEmpty()) return emptyMap()
+      val columns = changes + target.keyColumns.map { table.columns.indexOf(it) }
+      return columns.mapNotNull { column -> type(row, column)?.let { table.columns[column] to it } }.toMap()
+    }
     val result = mutableListOf<RowEdit>()
     for ((row, columns) in changes.toSortedMap()) {
       if (row in deleted) continue
-      result += RowEdit.Update(key(row), columns.mapKeys { table.columns[it.key] })
+      result += RowEdit.Update(key(row), columns.mapKeys { table.columns[it.key] }, types(row, columns.keys))
     }
-    for (row in deleted) result += RowEdit.Delete(key(row))
+    for (row in deleted) result += RowEdit.Delete(key(row), types(row, emptySet()))
     for (values in inserted) result += RowEdit.Insert(values.mapKeys { table.columns[it.key] })
     return result
   }

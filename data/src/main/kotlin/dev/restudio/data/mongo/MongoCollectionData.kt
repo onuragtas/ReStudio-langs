@@ -47,7 +47,10 @@ class MongoCollectionData(session: DataSession, val database: String, val collec
   fun replace(id: BsonValue, json: String) {
     val document = MongoJson.document(json)
     document[MongoJson.ID]?.let { require(it == id) { DataBundle.message("mongo.error.id") } }
-    val matched = store.replace(database, collection, BsonDocument(MongoJson.ID, id), document)
+    val filter = BsonDocument(MongoJson.ID, id)
+    // The panel shows a long and a whole double without their type, so the numbers that did not change get it back.
+    val old = store.find(database, collection, filter, null, null, 0, 1).firstOrNull()
+    val matched = store.replace(database, collection, filter, MongoTypes.align(old, document).asDocument())
     check(matched == 1L) { DataBundle.message("edit.error.rows", matched) }
   }
 

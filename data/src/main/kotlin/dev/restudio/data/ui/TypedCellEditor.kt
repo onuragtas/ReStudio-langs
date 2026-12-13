@@ -11,6 +11,7 @@ import com.intellij.ui.components.fields.ExtendableTextComponent
 import com.intellij.ui.components.fields.ExtendableTextField
 import com.intellij.util.ui.JBUI
 import dev.restudio.data.DataBundle
+import dev.restudio.data.types.ArrayText
 import dev.restudio.data.types.ColumnKind
 import dev.restudio.data.types.ColumnType
 import dev.restudio.data.types.DateTimePanel
@@ -27,15 +28,25 @@ import javax.swing.JTable
 import javax.swing.KeyStroke
 import javax.swing.event.DocumentEvent
 import javax.swing.table.TableCellEditor
+import javax.swing.table.TableModel
+
+/** The cells that a [TypedCellEditor] edits. */
+interface TypedCells : TableModel {
+  /** The type of a cell, or null when the source does not give one. */
+  fun type(row: Int, column: Int): ColumnType?
+
+  /** True for a row that is not in the database yet. Its cells can have a default. */
+  fun isInserted(row: Int): Boolean
+}
 
 /**
- * Edits a cell by the type of its column: a list for a boolean, a text field with a calendar for a date or a time, and
- * a text field with a dialog for JSON. Each text field shows at once that the text does not fit the type.
+ * Edits a cell by its type: a list for a boolean, a text field with a calendar for a date or a time, and a text field with
+ * a dialog for JSON or an array. Each text field shows at once that the text does not fit the type.
  *
  * As in [ResultCellEditor], an empty text keeps the marker of a null or of a default. An empty text in a column that
  * cannot have one, for example a number, is null.
  */
-class TypedCellEditor(private val project: Project, private val model: ResultTableModel) : AbstractCellEditor(), TableCellEditor {
+class TypedCellEditor(private val project: Project, private val model: TypedCells) : AbstractCellEditor(), TableCellEditor {
   private val field = ExtendableTextField()
   private val list = ComboBox<String>()
   private var type: ColumnType? = null
@@ -62,9 +73,11 @@ class TypedCellEditor(private val project: Project, private val model: ResultTab
     val modelRow = table.convertRowIndexToModel(row)
     val modelColumn = table.convertColumnIndexToModel(column)
     val text = value as? String ?: ResultTableModel.NULL
-    val columnType = model.type(modelColumn)
+    val columnType = model.type(modelRow, modelColumn)
     type = columnType
     marker = text.takeIf { it == ResultTableModel.NULL || it == ResultTableModel.DEFAULT }
+    field.font = table.font
+    list.font = table.font
     usesList = columnType?.kind == ColumnKind.BOOLEAN && (marker != null || ValueCheck.boolean(text) != null)
     if (usesList) {
       fillList(text, model.isInserted(modelRow))
@@ -101,6 +114,9 @@ class TypedCellEditor(private val project: Project, private val model: ResultTab
       ExtendableTextComponent.Extension.create(AllIcons.Vcs.History, DataBundle.message("type.picker.open")) { openPicker(table, row, column) }
     type?.kind == ColumnKind.JSON ->
       ExtendableTextComponent.Extension.create(AllIcons.General.ExpandComponent, DataBundle.message("type.json.open")) { openJson(table, row, column) }
+    // The dialog cannot show an array of arrays. The user edits its text.
+    type?.kind == ColumnKind.ARRAY && (field.text.isEmpty() || ArrayText.flat(field.text) != null || marker != null) ->
+      ExtendableTextComponent.Extension.create(AllIcons.General.ExpandComponent, DataBundle.message("type.array.open")) { openArray(table, row, column) }
     else -> null
   }
 
@@ -119,6 +135,12 @@ class TypedCellEditor(private val project: Project, private val model: ResultTab
 
   private fun openJson(table: JTable, row: Int, column: Int) {
     val dialog = JsonDialog(project, type ?: return, model.getColumnName(column), field.text)
+    if (dialog.showAndGet()) finish(table, row, column, dialog.text)
+  }
+
+  private fun openArray(table: JTable, row: Int, column: Int) {
+    val elements = if (field.text.isBlank()) emptyList() else ArrayText.flat(field.text) ?: return
+    val dialog = ArrayDialog(project, type ?: return, model.getColumnName(column), elements)
     if (dialog.showAndGet()) finish(table, row, column, dialog.text)
   }
 
@@ -151,7 +173,7 @@ class TypedCellEditor(private val project: Project, private val model: ResultTab
     }
     val text = field.text
     if (text.isNotEmpty()) return text
-    val canBeEmpty = type.let { it == null || it.kind == ColumnKind.TEXT || it.kind == ColumnKind.OTHER }
+    val canBeEmpty = type.let { it == null || it.rule == null && (it.kind == ColumnKind.TEXT || it.kind == ColumnKind.OTHER) }
     return marker ?: if (canBeEmpty) text else ResultTableModel.NULL
   }
 

@@ -12,6 +12,7 @@ import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.application.EDT
+import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
@@ -399,6 +400,8 @@ class DataGrid(
       val name = model.getColumnName(column)
       component.icon = if (name in model.table?.editTarget?.keyColumns.orEmpty()) AllIcons.Nodes.Padlock else AllIcons.Nodes.DataColumn
       component.horizontalTextPosition = SwingConstants.TRAILING
+      component.font = table.font
+      cell.toolTipText = model.table?.editTarget?.types?.get(name)?.let { "$name: ${it.name}" }
       val sort = sortMark(column) ?: IconLoader.getDisabledIcon(AllIcons.ObjectBrowser.Sorted)
       val filter = if (name in valueFilters) AllIcons.General.Filter else IconLoader.getDisabledIcon(AllIcons.General.Filter)
       marks.icon = com.intellij.ui.RowIcon(filter, sort)
@@ -998,7 +1001,9 @@ class DataGrid(
   init {
     table.rowSorter = sorter
     // The rows are as high as the rows of DataGrip.
-    table.rowHeight = JBUI.scale(ROW_HEIGHT)
+    // The font of the code editor, as in DataGrip. The digits of the numbers and the dates are then below each other.
+    table.font = EditorFontType.getGlobalPlainFont()
+    table.rowHeight = maxOf(JBUI.scale(ROW_HEIGHT), table.getFontMetrics(table.font).height + JBUI.scale(ROW_PADDING))
     (table.getDefaultRenderer(Any::class.java) as? ResultCellRenderer)?.let {
       it.rowColor = ::rowColor
       it.display = ::display
@@ -1030,6 +1035,7 @@ class DataGrid(
 
     /** The height of a row of the result table, before the scale of the screen. */
     private const val ROW_HEIGHT = 26
+    private const val ROW_PADDING = 6
 
     /**
      * The toolbar actions of a grid. They act on the grid that [current] gives, so the console can use one toolbar for

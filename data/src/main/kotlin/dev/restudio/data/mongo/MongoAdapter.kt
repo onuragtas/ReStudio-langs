@@ -291,17 +291,12 @@ class MongoSession(internal val client: MongoClient, private val defaultDatabase
    */
   override fun applyEdits(target: EditTarget, edits: List<RowEdit>): Int {
     val collection = client.getDatabase(target.handle.getValue(DATABASE)).getCollection(target.handle.getValue(COLLECTION), BsonDocument::class.java)
-    for (edit in edits) {
-      val filter = if (edit is RowEdit.Insert) BsonDocument() else BsonDocument(ID, idValue(edit.key[ID]))
-      val count = when (edit) {
-        is RowEdit.Update -> {
-          val set = BsonDocument()
-          edit.changes.forEach { (field, text) -> set[field] = cellValue(text) }
-          collection.updateOne(filter, BsonDocument("\$set", set)).matchedCount
-        }
-        is RowEdit.Delete -> collection.deleteOne(filter).deletedCount
-        is RowEdit.Insert -> {
-          collection.insertOne(MongoJson.insertDocument(edit.values))
+    for (write in MongoEdits.writes(target, edits) { collection.find(it).first() }) {
+      val count = when (write) {
+        is MongoWrite.Update -> collection.updateOne(write.filter, BsonDocument("\$set", write.set)).matchedCount
+        is MongoWrite.Delete -> collection.deleteOne(write.filter).deletedCount
+        is MongoWrite.Insert -> {
+          collection.insertOne(write.document)
           1L
         }
       }
@@ -309,10 +304,6 @@ class MongoSession(internal val client: MongoClient, private val defaultDatabase
     }
     return edits.size
   }
-
-  private fun idValue(text: String?): BsonValue = MongoJson.id(text)
-
-  private fun cellValue(text: String?): BsonValue = MongoJson.cell(text)
 
   private fun show(value: BsonValue?): String? = MongoJson.show(value)
 

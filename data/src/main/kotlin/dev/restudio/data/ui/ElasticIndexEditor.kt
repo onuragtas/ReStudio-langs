@@ -40,7 +40,7 @@ class ElasticIndexEditor(project: Project, file: SourceFile) : SourceEditor(proj
   private val table = JBTable(model).apply {
     autoResizeMode = JBTable.AUTO_RESIZE_OFF
     setDefaultRenderer(Any::class.java, ResultCellRenderer(this@ElasticIndexEditor.model))
-    setDefaultEditor(Any::class.java, ResultCellEditor())
+    setDefaultEditor(Any::class.java, TypedCellEditor(project, this@ElasticIndexEditor.model))
     putClientProperty("terminateEditOnFocusLost", true)
   }
   private val grid = DataGrid(project, file.connectionId, table, model, object : DataGrid.Host {
@@ -220,6 +220,7 @@ class ElasticIndexEditor(project: Project, file: SourceFile) : SourceEditor(proj
 
   private fun submit() {
     if (table.isEditing) table.cellEditor.stopCellEditing()
+    if (!CellErrors.check(project, table, model)) return
     val target = model.table?.editTarget ?: return
     val edits = model.edits()
     if (!allowWrite()) return

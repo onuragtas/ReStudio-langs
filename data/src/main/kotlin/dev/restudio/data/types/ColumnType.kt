@@ -6,11 +6,20 @@ import java.math.BigInteger
 enum class ColumnKind {
   TEXT, INTEGER, DECIMAL, FLOAT, BOOLEAN, DATE, TIME, TIMESTAMP, JSON,
 
-  /** A type that only the database can check, for example an interval, an array or an enum. */
+  /** An array in the form of [ArrayText]. */
+  ARRAY,
+
+  /** A type that only the database can check, for example an interval or an enum. */
   OTHER;
 
   val isNumber: Boolean get() = this == INTEGER || this == DECIMAL || this == FLOAT
   val isTemporal: Boolean get() = this == DATE || this == TIME || this == TIMESTAMP
+}
+
+/** A check that only one database needs, for example for the BSON types. */
+fun interface ValueRule {
+  /** The message for a [text] that is not good, or null. */
+  fun error(text: String): String?
 }
 
 /**
@@ -39,6 +48,10 @@ data class ColumnType(
   val falseText: String = "0",
   /** The length of a [ColumnKind.TEXT]. */
   val length: TextLength? = null,
+  /** The type of the elements of an [ColumnKind.ARRAY]. Null when only the database can check them. */
+  val element: ColumnType? = null,
+  /** Replaces the check of the [kind]. */
+  val rule: ValueRule? = null,
   /** True when the database does not accept a null. */
   val required: Boolean = false,
   /** True when a new row must give a value, because the column is [required] and the database cannot fill it. */

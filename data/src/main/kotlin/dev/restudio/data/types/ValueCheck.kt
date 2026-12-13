@@ -21,6 +21,7 @@ object ValueCheck {
     if (value == null || value.isEmpty() && type.emptyIsNull) return if (type.required) DataBundle.message("type.error.required") else null
     val text = value.trim()
     if (text.lowercase() in type.words) return null
+    type.rule?.let { return it.error(text) }
     return when (type.kind) {
       ColumnKind.TEXT -> length(type, value)
       ColumnKind.OTHER -> null
@@ -30,6 +31,7 @@ object ValueCheck {
       ColumnKind.BOOLEAN -> if (boolean(text) != null || inRange(type, text) || type.loose && NUMBER.matches(text)) null else message("boolean", type, value)
       ColumnKind.DATE, ColumnKind.TIME, ColumnKind.TIMESTAMP -> temporal(type, text)
       ColumnKind.JSON -> json(text)
+      ColumnKind.ARRAY -> array(type, text)
     }
   }
 
@@ -95,6 +97,11 @@ object ValueCheck {
     }
     if (!good) return message(type.kind.name.lowercase(), type, text)
     return if (value.zone != null && !type.zone && !type.loose) DataBundle.message("type.error.zone", type.name) else null
+  }
+
+  private fun array(type: ColumnType, text: String): String? {
+    val elements = ArrayText.leaves(text) ?: return message("array", type, text)
+    return elements.withIndex().firstNotNullOfOrNull { (i, element) -> error(type.element, element)?.let { DataBundle.message("type.error.element", i + 1, it) } }
   }
 
   private fun json(text: String): String? = try {

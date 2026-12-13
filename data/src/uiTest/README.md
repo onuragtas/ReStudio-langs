@@ -60,4 +60,6 @@ window focus (the editor tab and the OK button).
 | `RedisUiTest` | Docker only. The key editor of a hash: add a field, set the TTL. |
 | `LayoutUiTest` | In an 800 px window, the filter fields, the page controls, the Redis key actions and "Test Connection" stay visible. It compares the data editor, the connection dialog and the Redis key editor with the reference pictures. |
 | `TypesUiTest` | The cell editors by type: the list of a boolean, the calendar of a date, and a number that does not fit. The bad number stops the submit. |
+| `FieldTypesUiTest` | Docker only. The list dialog of a PostgreSQL array. A changed MongoDB field and a changed Elasticsearch field keep their types, and a bad value stops the submit. |
+| `FilterAndLogUiTest` | The folders of a table, the filter box above the tree, and the "Query Log" tool window after a table opens. With Docker, the filter also finds a new Redis key. |
 | `SourcesUiTest` | Docker only. Kafka shows its topics, and the legacy MongoDB driver opens a collection of MongoDB 3.6. |

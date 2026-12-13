@@ -3,7 +3,6 @@ package dev.restudio.data.ui
 import com.intellij.driver.client.Driver
 import com.intellij.driver.client.Remote
 import com.intellij.driver.model.OnDispatcher
-import com.intellij.driver.sdk.closeToolWindow
 import com.intellij.driver.sdk.ui.components.UiComponent
 import com.intellij.driver.sdk.ui.components.elements.comboBox
 import com.intellij.driver.sdk.ui.components.elements.dialog
@@ -37,7 +36,6 @@ class LayoutUiTest {
       ui.label("101–200 of 250")
 
       // The "Databases" tool window stays open, so the editor has only a part of the 800 px.
-      closeToolWindow("Project")
       resizeIde(800, 700)
       checkVisible(tableParts())
       val fields = listOf(ui.whereField(), ui.orderByField()).map { it.component.width }
@@ -108,7 +106,6 @@ class LayoutUiTest {
         tree.doubleClickPath(*path, fullMatch = false)
         waitRows(ui.editorTable(), 1)
 
-        closeToolWindow("Project")
         resizeIde(800, 700)
         checkVisible(redisActions())
 

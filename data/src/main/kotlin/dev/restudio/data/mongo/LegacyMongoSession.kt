@@ -208,17 +208,12 @@ class LegacyMongoSession(private val client: LegacyMongoClient, private val defa
   override fun applyEdits(target: EditTarget, edits: List<RowEdit>): Int {
     val database = target.handle.getValue(MongoJson.DATABASE)
     val collection = target.handle.getValue(MongoJson.COLLECTION)
-    for (edit in edits) {
-      val filter = BsonDocument(MongoJson.ID, MongoJson.id(edit.key[MongoJson.ID]))
-      val count = when (edit) {
-        is RowEdit.Update -> {
-          val set = BsonDocument()
-          edit.changes.forEach { (field, text) -> set[field] = MongoJson.cell(text) }
-          number(update(database, collection, filter, BsonDocument("\$set", set), multi = false), "n")
-        }
-        is RowEdit.Delete -> delete(database, collection, filter, many = false)
-        is RowEdit.Insert -> {
-          insert(database, collection, MongoJson.insertDocument(edit.values))
+    for (write in MongoEdits.writes(target, edits) { find(database, collection, it, null, null, 0, 1).firstOrNull() }) {
+      val count = when (write) {
+        is MongoWrite.Update -> number(update(database, collection, write.filter, BsonDocument("\$set", write.set), multi = false), "n")
+        is MongoWrite.Delete -> delete(database, collection, write.filter, many = false)
+        is MongoWrite.Insert -> {
+          insert(database, collection, write.document)
           1L
         }
       }

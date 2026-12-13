@@ -7,8 +7,6 @@ import com.google.gson.JsonNull
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.JsonPrimitive
-import com.google.gson.Strictness
-import com.google.gson.stream.JsonReader
 import dev.restudio.data.DataBundle
 import dev.restudio.data.api.CompletionModel
 import dev.restudio.data.api.DataAdapter
@@ -21,7 +19,7 @@ import dev.restudio.data.api.RowEdit
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.TlsMode
 import dev.restudio.data.model.TlsSupport
-import java.io.StringReader
+import dev.restudio.data.types.ColumnType
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
@@ -193,6 +191,12 @@ class ElasticSession(internal val client: ElasticClient) : DataSession {
     return QueryResult.Message(show(json) ?: "", millis)
   }
 
+  /** The types of the fields of [index], or no types when the user cannot read the mapping. */
+  private fun types(index: String): Map<String, ColumnType> = runCatching {
+    val mapping = client.request("GET", "/${encode(index)}/_mapping", null).asJsonObject.entrySet().single().value.asJsonObject
+    ElasticTypes.of(mapping.getAsJsonObject("mappings")?.getAsJsonObject("properties"))
+  }.getOrDefault(emptyMap())
+
   private fun hitsTable(hits: JsonArray, response: JsonObject, millis: Long): QueryResult.Table {
     val sourceColumns = LinkedHashSet<String>()
     hits.forEach { hit -> hit.asJsonObject.getAsJsonObject("_source")?.keySet()?.let { sourceColumns += it } }
@@ -204,57 +208,69 @@ class ElasticSession(internal val client: ElasticClient) : DataSession {
     }
     val total = response.getAsJsonObject("hits")?.get("total")?.let { if (it is JsonObject) it.get("value")?.asLong else it.asLong } ?: rows.size.toLong()
     // When all hits come from one index, a new row goes to that index.
-    val index = hits.map { it.asJsonObject.string("_index") }.distinct().singleOrNull()
-    val target = EditTarget(listOf("_index", "_id"), sourceColumns, listOfNotNull(index?.let { INDEX to it }).toMap(), canInsert = index != null)
+    val indices = hits.mapNotNull { it.asJsonObject.string("_index") }.distinct()
+    val index = indices.singleOrNull()
+    val types = if (indices.size <= MAX_TYPED_INDICES) indices.associateWith(::types) else emptyMap()
+    val rowTypes = hits.take(MAX_ROWS).map { element ->
+      val hit = element.asJsonObject
+      val source = hit.getAsJsonObject("_source")
+      val fields = types[hit.string("_index")].orEmpty()
+      List(META_COLUMNS.size) { null } + sourceColumns.map { ElasticTypes.cell(fields[it], source?.get(it)) }
+    }
+    val target = EditTarget(listOf("_index", "_id"), sourceColumns, listOfNotNull(index?.let { INDEX to it }).toMap(), canInsert = index != null,
+                            types[index].orEmpty(), rowTypes)
     return QueryResult.Table(columns, rows, total > rows.size, millis, target)
   }
 
   /**
    * Updates a hit with a partial document and deletes a hit by its id. Each request refreshes the index, so the next
-   * search sees the change. A cell text is read as a JSON value; other text is a string.
+   * search sees the change. All the cell texts are read before the first request, so a bad value writes nothing.
    */
   override fun applyEdits(target: EditTarget, edits: List<RowEdit>): Int {
-    for (edit in edits) {
-      if (edit is RowEdit.Insert) {
-        insert(target, edit)
-        continue
-      }
-      val index = encode(edit.key.getValue("_index")!!)
-      val id = encode(edit.key.getValue("_id")!!)
+    val documents = edits.map { edit ->
+      val document = JsonObject()
       when (edit) {
-        is RowEdit.Update -> {
-          val doc = JsonObject()
-          edit.changes.forEach { (field, text) -> doc.add(field, value(text)) }
-          client.request("POST", "/$index/_update/$id?refresh=true", JsonObject().apply { add("doc", doc) }.toString())
-        }
-        is RowEdit.Delete -> client.request("DELETE", "/$index/_doc/$id?refresh=true", null)
-        is RowEdit.Insert -> Unit
+        is RowEdit.Update -> edit.changes.forEach { (field, text) -> document.add(field, ElasticTypes.value(edit.types[field], text)) }
+        is RowEdit.Insert -> edit.values.filterKeys { it !in META_COLUMNS }.forEach { (field, text) -> document.add(field, ElasticTypes.value(target.types[field], text)) }
+        is RowEdit.Delete -> Unit
+      }
+      document
+    }
+    for ((edit, document) in edits.zip(documents)) {
+      when (edit) {
+        is RowEdit.Update -> update(edit, document)
+        is RowEdit.Delete -> client.request("DELETE", "${path(edit, "_doc")}?refresh=true", null)
+        is RowEdit.Insert -> insert(target, edit, document)
       }
     }
     return edits.size
   }
 
+  /** The path of the document of [edit] for the [endpoint] `_doc` or `_update`. */
+  private fun path(edit: RowEdit, endpoint: String): String = "/${encode(edit.key.getValue("_index")!!)}/$endpoint/${encode(edit.key.getValue("_id")!!)}"
+
+  /**
+   * A partial document merges an object with the old object, so a removed key stays. A change of an object writes the whole
+   * document, and the server refuses it when another user changed the document after the read.
+   */
+  private fun update(edit: RowEdit.Update, changes: JsonObject) {
+    if (changes.entrySet().none { it.value is JsonObject }) {
+      client.request("POST", "${path(edit, "_update")}?refresh=true", JsonObject().apply { add("doc", changes) }.toString())
+      return
+    }
+    val path = path(edit, "_doc")
+    val old = client.request("GET", path, null).asJsonObject
+    val source = old.getAsJsonObject("_source")
+    changes.entrySet().forEach { (field, value) -> source.add(field, value) }
+    client.request("PUT", "$path?refresh=true&if_seq_no=${old.get("_seq_no")}&if_primary_term=${old.get("_primary_term")}", source.toString())
+  }
+
   /** Adds a new row as a document. The `_index` cell or the index of the result is the index; an empty `_id` lets the server make one. */
-  private fun insert(target: EditTarget, edit: RowEdit.Insert) {
+  private fun insert(target: EditTarget, edit: RowEdit.Insert, source: JsonObject) {
     val index = edit.values["_index"]?.takeIf { it.isNotBlank() } ?: target.handle[INDEX] ?: error(DataBundle.message("elastic.error.index"))
-    val source = JsonObject()
-    edit.values.filterKeys { it !in META_COLUMNS }.forEach { (field, text) -> source.add(field, value(text)) }
     val id = edit.values["_id"]?.takeIf { it.isNotBlank() }
     if (id == null) client.request("POST", "/${encode(index)}/_doc?refresh=true", source.toString())
     else client.request("PUT", "/${encode(index)}/_doc/${encode(id)}?refresh=true", source.toString())
-  }
-
-  private fun value(text: String?): JsonElement {
-    if (text == null) return JsonNull.INSTANCE
-    return try {
-      JsonReader(StringReader(text)).use { reader ->
-        reader.strictness = Strictness.STRICT
-        JsonParser.parseReader(reader).also { check(reader.peek() == com.google.gson.stream.JsonToken.END_DOCUMENT) }
-      }
-    }
-    catch (_: Exception) {
-      JsonPrimitive(text)
-    }
   }
 
   override fun completionModel(): CompletionModel {
@@ -280,6 +296,9 @@ class ElasticSession(internal val client: ElasticClient) : DataSession {
     const val MAX_ROWS = 500
     const val PREVIEW = 100
     private const val MAX_COMPLETION_INDICES = 200
+
+    /** Each index needs one request for its types. */
+    private const val MAX_TYPED_INDICES = 10
     const val INDEX = "index"
     private val META_COLUMNS = setOf("_index", "_id", "_score")
     private val COMPACT = GsonBuilder().disableHtmlEscaping().create()

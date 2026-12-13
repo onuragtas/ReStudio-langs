@@ -2,6 +2,7 @@ package dev.restudio.data.mongo
 
 import dev.restudio.data.api.EditTarget
 import dev.restudio.data.api.QueryResult
+import dev.restudio.data.types.ColumnType
 import org.bson.BsonDocument
 import org.bson.BsonNull
 import org.bson.BsonObjectId
@@ -43,8 +44,11 @@ object MongoJson {
   /** Reads a cell text as a JSON value: `12` is a number, `true` a boolean, `{a: 1}` a document. Other text is a string. */
   fun cell(text: String?): BsonValue {
     if (text == null) return BsonNull.VALUE
-    return runCatching { BsonDocument.parse("{\"v\": $text}")["v"]!! }.getOrElse { BsonString(text) }
+    return parse(text) ?: BsonString(text)
   }
+
+  /** Reads [text] as one JSON value, also in the form of the mongo shell, or gives null. */
+  fun parse(text: String): BsonValue? = runCatching { BsonDocument.parse("{\"v\": $text}").takeIf { it.size == 1 }?.get("v") }.getOrNull()
 
   /** Reads the cell text of an `_id`. A text of 24 hex digits is an ObjectId. */
   fun id(text: String?): BsonValue =
@@ -71,17 +75,18 @@ object MongoJson {
     documents.forEach { columns += it.keys }
     val rows = documents.map { doc -> columns.map { name -> show(doc[name]) } }
     val target = if (database != null && collection != null && ID in columns && documents.all { it.containsKey(ID) }) {
-      EditTarget(listOf(ID), columns - ID, mapOf(DATABASE to database, COLLECTION to collection), canInsert = true)
+      val types = MongoTypes.of(documents, columns.toList())
+      EditTarget(listOf(ID), columns - ID, mapOf(DATABASE to database, COLLECTION to collection), canInsert = true, types.columns, types.cells)
     }
     else null
     return QueryResult.Table(columns.toList(), rows, truncated, millis, target)
   }
 
-  /** A new document from the cell texts of a new grid row. An empty `_id` lets the server make one. */
-  fun insertDocument(values: Map<String, String?>): BsonDocument {
+  /** A new document from the cell texts of a new grid row. A field without one of the [types] gets its type from the text. An empty `_id` lets the server make one. */
+  fun insertDocument(values: Map<String, String?>, types: Map<String, ColumnType> = emptyMap()): BsonDocument {
     val document = BsonDocument()
-    values[ID]?.let { document[ID] = id(it) }
-    values.forEach { (field, text) -> if (field != ID) document[field] = cell(text) }
+    values[ID]?.let { document[ID] = if (ID in types) MongoTypes.value(types[ID], it) else id(it) }
+    values.forEach { (field, text) -> if (field != ID) document[field] = MongoTypes.value(types[field], text) }
     return document
   }
 }

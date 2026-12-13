@@ -25,6 +25,12 @@ internal object ColumnTypes {
     }
   }
 
+  /** An array has the name of its element with a "_" before it. The driver gives the size of the element. */
+  fun array(typeName: String, size: Int, scale: Int): ColumnType {
+    val element = postgres(typeName.lowercase().removePrefix("_"), size, scale)
+    return ColumnType(ColumnKind.ARRAY, "${element.name}[]", element = element)
+  }
+
   private fun postgres(name: String, size: Int, scale: Int): ColumnType = when (name) {
     "int2", "smallserial" -> signed(name, 16)
     "int4", "serial" -> signed(name, 32)

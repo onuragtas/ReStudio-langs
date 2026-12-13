@@ -41,7 +41,8 @@ internal class TableTypes(private val connection: Connection, private val dialec
     val notNull = rows.getInt("NULLABLE") == DatabaseMetaData.columnNoNulls
     val default = rows.getString("COLUMN_DEF") != null
     val bytes = rows.getInt("CHAR_OCTET_LENGTH")
-    val type = ColumnTypes.of(dialect, typeName, size, scale)
+    val type = if (dialect == JdbcDialect.POSTGRESQL && jdbcType == Types.ARRAY && typeName.startsWith("_")) ColumnTypes.array(typeName, size, scale)
+               else ColumnTypes.of(dialect, typeName, size, scale)
     // A failed read is not fatal: some drivers do not have these two fields.
     val automatic = listOf("IS_AUTOINCREMENT", "IS_GENERATEDCOLUMN").any { field -> runCatching { rows.getString(field) }.getOrNull() == "YES" }
     val filled = automatic ||

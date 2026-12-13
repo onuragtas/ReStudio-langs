@@ -129,6 +129,15 @@ object TypesScenario {
     Column("c_tstz", "timestamptz", ColumnKind.TIMESTAMP, "infinity", "tomorrow at noon"),
     Column("c_json", "jsonb", ColumnKind.JSON, "{\"a\": 1}", "{a: 1}"),
     Column("c_uuid", "uuid", ColumnKind.OTHER, "0b3b1d3e-6a58-4d1c-9d52-0a8a3a1b2c3d", null),
+    Column("c_ints", "integer[]", ColumnKind.ARRAY, "{1,NULL,3}", "{1,x}"),
+    Column("c_texts", "text[]", ColumnKind.ARRAY, "{\"a b\",\"\",\"null\",\"say \\\"hi\\\"\",\"c:\\\\d\",x}", "{a,b"),
+    Column("c_short", "varchar(3)[]", ColumnKind.ARRAY, "{abc}", "{abcd}"),
+    Column("c_bools", "boolean[]", ColumnKind.ARRAY, "{true,f}", "{maybe}", "{t,f}"),
+    Column("c_nums", "numeric(5,2)[]", ColumnKind.ARRAY, "{123.45}", "{1234.5}"),
+    Column("c_times", "timestamp[]", ColumnKind.ARRAY, "{\"2026-03-04 10:20:30\"}", "{noon}"),
+    Column("c_jsons", "jsonb[]", ColumnKind.ARRAY, "{\"{\\\"a\\\": 1}\"}", "{\"{a: 1}\"}"),
+    Column("c_grid", "integer[]", ColumnKind.ARRAY, "{{1,2},{3,4}}", "{{1,2},{3,x}}"),
+    Column("c_bounds", "integer[]", ColumnKind.ARRAY, "[0:1]={1,2}", "[0:1]=1,2"),
   )
 
   val MYSQL = listOf(

@@ -184,7 +184,11 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
 
   private fun installTextFilter() {
     filterField.addDocumentListener(object : com.intellij.ui.DocumentAdapter() {
-      override fun textChanged(e: javax.swing.event.DocumentEvent) = applyTextFilter(filterField.text)
+      // A paste over the selected text first removes the old text. The tree must not see this empty text: it would load
+      // the whole tree and forget its open rows.
+      override fun textChanged(e: javax.swing.event.DocumentEvent) = javax.swing.SwingUtilities.invokeLater {
+        if (filterField.text.trim() != textFilter) applyTextFilter(filterField.text)
+      }
     })
     filterField.textEditor.addKeyListener(object : java.awt.event.KeyAdapter() {
       override fun keyPressed(e: java.awt.event.KeyEvent) {
@@ -555,7 +559,8 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
             NodeKind.VIEW -> AllIcons.Nodes.DataTables
             NodeKind.COLUMN -> AllIcons.Nodes.DataColumn
             // A Redis key shows its type as a colored letter; a SQL primary key column keeps the lock.
-            NodeKind.KEY -> item.node.path[RedisSession.TYPE]?.let(RedisTypeColors::icon) ?: AllIcons.Nodes.Padlock
+            // A primary key column is a key too, and the path of a SQL object also has a "type".
+            NodeKind.KEY -> item.node.path.takeIf { RedisSession.KEY in it }?.get(RedisSession.TYPE)?.let(RedisTypeColors::icon) ?: AllIcons.Nodes.Padlock
             NodeKind.OTHER -> if (item.node.path[dev.restudio.data.schema.SchemaObjects.OBJECT_TYPE] == dev.restudio.data.schema.SchemaObjects.PRIMARY_KEY) AllIcons.Nodes.Padlock
                               else AllIcons.Nodes.Property
           }

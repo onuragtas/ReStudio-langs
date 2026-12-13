@@ -189,15 +189,28 @@ data class EditTarget(
   val canInsert: Boolean = false,
   /** The types of the columns by name. A source without column types gives none, and then nothing checks the values. */
   val types: Map<String, ColumnType> = emptyMap(),
+  /**
+   * The type of each cell, in the order of the rows and the columns of the result. Only a source without a fixed type for a
+   * column gives it, for example MongoDB. The [types] are then for a new row.
+   */
+  val rowTypes: List<List<ColumnType?>> = emptyList(),
 )
 
 /** One change of a result row. [key] has the values of [EditTarget.keyColumns] as the database gave them. */
 sealed interface RowEdit {
   val key: Map<String, String?>
 
+  /** The types of the cells in the key and in the changes, when the result has [EditTarget.rowTypes]. */
+  val types: Map<String, ColumnType> get() = emptyMap()
+
   /** [changes] maps a column to its new value; null is the database null. */
-  data class Update(override val key: Map<String, String?>, val changes: Map<String, String?>) : RowEdit
-  data class Delete(override val key: Map<String, String?>) : RowEdit
+  data class Update(
+    override val key: Map<String, String?>,
+    val changes: Map<String, String?>,
+    override val types: Map<String, ColumnType> = emptyMap(),
+  ) : RowEdit
+
+  data class Delete(override val key: Map<String, String?>, override val types: Map<String, ColumnType> = emptyMap()) : RowEdit
 
   /** A new row. [values] has only the columns that the user set; the other columns get their default. */
   data class Insert(val values: Map<String, String?>) : RowEdit {
