@@ -125,19 +125,103 @@ object BraceScopes {
 /** Go: `//` and `/* */` comments, strings and runes on one line, and raw strings in backquotes. */
 object GoBraceSyntax : BraceSyntax(rawQuotes = "`")
 
-/** JavaScript and TypeScript: template literals in backquotes can have more than one line. */
+/**
+ * JavaScript and TypeScript: template literals in backquotes can have more than one line. A regular expression
+ * literal, for example `/\{/g`, can hold a brace or a quote.
+ */
 object ScriptBraceSyntax : BraceSyntax() {
+  /** The words after which a `/` starts a regular expression, not a division. */
+  private val regexKeywords = setOf(
+    "return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await",
+  )
+
   override fun skip(text: CharSequence, offset: Int): Int {
+    if (text[offset] == '/') return regexEnd(text, offset)
     if (text[offset] != '`') return -1
-    var i = offset + 1
+    return templateEnd(text, offset + 1)
+  }
+
+  /**
+   * Skips the rest of a template literal. [from] is after the backquote. The code in a `${...}` can hold strings and
+   * other template literals, so the scanner follows them to find the `}` that ends the code.
+   */
+  private fun templateEnd(text: CharSequence, from: Int): Int {
+    var i = from
     while (i < text.length) {
-      when (text[i]) {
-        '\\' -> i += 2
-        '`' -> return i + 1
+      when {
+        text[i] == '\\' -> i += 2
+        text[i] == '`' -> return i + 1
+        text.startsWith("${'$'}{", i) -> i = interpolationEnd(text, i + 2)
         else -> i++
       }
     }
     return text.length
+  }
+
+  /** Skips the code of a `${...}`. [from] is after the `{`. Returns the offset after the `}` that closes it. */
+  private fun interpolationEnd(text: CharSequence, from: Int): Int {
+    var depth = 0
+    var i = from
+    while (i < text.length) {
+      when (val c = text[i]) {
+        '`' -> i = templateEnd(text, i + 1)
+        '"', '\'' -> i = quotedEnd(text, i + 1, c)
+        '{' -> { depth++; i++ }
+        '}' -> if (depth == 0) return i + 1 else { depth--; i++ }
+        else -> i++
+      }
+    }
+    return text.length
+  }
+
+  private fun quotedEnd(text: CharSequence, from: Int, quote: Char): Int {
+    var i = from
+    while (i < text.length) {
+      when (text[i]) {
+        '\\' -> i += 2
+        quote, '\n' -> return i + 1
+        else -> i++
+      }
+    }
+    return text.length
+  }
+
+  /**
+   * Skips a regular expression literal that starts at [offset]. Returns -1 for a comment or a division. The literal
+   * ends at the first `/` that is not escaped and not in a `[...]` class. It cannot go past the line end.
+   */
+  private fun regexEnd(text: CharSequence, offset: Int): Int {
+    val next = text.getOrNull(offset + 1)
+    if (next == '/' || next == '*' || !regexCanStart(text, offset)) return -1
+    var i = offset + 1
+    var inClass = false
+    while (i < text.length) {
+      when (text[i]) {
+        '\\' -> i++
+        '\n' -> return i
+        '[' -> inClass = true
+        ']' -> inClass = false
+        '/' -> if (!inClass) return i + 1
+      }
+      i++
+    }
+    return text.length
+  }
+
+  /** True when the code before [offset] ends with an operator, a bracket that opens, or a keyword, not a value. */
+  private fun regexCanStart(text: CharSequence, offset: Int): Boolean {
+    var i = offset - 1
+    while (i >= 0 && text[i].isWhitespace()) i--
+    if (i < 0) return true
+    val c = text[i]
+    // `x++ / 2` and `x-- / 2` are divisions.
+    if ((c == '+' || c == '-') && i > 0 && text[i - 1] == c) return false
+    if (c in "(,=:[!&|?{};+-*%<>~^") return true
+    if (!c.isLetter()) return false
+    var start = i
+    while (start > 0 && text[start - 1].isLetterOrDigit()) start--
+    if (start > 0 && (text[start - 1] == '.' || text[start - 1] == '$' || text[start - 1] == '_')) return false
+    return text.subSequence(start, i + 1).toString() in regexKeywords
   }
 }
 

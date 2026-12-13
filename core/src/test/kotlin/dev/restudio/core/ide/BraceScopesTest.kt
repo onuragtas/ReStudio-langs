@@ -80,6 +80,36 @@ class BraceScopesTest : BasePlatformTestCase() {
     assertEquals(listOf("router.get('/a', async (req, res) => {", "if (ok) {"), headers(code, ScriptBraceSyntax))
   }
 
+  fun `test a script follows the code in a template literal`() {
+    val code = """
+      function list(items) {
+        const html = `<ul>${'$'}{items.map((i) => {
+          return `<li class="${'$'}{i.on ? 'a' : 'b'}">${'$'}{i}</li>`
+        }).join('')}</ul>`
+        if (html) {
+          return html|
+        }
+      }
+    """.trimIndent()
+    assertEquals(listOf("function list(items) {", "if (html) {"), headers(code, ScriptBraceSyntax))
+  }
+
+  fun `test a script skips regular expressions but not divisions`() {
+    val code = """
+      function clean(s, n) {
+        const a = s.replace(/\{/g, '')
+        const b = s.split(/[/}]/)
+        const c = n / 2 / 3
+        let i = 0
+        i++ / 2
+        if (/^'/.test(a)) {
+          return b|
+        }
+      }
+    """.trimIndent()
+    assertEquals(listOf("function clean(s, n) {", "if (/^'/.test(a)) {"), headers(code, ScriptBraceSyntax))
+  }
+
   fun `test CSS has no line comment but SCSS has one`() {
     val css = """
       .a {
