@@ -127,10 +127,13 @@ jobs:
           dir="$RUNNER_TEMP/restudio"
           mkdir -p "$dir"
           cd "$dir"
-          gh release download "$tag" --repo onuragtas/ReStudio --pattern 'ReStudio-*[0-9].tar.gz' --pattern 'ReStudio-*[0-9].tar.gz.sha256'
-          sha256sum --check ReStudio-*.tar.gz.sha256
-          tar -xzf ReStudio-*.tar.gz
-          rm ReStudio-*.tar.gz
+          # The x86_64 archive has no architecture in its name, for example ReStudio-263.7307.1035.tar.gz.
+          name=$(gh api "repos/onuragtas/ReStudio/releases/tags/$tag" --jq '.assets[].name | select(test("^ReStudio-[0-9.]+\\.tar\\.gz$"))')
+          echo "Archive: $name"
+          gh release download "$tag" --repo onuragtas/ReStudio --pattern "$name" --pattern "$name.sha256"
+          sha256sum --check "$name.sha256"
+          tar -xzf "$name"
+          rm "$name"
           ide=$(dirname "$(dirname "$(find "$dir" -maxdepth 3 -path '*/bin/idea.sh' | head -1)")")
           echo "IDE folder: $ide"
           echo "RESTUDIO_IDE=$ide" >> "$GITHUB_ENV"
