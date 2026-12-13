@@ -156,8 +156,12 @@ class ConnectionDialog(
       row(DataBundle.message("dialog.ssh.jump")) {
         textField().bindText(config::sshJump).align(AlignX.FILL).comment(DataBundle.message("dialog.ssh.jump.comment"))
       }.enabledIf(enabled)
-    }.apply { expanded = config.sshEnabled }.visibleIf(server)
-    group(DataBundle.message("dialog.environment")) {
+    }.apply {
+      expanded = config.sshEnabled
+      addExpandedListener { SwingUtilities.invokeLater(::fitHeight) }
+    }.visibleIf(server)
+    // The section is closed when the connection uses the defaults, so the form is shorter.
+    collapsibleGroup(DataBundle.message("dialog.environment")) {
       row(DataBundle.message("dialog.connection.type")) {
         typeBox = comboBox(ConnectionType.entries, com.intellij.ui.dsl.listCellRenderer.textListCellRenderer("") { it: ConnectionType -> ConnectionDecor.typeName(it) })
           .bindItem({ config.connectionType }, { config.connectionType = it ?: ConnectionType.NONE }).component
@@ -187,6 +191,9 @@ class ConnectionDialog(
             override fun addListener(listener: (Boolean) -> Unit) = access.addItemListener { listener(invoke()) }
           })
       }.rowComment(DataBundle.message("dialog.ai.access.comment"))
+    }.apply {
+      expanded = config.connectionType != ConnectionType.NONE || config.color.isNotBlank() || config.group.isNotBlank()
+      addExpandedListener { SwingUtilities.invokeLater(::fitHeight) }
     }
     row(DataBundle.message("dialog.query.timeout")) {
       intTextField(0..86_400).bindIntText(config::queryTimeout).columns(6).comment(DataBundle.message("dialog.query.timeout.comment"))
@@ -220,6 +227,7 @@ class ConnectionDialog(
       readOnlyBox.isSelected = type.defaultReadOnly
     }
     init()
+    SwingUtilities.invokeLater(::fitHeight)
   }
 
   private fun typeColor() = ConnectionDecor.color(ConnectionConfig().also { it.connectionType = typeBox.selectedItem as ConnectionType })
@@ -244,6 +252,10 @@ class ConnectionDialog(
       pack()
       validate()
     }
+    // The window stays on the screen. The form scrolls when it is higher.
+    val screen = com.intellij.ui.ScreenUtil.getScreenRectangle(window)
+    val maxHeight = screen.height * 9 / 10
+    if (window.height > maxHeight) setSize(window.width, maxHeight)
   }
 
   /** The button is next to OK, so it stays visible when the fields of a type make the form longer. */
