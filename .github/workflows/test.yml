@@ -26,9 +26,28 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
+      # The PHP and web tests use the sample projects with their dependencies, PHP and Node.
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          tools: composer
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26.15.0'
+
+      - name: Install the dependencies of the sample projects
+        shell: bash
+        run: |
+          composer install --no-interaction --no-progress --working-dir=testdata/php
+          for dir in testdata/web/*/; do
+            if [ -f "$dir/package-lock.json" ]; then npm ci --prefix "$dir"; else npm install --prefix "$dir"; fi
+          done
+
+      # Some tests open Swing components, so they need a display.
       - name: Run the tests
         shell: bash
-        run: ./gradlew test --continue
+        run: xvfb-run --auto-servernum ./gradlew test --continue
 
       - name: Keep the reports
         if: always()
@@ -52,7 +71,7 @@ jobs:
 
       - name: Run the data tests against the servers in Docker
         shell: bash
-        run: ./gradlew :data:test -Prestudio.data.docker=true
+        run: xvfb-run --auto-servernum ./gradlew :data:test -Prestudio.data.docker=true
 
       - name: Keep the reports
         if: always()
