@@ -137,6 +137,9 @@ jobs:
           ide=$(dirname "$(find "$dir" -maxdepth 3 -name product-info.json | head -1)")
           echo "IDE folder: $ide"
           test -f "$ide/build.txt"
+          # IDE Starter starts bin/idea or bin/idea.sh. The ReStudio launchers have the product name.
+          ln -sf restudio "$ide/bin/idea"
+          ln -sf restudio.sh "$ide/bin/idea.sh"
           echo "RESTUDIO_IDE=$ide" >> "$GITHUB_ENV"
 
       - name: Run the UI tests
