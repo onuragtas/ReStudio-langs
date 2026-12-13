@@ -174,6 +174,18 @@ fun Driver.addRow(table: JTableUiComponent) {
   }
 }
 
+/**
+ * Submits the changes until [written] is true. The button gets active some time after the change, and a click before that
+ * does nothing. A second click after the write is harmless, because the button is then off.
+ */
+fun Driver.submitUntil(message: String, written: () -> Boolean) {
+  waitFor(message, 60.seconds, interval = 3.seconds) {
+    if (!written()) ui.action("Submit Changes").click()
+    Thread.sleep(1000)
+    written()
+  }
+}
+
 /** Opens the dialog of a new connection. The tool window can drop a click while it loads, so this tries again. */
 fun Driver.openConnectionDialog() {
   waitFor("The connection dialog opens", 60.seconds, interval = 3.seconds) {

@@ -54,8 +54,7 @@ class FieldTypesUiTest {
           okButton.click()
         }
         waitFor("The cell has the new array", 15.seconds) { table.getValueAt(0, 1) == "{10,25,30}" }
-        ideFrame { action("Submit Changes").click() }
-        waitFor("The database has the new array", 30.seconds) { sql("SELECT scores FROM typed") == "{10,25,30}" }
+        submitUntil("The database has the new array") { sql("SELECT scores FROM typed") == "{10,25,30}" }
       }
     }
   }
@@ -94,8 +93,7 @@ class FieldTypesUiTest {
         assertEquals("01234", shell("db.users.findOne().zip"))
         edit(table, 3, field)
         ui.x(field).enterText("6")
-        ideFrame { action("Submit Changes").click() }
-        waitFor("The document has the new values and the old types", 30.seconds) {
+        submitUntil("The document has the new values and the old types") {
           shell("JSON.stringify(db.users.aggregate([{\$project: {_id: 0, zip: 1, at: 1, big: {\$toString: '\$big'}, types: [{\$type: '\$zip'}, {\$type: '\$at'}, {\$type: '\$big'}]}}]).toArray()[0])") ==
             """{"zip":"12345","at":"2026-03-25T10:20:30.000Z","big":"6","types":["string","date","long"]}"""
         }
@@ -140,8 +138,7 @@ class FieldTypesUiTest {
         ui.dialog(title = "Values That Do Not Fit") { okButton.click() }
         edit(table, 5, field)
         ui.x(field).enterText("7")
-        ideFrame { action("Submit Changes").click() }
-        waitFor("The document has the new values and the old types", 30.seconds) { request("GET", "/typed/_source/a") == """{"zip":"12345","ok":true,"n":7}""" }
+        submitUntil("The document has the new values and the old types") { request("GET", "/typed/_source/a") == """{"zip":"12345","ok":true,"n":7}""" }
       }
     }
   }
