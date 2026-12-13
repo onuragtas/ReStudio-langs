@@ -91,3 +91,51 @@ data class ColorRule(val column: String, val comparison: Comparison, val value: 
     return index >= 0 && comparison.test(row.getOrNull(index), value)
   }
 }
+
+/** The ORDER BY text of the data editor. */
+object SqlOrder {
+  private val NULLS = Regex("""\s+NULLS\s+(FIRST|LAST)$""", RegexOption.IGNORE_CASE)
+  private val DIRECTION = Regex("""\s+(ASC|DESC)$""", RegexOption.IGNORE_CASE)
+
+  /**
+   * The direction of [column] in [orderBy]: true for ascending, false for descending, null when the text does not
+   * sort by the column. The text can name the column with the quotes of [style] or, without quotes, in any case.
+   */
+  fun direction(orderBy: String, column: String, style: SqlStyle?): Boolean? {
+    val quoted = style?.name(column)
+    for (term in terms(orderBy)) {
+      var expression = term.replace(NULLS, "")
+      val match = DIRECTION.find(expression)
+      val ascending = match?.groupValues?.get(1)?.equals("ASC", ignoreCase = true) ?: true
+      if (match != null) expression = expression.substring(0, match.range.first)
+      expression = expression.trim()
+      if (expression == quoted || expression.equals(column, ignoreCase = true)) return ascending
+    }
+    return null
+  }
+
+  /** The terms of [orderBy], split at the commas that are not in quotes or in parentheses. */
+  fun terms(orderBy: String): List<String> {
+    val result = ArrayList<String>()
+    val current = StringBuilder()
+    var depth = 0
+    var close: Char? = null
+    for (c in orderBy) {
+      when {
+        close != null -> if (c == close) close = null
+        c == '"' || c == '\'' || c == '`' -> close = c
+        c == '[' -> close = ']'
+        c == '(' -> depth++
+        c == ')' -> depth--
+        c == ',' && depth == 0 -> {
+          result += current.toString().trim()
+          current.clear()
+          continue
+        }
+      }
+      current.append(c)
+    }
+    result += current.toString().trim()
+    return result.filter { it.isNotEmpty() }
+  }
+}

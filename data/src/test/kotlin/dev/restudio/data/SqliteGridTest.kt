@@ -1,5 +1,6 @@
 package dev.restudio.data
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ui.TestDialog
 import com.intellij.openapi.ui.TestDialogManager
@@ -15,6 +16,7 @@ import dev.restudio.data.console.ErrorPolicy
 import dev.restudio.data.console.ScriptParser
 import dev.restudio.data.console.ScriptRunner
 import dev.restudio.data.grid.Comparison
+import dev.restudio.data.grid.DataGrid
 import dev.restudio.data.grid.GridFiles
 import dev.restudio.data.grid.GridImport
 import dev.restudio.data.grid.GridSql
@@ -217,6 +219,18 @@ class SqliteGridTest : BasePlatformTestCase() {
     assertEquals("third", grid.table.getValueAt(0, 2))
     grid.sortBy(0, true)
     assertEquals("1", grid.table.getValueAt(0, 0))
+    assertEquals(true, grid.sortDirection(0))
+    assertNull(grid.sortDirection(2))
+    assertEquals(AllIcons.General.ArrowUp, headerIcon(grid, 0))
+    assertNull(headerIcon(grid, 2))
+    // A click on the header cycles the order: ascending, descending, none.
+    grid.table.rowSorter.toggleSortOrder(0)
+    assertEquals(false, grid.sortDirection(0))
+    assertEquals(AllIcons.General.ArrowDown, headerIcon(grid, 0))
+    grid.table.rowSorter.toggleSortOrder(0)
+    assertNull(grid.sortDirection(0))
+    assertNull(headerIcon(grid, 0))
+    grid.sortBy(0, true)
     // The selection of two cells shows the aggregates.
     grid.table.changeSelection(0, 0, false, false)
     grid.table.changeSelection(2, 0, false, true)
@@ -240,6 +254,17 @@ class SqliteGridTest : BasePlatformTestCase() {
     editor.filter("")
     waitFor { editor.loadedRows == 3 }
     assertEquals("third", grid.model.getValueAt(0, 2))
+    assertEquals(false, grid.sortDirection(2))
+    assertNull(grid.sortDirection(0))
+    assertEquals(AllIcons.General.ArrowDown, headerIcon(grid, 2))
+    assertNull(headerIcon(grid, 0))
+    grid.sortBy(2, true)
+    waitFor { editor.loadedRows == 3 }
+    assertEquals(AllIcons.General.ArrowUp, headerIcon(grid, 2))
+    grid.sortBy(2, null)
+    waitFor { editor.loadedRows == 3 }
+    assertNull(grid.sortDirection(2))
+    assertNull(headerIcon(grid, 2))
     assertEquals(listOf("(\"customer_id\" <> '2' OR \"customer_id\" IS NULL)"), dev.restudio.data.grid.FilterHistory.get(config.id, orders).take(1))
     dev.restudio.data.grid.FilterHistory.clear(config.id, orders)
   }
@@ -306,5 +331,13 @@ class SqliteGridTest : BasePlatformTestCase() {
       PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
       Thread.sleep(20)
     }
+  }
+
+  /** The icon of the header of the model [column]. */
+  private fun headerIcon(grid: DataGrid, column: Int): javax.swing.Icon? {
+    val view = grid.table.convertColumnIndexToView(column)
+    val header = grid.table.tableHeader
+    val label = header.defaultRenderer.getTableCellRendererComponent(grid.table, grid.table.getColumnName(view), false, false, -1, view)
+    return (label as javax.swing.JLabel).icon
   }
 }
