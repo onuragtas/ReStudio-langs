@@ -21,22 +21,63 @@ class ResultTableModel : AbstractTableModel() {
   private val changes = HashMap<Int, MutableMap<Int, String?>>()
   private val deleted = sortedSetOf<Int>()
 
+  /** The new rows. They come after the rows of [table]. A missing column gets its default in the database. */
+  private val inserted = ArrayList<MutableMap<Int, String?>>()
+
   fun set(table: QueryResult.Table?) {
     this.table = table
     changes.clear()
     deleted.clear()
+    inserted.clear()
     fireTableStructureChanged()
   }
 
-  val hasChanges: Boolean get() = changes.isNotEmpty() || deleted.isNotEmpty()
+  val hasChanges: Boolean get() = changes.isNotEmpty() || deleted.isNotEmpty() || inserted.isNotEmpty()
+
+  val canInsert: Boolean get() = table?.editTarget?.canInsert == true
+
+  private val baseRows: Int get() = table?.rows?.size ?: 0
+
+  fun isInserted(row: Int): Boolean = row >= baseRows
+
+  /** Adds an empty new row and gives its index. */
+  fun addRow(): Int = addRow(emptyMap())
+
+  /** Adds a new row with [values] by the column index and gives its index. A missing column gets its default. */
+  fun addRow(values: Map<Int, String?>): Int {
+    check(canInsert)
+    inserted += HashMap(values)
+    val row = baseRows + inserted.size - 1
+    fireTableRowsInserted(row, row)
+    return row
+  }
+
+  /** The unsaved changes, for undo and redo. Two snapshots of the same changes are equal. */
+  data class Snapshot(val cells: Map<Int, Map<Int, String?>>, val deleted: Set<Int>, val inserted: List<Map<Int, String?>>)
+
+  fun snapshot(): Snapshot = Snapshot(changes.mapValues { HashMap(it.value) }, deleted.toSet(), inserted.map { HashMap(it) })
+
+  fun restore(snapshot: Snapshot) {
+    changes.clear()
+    snapshot.cells.forEach { (row, cells) -> changes[row] = HashMap(cells) }
+    deleted.clear()
+    deleted.addAll(snapshot.deleted)
+    inserted.clear()
+    snapshot.inserted.forEach { inserted += HashMap(it) }
+    fireTableDataChanged()
+  }
+
+  /** The value of a cell, with null for the database null and for a default of a new row. */
+  fun valueOrNull(row: Int, column: Int): String? = value(row, column)
 
   val isEditable: Boolean get() = table?.editTarget != null
 
-  override fun getRowCount(): Int = table?.rows?.size ?: 0
+  override fun getRowCount(): Int = baseRows + inserted.size
   override fun getColumnCount(): Int = table?.columns?.size ?: 0
   override fun getColumnName(column: Int): String = table?.columns?.get(column).orEmpty()
 
   private fun value(row: Int, column: Int): String? {
+    if (isInserted(row)) return inserted[row - baseRows].let { if (column in it) it[column] else DEFAULT }
     changes[row]?.let { if (column in it) return it[column] }
     return table?.rows?.get(row)?.get(column)
   }
@@ -45,11 +86,17 @@ class ResultTableModel : AbstractTableModel() {
 
   override fun isCellEditable(row: Int, column: Int): Boolean {
     val target = table?.editTarget ?: return false
+    if (isInserted(row)) return true
     return row !in deleted && getColumnName(column) in target.editableColumns
   }
 
   override fun setValueAt(value: Any?, row: Int, column: Int) {
     val text = (value as? String)?.takeIf { it != NULL }
+    if (isInserted(row)) {
+      if (value == DEFAULT) inserted[row - baseRows].remove(column) else inserted[row - baseRows][column] = text
+      fireTableCellUpdated(row, column)
+      return
+    }
     val original = table?.rows?.get(row)?.get(column)
     val rowChanges = changes.getOrPut(row) { HashMap() }
     if (text == original) rowChanges.remove(column) else rowChanges[column] = text
@@ -57,20 +104,27 @@ class ResultTableModel : AbstractTableModel() {
     fireTableCellUpdated(row, column)
   }
 
-  fun isChanged(row: Int, column: Int): Boolean = changes[row]?.containsKey(column) == true
+  fun isChanged(row: Int, column: Int): Boolean =
+    if (isInserted(row)) inserted[row - baseRows].containsKey(column) else changes[row]?.containsKey(column) == true
 
   fun isDeleted(row: Int): Boolean = row in deleted
 
   /** Marks [rows] for delete, or removes the mark when all of them have it. */
-  fun toggleDelete(rows: IntArray) {
-    if (table?.editTarget == null || rows.isEmpty()) return
-    if (rows.all { it in deleted }) deleted.removeAll(rows.toSet()) else deleted.addAll(rows.toList())
+  fun toggleDelete(selected: IntArray) {
+    if (table?.editTarget == null || selected.isEmpty()) return
+    // A new row has nothing to delete in the database: it goes away at once.
+    selected.filter(::isInserted).sortedDescending().forEach { inserted.removeAt(it - baseRows) }
+    val rows = selected.filterNot(::isInserted)
+    if (rows.isNotEmpty()) {
+      if (rows.all { it in deleted }) deleted.removeAll(rows.toSet()) else deleted.addAll(rows)
+    }
     fireTableDataChanged()
   }
 
   fun revert() {
     changes.clear()
     deleted.clear()
+    inserted.clear()
     fireTableDataChanged()
   }
 
@@ -85,27 +139,42 @@ class ResultTableModel : AbstractTableModel() {
       result += RowEdit.Update(key(row), columns.mapKeys { table.columns[it.key] })
     }
     for (row in deleted) result += RowEdit.Delete(key(row))
+    for (values in inserted) result += RowEdit.Insert(values.mapKeys { table.columns[it.key] })
     return result
   }
 
   companion object {
     const val NULL = "<null>"
+
+    /** The text of a column that a new row does not set. */
+    const val DEFAULT = "<default>"
   }
 }
 
 /** Shows a changed cell with a colored background, a deleted row in gray and a null in gray. */
 class ResultCellRenderer(private val model: ResultTableModel) : DefaultTableCellRenderer() {
+  /** The background of a row by its model index, from the color rules of the grid, or null. */
+  var rowColor: ((Int) -> Color?)? = null
+
+  /** The shown text of a cell value by the model row and column, for the display forms and the relation hints. */
+  var display: ((Int, Int, String) -> String)? = null
+
   override fun getTableCellRendererComponent(table: JTable, value: Any?, isSelected: Boolean, hasFocus: Boolean, row: Int, column: Int): Component {
-    val component = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column)
     val modelRow = table.convertRowIndexToModel(row)
     val modelColumn = table.convertColumnIndexToModel(column)
+    val text = value as? String
+    val shown = if (text != null && text != ResultTableModel.NULL && text != ResultTableModel.DEFAULT) display?.invoke(modelRow, modelColumn, text) ?: text else value
+    val component = super.getTableCellRendererComponent(table, shown, isSelected, hasFocus, row, column)
+    // A long value shows whole in the tooltip, because the column cuts it.
+    toolTipText = (value as? String)?.takeIf { it.length > TOOLTIP_LENGTH }?.take(TOOLTIP_MAX)
     if (!isSelected) {
       background = when {
         model.isDeleted(modelRow) -> DELETED
+        model.isInserted(modelRow) -> INSERTED
         model.isChanged(modelRow, modelColumn) -> CHANGED
-        else -> table.background
+        else -> rowColor?.invoke(modelRow) ?: table.background
       }
-      foreground = if (model.isDeleted(modelRow) || value == ResultTableModel.NULL) JBColor.GRAY else table.foreground
+      foreground = if (model.isDeleted(modelRow) || value == ResultTableModel.NULL || value == ResultTableModel.DEFAULT) JBColor.GRAY else table.foreground
     }
     return component
   }
@@ -113,5 +182,30 @@ class ResultCellRenderer(private val model: ResultTableModel) : DefaultTableCell
   companion object {
     private val CHANGED = JBColor(Color(0xD8E9FF), Color(0x2D4058))
     private val DELETED = JBColor(Color(0xF5DADA), Color(0x4A2E2E))
+    private const val TOOLTIP_LENGTH = 30
+    private const val TOOLTIP_MAX = 2000
+    private val INSERTED = JBColor(Color(0xDDF4DD), Color(0x2E4A33))
+  }
+}
+
+/**
+ * Edits a cell as text. A cell that shows [ResultTableModel.NULL] or [ResultTableModel.DEFAULT] starts empty, so the
+ * typed text does not join the marker. An empty text in such a cell keeps the marker.
+ */
+class ResultCellEditor : javax.swing.DefaultCellEditor(com.intellij.ui.components.JBTextField()) {
+  private var marker: String? = null
+
+  init {
+    clickCountToStart = 2
+  }
+
+  override fun getTableCellEditorComponent(table: JTable, value: Any?, isSelected: Boolean, row: Int, column: Int): Component {
+    marker = (value as? String)?.takeIf { it == ResultTableModel.NULL || it == ResultTableModel.DEFAULT }
+    return super.getTableCellEditorComponent(table, if (marker != null) "" else value, isSelected, row, column)
+  }
+
+  override fun getCellEditorValue(): Any? {
+    val text = super.getCellEditorValue() as? String
+    return if (text.isNullOrEmpty() && marker != null) marker else text
   }
 }

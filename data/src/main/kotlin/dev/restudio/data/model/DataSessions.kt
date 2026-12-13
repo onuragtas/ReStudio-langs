@@ -9,6 +9,7 @@ import dev.restudio.data.api.DataSession
 import dev.restudio.data.completion.DataCompletionCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -40,6 +41,23 @@ class DataSessions(private val project: Project, val scope: CoroutineScope) : Di
   private fun open(id: String): DataSession {
     val config = DataConnections.getInstance().find(id) ?: error("No connection with the id $id")
     return DataConnector.connect(config, DataPasswords.get(id), DataPasswords.getSsh(id))
+      .also { Transactions.getInstance(project).prepare(id, it) }
+  }
+
+  /**
+   * Stops the statement that the session of [id] runs now. It does not wait for the lock of [use], because the
+   * running statement holds it. The cancel runs on a background thread.
+   */
+  fun cancel(id: String) {
+    val session = sessions[id] ?: return
+    scope.launch(Dispatchers.IO) {
+      try {
+        session.cancel()
+      }
+      catch (e: Exception) {
+        LOG.info("Cannot cancel the statement", e)
+      }
+    }
   }
 
   /** Closes the session of [id]. The next [use] connects again. */
@@ -48,6 +66,7 @@ class DataSessions(private val project: Project, val scope: CoroutineScope) : Di
     val lock = locks.computeIfAbsent(id) { Mutex() }
     lock.withLock {
       withContext(Dispatchers.IO) { sessions.remove(id)?.closeQuietly() }
+      Transactions.getInstance(project).closed(id)
     }
   }
 

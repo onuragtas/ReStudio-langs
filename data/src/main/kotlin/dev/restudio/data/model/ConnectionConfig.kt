@@ -26,8 +26,8 @@ enum class DataKind(
   /** True when the host field takes a comma-separated list of the cluster nodes. */
   val multiHost: Boolean = false,
 ) {
-  POSTGRESQL("PostgreSQL", 5432, urlSchemes = listOf("jdbc:postgresql:")),
-  MYSQL("MySQL / MariaDB", 3306, urlSchemes = listOf("jdbc:mysql:", "jdbc:mariadb:")),
+  POSTGRESQL("PostgreSQL", 5432, urlSchemes = listOf("jdbc:postgresql:", "postgresql://", "postgres://")),
+  MYSQL("MySQL / MariaDB", 3306, urlSchemes = listOf("jdbc:mysql:", "jdbc:mariadb:", "mysql://", "mariadb://")),
   SQLITE("SQLite", 0, usesFile = true),
   REDIS("Redis", 6379, urlSchemes = listOf("redis://", "rediss://", "redis-sentinel://"), multiHost = true),
   MONGODB("MongoDB", 27017, urlSchemes = listOf("mongodb://", "mongodb+srv://")),
@@ -52,6 +52,12 @@ enum class DataKind(
 
   override fun toString(): String = displayName
 }
+
+/**
+ * The Java driver of a MongoDB connection. The modern driver needs MongoDB 4.0 or later. The legacy driver (3.12)
+ * connects to MongoDB 3.x. [AUTO] tries the modern driver first and uses the legacy driver when the server is too old.
+ */
+enum class MongoDriver { AUTO, MODERN, LEGACY }
 
 /**
  * The settings of one connection. The password is not here: it is in the IDE password safe ([DataPasswords]).
@@ -89,11 +95,41 @@ class ConnectionConfig {
   /** An optional jump host before the SSH server: `[user@]host[:port]`. */
   var sshJump: String = ""
 
+  /** The environment of the connection. It gives the defaults of [color], [confirmWrites] and [readOnly]. */
+  var connectionType: ConnectionType = ConnectionType.NONE
+
+  /** A color as `#RRGGBB`. Empty means the color of [connectionType]. */
+  var color: String = ""
+
+  /** The folder of the connection in the tree. Empty means no folder. */
+  var group: String = ""
+
+  /** True when each change of data or schema asks the user first. */
+  var confirmWrites: Boolean = false
+
+  /** True when the IDE blocks each change of data or schema. */
+  var readOnly: Boolean = false
+
+  /** The time limit of one console statement in seconds. The console stops a statement that runs longer. 0 is no limit. */
+  var queryTimeout: Int = 0
+
+  /** The Java driver of a MongoDB connection. */
+  var mongoDriver: MongoDriver = MongoDriver.AUTO
+
+  /** What the AI can see of the connection. */
+  var aiAccess: dev.restudio.data.ai.AiAccess = dev.restudio.data.ai.AiAccess.DEFAULT
+
+  /** The number of rows of each table that the AI sees with [dev.restudio.data.ai.AiAccess.SAMPLE_ROWS]. */
+  var aiSampleRows: Int = 5
+
   fun copy(): ConnectionConfig = ConnectionConfig().also {
     it.id = id; it.name = name; it.kind = kind; it.host = host; it.port = port
     it.database = database; it.user = user; it.file = file; it.url = url
     it.tlsMode = tlsMode; it.tlsCaFile = tlsCaFile
     it.sshEnabled = sshEnabled; it.sshHost = sshHost; it.sshPort = sshPort; it.sshUser = sshUser; it.sshKeyFile = sshKeyFile; it.sshJump = sshJump
+    it.connectionType = connectionType; it.color = color; it.group = group; it.confirmWrites = confirmWrites; it.readOnly = readOnly
+    it.queryTimeout = queryTimeout; it.mongoDriver = mongoDriver
+    it.aiAccess = aiAccess; it.aiSampleRows = aiSampleRows
   }
 
   /** True when the adapter uses [url] instead of the host fields. */

@@ -24,7 +24,8 @@ import dev.restudio.data.model.DataKind
 class DockerClusterTest : BasePlatformTestCase() {
   fun `test Redis Cluster`() {
     if (!DockerSupport.enabled) return
-    val name = "restudio-data-redis-cluster"
+    // The process id keeps two test runs at the same time from removing the container of each other.
+    val name = "restudio-data-redis-cluster-${ProcessHandle.current().pid()}"
     val ports = List(3) { freePort() }
     cleanup(listOf(name)) {
       // Redis 8.12 refuses a cluster bus without TLS unless the bus port is marked as trusted.
@@ -32,10 +33,20 @@ class DockerClusterTest : BasePlatformTestCase() {
         "redis-server --port $port --cluster-enabled yes --cluster-port ${17001 + i} --cluster-config-file n$port.conf " +
         "--cluster-announce-ip 127.0.0.1 --cluster-bus-port-protected-mode no --appendonly no --daemonize yes"
       }.joinToString(" && ")
+      // A daemonized server can open its port after the start command returns. The create step waits for each node.
+      val ready = ports.joinToString(" && ") { "until redis-cli -p $it ping; do sleep 0.2; done" }
       val create = "redis-cli --cluster create ${ports.joinToString(" ") { "127.0.0.1:$it" }} --cluster-yes"
       docker("run", "-d", "--name", name, *ports.flatMap { listOf("-p", "127.0.0.1:$it:$it") }.toTypedArray(),
-             "redis:8", "sh", "-c", "$start && sleep 1 && $create && sleep infinity")
+             "redis:8", "sh", "-c", "$start && $ready && $create && sleep infinity")
       ports.forEach { waitForPort(it) }
+      // Each node sets its own cluster state from the gossip, and a busy machine makes the gossip slow.
+      // A node in the "fail" state refuses its slots with CLUSTERDOWN. Thus the test waits until all nodes are ok.
+      retry(120) {
+        for (port in ports) {
+          val info = docker("exec", name, "redis-cli", "-p", "$port", "cluster", "info")
+          check(info.contains("cluster_state:ok") && info.contains("cluster_slots_ok:16384")) { "The node $port is not ready: $info" }
+        }
+      }
       // The first node does not answer, so the client goes on to the next one.
       val config = ConnectionConfig().apply { kind = DataKind.REDIS; host = "127.0.0.1:${freePort()},127.0.0.1:${ports[1]}" }
       retry(60) {

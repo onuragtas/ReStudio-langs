@@ -51,20 +51,28 @@ object ResultExport {
 /**
  * Keeps the console text of each connection in the IDE config folder, so the text is there again after a restart.
  *
- * The file name is the connection id, so a rename of the connection keeps its console.
+ * The file name is the connection id, so a rename of the connection keeps its console. A connection can have more
+ * consoles. The console with the index 2 or more has the index in its file name.
  */
 object ConsoleStore {
   private val LOG = logger<ConsoleStore>()
 
-  private fun file(connectionId: String, extension: String): Path =
-    PathManager.getConfigDir().resolve("restudio-data").resolve("consoles").resolve("$connectionId.$extension")
+  private val folder: Path get() = PathManager.getConfigDir().resolve("restudio-data").resolve("consoles")
 
-  fun load(connectionId: String, extension: String): String =
-    runCatching { Files.readString(file(connectionId, extension)) }.getOrDefault("")
+  private fun file(connectionId: String, extension: String, index: Int): Path =
+    folder.resolve(if (index <= 1) "$connectionId.$extension" else "$connectionId-$index.$extension")
 
-  fun save(connectionId: String, extension: String, text: String) {
+  fun load(connectionId: String, extension: String, index: Int = 1): String =
+    runCatching { Files.readString(file(connectionId, extension, index)) }.getOrDefault("")
+
+  /** Saves the text. An empty extra console has no file, so its index is free again. */
+  fun save(connectionId: String, extension: String, text: String, index: Int = 1) {
     try {
-      val path = file(connectionId, extension)
+      val path = file(connectionId, extension, index)
+      if (index > 1 && text.isBlank()) {
+        Files.deleteIfExists(path)
+        return
+      }
       Files.createDirectories(path.parent)
       Files.writeString(path, text)
     }
@@ -73,7 +81,13 @@ object ConsoleStore {
     }
   }
 
+  /** Removes all consoles of the connection. */
   fun delete(connectionId: String) {
-    for (extension in listOf("sql", "redis", "js")) runCatching { Files.deleteIfExists(file(connectionId, extension)) }
+    runCatching {
+      Files.newDirectoryStream(folder).use { files ->
+        files.filter { it.fileName.toString().let { name -> name.startsWith("$connectionId.") || name.startsWith("$connectionId-") } }
+          .forEach { Files.deleteIfExists(it) }
+      }
+    }
   }
 }

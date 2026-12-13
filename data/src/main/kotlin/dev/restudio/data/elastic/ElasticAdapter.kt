@@ -132,7 +132,7 @@ class ElasticClient(private val bases: List<String>, private val auth: String?, 
  *
  * A search result is a table with one row for each hit. The `_source` fields of a hit can change.
  */
-class ElasticSession(private val client: ElasticClient) : DataSession {
+class ElasticSession(internal val client: ElasticClient) : DataSession {
   override val consoleExtension: String = "es"
 
   override fun children(parent: DataNode?): List<DataNode> = when (parent?.kind) {
@@ -177,7 +177,7 @@ class ElasticSession(private val client: ElasticClient) : DataSession {
     return toResult(json, millis)
   }
 
-  private fun toResult(json: JsonElement, millis: Long): QueryResult {
+  internal fun toResult(json: JsonElement, millis: Long): QueryResult {
     val hits = (json as? JsonObject)?.getAsJsonObject("hits")?.getAsJsonArray("hits")
     if (hits != null) return hitsTable(hits, json.asJsonObject, millis)
     if (json is JsonArray && json.all { it is JsonObject }) {
@@ -203,7 +203,9 @@ class ElasticSession(private val client: ElasticClient) : DataSession {
       listOf(hit.string("_index"), hit.string("_id"), show(hit.get("_score"))) + sourceColumns.map { show(source?.get(it)) }
     }
     val total = response.getAsJsonObject("hits")?.get("total")?.let { if (it is JsonObject) it.get("value")?.asLong else it.asLong } ?: rows.size.toLong()
-    val target = EditTarget(listOf("_index", "_id"), sourceColumns, emptyMap())
+    // When all hits come from one index, a new row goes to that index.
+    val index = hits.map { it.asJsonObject.string("_index") }.distinct().singleOrNull()
+    val target = EditTarget(listOf("_index", "_id"), sourceColumns, listOfNotNull(index?.let { INDEX to it }).toMap(), canInsert = index != null)
     return QueryResult.Table(columns, rows, total > rows.size, millis, target)
   }
 
@@ -213,6 +215,10 @@ class ElasticSession(private val client: ElasticClient) : DataSession {
    */
   override fun applyEdits(target: EditTarget, edits: List<RowEdit>): Int {
     for (edit in edits) {
+      if (edit is RowEdit.Insert) {
+        insert(target, edit)
+        continue
+      }
       val index = encode(edit.key.getValue("_index")!!)
       val id = encode(edit.key.getValue("_id")!!)
       when (edit) {
@@ -222,9 +228,20 @@ class ElasticSession(private val client: ElasticClient) : DataSession {
           client.request("POST", "/$index/_update/$id?refresh=true", JsonObject().apply { add("doc", doc) }.toString())
         }
         is RowEdit.Delete -> client.request("DELETE", "/$index/_doc/$id?refresh=true", null)
+        is RowEdit.Insert -> Unit
       }
     }
     return edits.size
+  }
+
+  /** Adds a new row as a document. The `_index` cell or the index of the result is the index; an empty `_id` lets the server make one. */
+  private fun insert(target: EditTarget, edit: RowEdit.Insert) {
+    val index = edit.values["_index"]?.takeIf { it.isNotBlank() } ?: target.handle[INDEX] ?: error(DataBundle.message("elastic.error.index"))
+    val source = JsonObject()
+    edit.values.filterKeys { it !in META_COLUMNS }.forEach { (field, text) -> source.add(field, value(text)) }
+    val id = edit.values["_id"]?.takeIf { it.isNotBlank() }
+    if (id == null) client.request("POST", "/${encode(index)}/_doc?refresh=true", source.toString())
+    else client.request("PUT", "/${encode(index)}/_doc/${encode(id)}?refresh=true", source.toString())
   }
 
   private fun value(text: String?): JsonElement {
@@ -263,7 +280,8 @@ class ElasticSession(private val client: ElasticClient) : DataSession {
     const val MAX_ROWS = 500
     const val PREVIEW = 100
     private const val MAX_COMPLETION_INDICES = 200
-    private const val INDEX = "index"
+    const val INDEX = "index"
+    private val META_COLUMNS = setOf("_index", "_id", "_score")
     private val COMPACT = GsonBuilder().disableHtmlEscaping().create()
 
     /** The request words and the query DSL words that the console completion offers. */

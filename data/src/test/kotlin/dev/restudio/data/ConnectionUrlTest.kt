@@ -1,6 +1,9 @@
 package dev.restudio.data
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.restudio.data.jdbc.JdbcDialect
+import dev.restudio.data.jdbc.JdbcTarget
+import dev.restudio.data.jdbc.NativeUrls
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataKind
 import dev.restudio.data.model.TlsMode
@@ -45,5 +48,19 @@ class ConnectionUrlTest : BasePlatformTestCase() {
   fun `test rejects a wrong redis url`() {
     assertTrue(runCatching { RedisTarget.parse("http://x", null, null, TlsMode.DISABLE) }.isFailure)
     assertTrue(runCatching { RedisTarget.parse("redis://x/abc", null, null, TlsMode.DISABLE) }.isFailure)
+  }
+
+  fun `test changes a native URL to a JDBC URL`() {
+    assertEquals(JdbcTarget("jdbc:postgresql://127.0.0.1:5432/olr", "olr", "p@ss:w"),
+                 NativeUrls.toJdbc("postgresql://olr:p%40ss:w@127.0.0.1:5432/olr", JdbcDialect.POSTGRESQL))
+    assertEquals(JdbcTarget("jdbc:postgresql://h1:5432,h2:5433/shop?sslmode=require", "app", null),
+                 NativeUrls.toJdbc("postgres://app@h1:5432,h2:5433/shop?sslmode=require", JdbcDialect.POSTGRESQL))
+    assertEquals(JdbcTarget("jdbc:mariadb://db/sales", "root", "pw"), NativeUrls.toJdbc("mysql://root:pw@db/sales", JdbcDialect.MYSQL))
+    // A JDBC URL stays as it is.
+    val jdbc = "jdbc:postgresql://h/db?user=a"
+    assertEquals(JdbcTarget(jdbc, null, null), NativeUrls.toJdbc(jdbc, JdbcDialect.POSTGRESQL))
+    val config = ConnectionConfig().apply { kind = DataKind.POSTGRESQL; url = "postgresql://olr:change@h/olr" }
+    assertTrue(config.usesUrl)
+    assertEquals("postgresql://olr:***@h/olr", config.location())
   }
 }

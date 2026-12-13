@@ -15,7 +15,7 @@ import dev.restudio.data.mongo.MongoSession
  * tables in the statement, the tables and the keywords.
  */
 object ConsoleCompletion {
-  enum class Kind { SCHEMA, TABLE, VIEW, COLUMN, KEYWORD, METHOD }
+  enum class Kind { SCHEMA, TABLE, VIEW, COLUMN, KEYWORD, METHOD, JOIN }
 
   data class Item(val text: String, val kind: Kind, val detail: String? = null)
 
@@ -50,7 +50,9 @@ object ConsoleCompletion {
     }
 
     if (TABLE_CONTEXT.containsMatchIn(beforePrefix)) {
-      val items = model.tables.map(::tableItem) + schemas(model)
+      // After JOIN, the foreign keys of the tables before give whole join clauses first.
+      val joins = if (JOIN_CONTEXT.containsMatchIn(beforePrefix)) joins(model, aliases(before)) else emptyList()
+      val items = joins + model.tables.map(::tableItem) + schemas(model)
       return Result(prefix, items)
     }
 
@@ -123,6 +125,34 @@ object ConsoleCompletion {
     return Result(prefix, emptyList())
   }
 
+  /**
+   * The join clauses to and from the tables of [aliases], from the foreign keys, for example
+   * `customers c ON c.id = o.customer_id`.
+   */
+  fun joins(model: CompletionModel, aliases: Map<String, String>): List<Item> {
+    // One alias for each table: the short alias when the statement has one, else the table name.
+    val tables = LinkedHashMap<String, String>()
+    for ((alias, table) in aliases) {
+      val name = unquote(table.substringAfterLast('.')).lowercase()
+      if (name !in tables || tables[name] == name) tables[name] = alias
+    }
+    val used = aliases.keys.toMutableSet()
+    val result = mutableListOf<Item>()
+    fun add(other: String, otherColumns: List<String>, alias: String, columns: List<String>) {
+      val base = other.filter { it.isLetter() }.take(1).lowercase().ifEmpty { "t" }
+      val otherAlias = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base$it" }.first { it !in used }
+      val condition = otherColumns.indices.joinToString(" AND ") { "$otherAlias.${otherColumns[it]} = $alias.${columns[it]}" }
+      result += Item("$other $otherAlias ON $condition", Kind.JOIN, other)
+    }
+    for ((name, alias) in tables) {
+      for (key in model.foreignKeys) {
+        if (key.fromTable.equals(name, ignoreCase = true)) add(key.toTable, key.toColumns, alias, key.fromColumns)
+        if (key.toTable.equals(name, ignoreCase = true)) add(key.fromTable, key.fromColumns, alias, key.toColumns)
+      }
+    }
+    return result.distinctBy { it.text }
+  }
+
   private fun tableItem(table: CompletionModel.TableInfo) =
     Item(table.name, if (table.isView) Kind.VIEW else Kind.TABLE, table.schema)
 
@@ -152,6 +182,7 @@ object ConsoleCompletion {
 
   private fun unquote(name: String) = name.trim().removeSurrounding("\"").removeSurrounding("`")
 
+  private val JOIN_CONTEXT = Regex("""(?i)\bjoin\s+$""")
   private val TABLE_CONTEXT = Regex("""(?i)\b(from|join|into|update|table)\s+((?:[\w"`.]+\s*(?:\w+\s*)?,\s*)*)$""")
   private val TABLE_REFERENCE = Regex("""(?i)\b(?:from|join|update|into)\s+((?:[\w"`]+\.)?[\w"`]+)(?:\s+(?:as\s+)?([A-Za-z_]\w*))?""")
   private val NOT_ALIASES = setOf(

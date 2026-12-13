@@ -1,0 +1,248 @@
+package dev.restudio.data.ai.mcp
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.intellij.openapi.diagnostic.logger
+import dev.restudio.data.ai.AiAccess
+import dev.restudio.data.ai.effectiveAiAccess
+import dev.restudio.data.api.DataNode
+import dev.restudio.data.api.DataSession
+import dev.restudio.data.api.NodeKind
+import dev.restudio.data.api.QueryResult
+import dev.restudio.data.model.ConnectionConfig
+import dev.restudio.data.model.DataConnector
+import dev.restudio.data.model.WriteDecision
+import dev.restudio.data.model.WriteGuard
+import java.util.concurrent.ConcurrentHashMap
+
+/** An error that a tool gives to the MCP client as an error result. */
+class McpToolError(message: String) : Exception(message)
+
+/**
+ * The tools of the MCP server. They use their own sessions, apart from the sessions of the projects. Each tool checks the
+ * [AiAccess] of the connection. A connection with [AiAccess.NONE] is not visible.
+ *
+ * [allowWrites] is the "Allow writes from MCP" setting. A write also needs a connection without write rules: the MCP
+ * server cannot ask the user to confirm.
+ */
+class McpTools(
+  private val connections: () -> List<ConnectionConfig>,
+  private val allowWrites: () -> Boolean,
+  private val password: (ConnectionConfig) -> String?,
+  private val sshSecret: (ConnectionConfig) -> String?,
+) : AutoCloseable {
+  private val sessions = ConcurrentHashMap<String, DataSession>()
+  private val locks = ConcurrentHashMap<String, Any>()
+
+  /** The tool definitions of `tools/list`. */
+  fun definitions(): JsonArray = JsonArray().apply {
+    add(tool("list_connections", "Lists the database connections that the AI can see, with their kinds and access levels.", JsonObject()))
+    add(tool(
+      "list_objects",
+      "Lists the objects below a path in the tree of a connection: databases, schemas, tables, collections or keys. " +
+      "An empty path gives the top level. Each path item is the name of an object at that level.",
+      props("connection" to string("The id or the name of the connection."), "path" to stringArray("The object names from the top level.")),
+      "connection",
+    ))
+    add(tool(
+      "describe_table",
+      "Gives the columns and the foreign keys of a table or a view.",
+      props("connection" to string("The id or the name of the connection."), "table" to string("The table name."), "schema" to string("The schema name, if the database has schemas.")),
+      "connection", "table",
+    ))
+    add(tool(
+      "run_query",
+      "Runs one statement in the console language of the connection and gives the rows. The tool refuses a change of " +
+      "data or schema unless the user allowed writes from MCP and the connection has no write rules.",
+      props(
+        "connection" to string("The id or the name of the connection."),
+        "sql" to string("The statement."),
+        "limit" to JsonObject().apply {
+          addProperty("type", "integer")
+          addProperty("description", "The largest number of rows to give. The default is $DEFAULT_LIMIT, the maximum $MAX_LIMIT.")
+        },
+      ),
+      "connection", "sql",
+    ))
+  }
+
+  /** Runs the tool [name] with [arguments]. It gives the JSON result, or throws [McpToolError]. */
+  fun call(name: String, arguments: JsonObject): JsonElement = when (name) {
+    "list_connections" -> listConnections()
+    "list_objects" -> listObjects(find(arguments.text("connection")), arguments.getAsJsonArray("path")?.map { it.asString }.orEmpty())
+    "describe_table" -> describeTable(find(arguments.text("connection")), arguments.text("table"), arguments.optionalText("schema"))
+    "run_query" -> runQuery(find(arguments.text("connection")), arguments.text("sql"), arguments.get("limit")?.asInt ?: DEFAULT_LIMIT)
+    else -> throw McpToolError("Unknown tool: $name")
+  }
+
+  private fun visible(): List<ConnectionConfig> = connections().filter { it.effectiveAiAccess.allows(AiAccess.NAMES) }
+
+  private fun listConnections(): JsonElement = JsonArray().apply {
+    for (config in visible()) {
+      add(JsonObject().apply {
+        addProperty("id", config.id)
+        addProperty("name", config.name)
+        addProperty("kind", config.kind.displayName)
+        addProperty("type", config.connectionType.name.lowercase())
+        addProperty("access", config.effectiveAiAccess.name.lowercase())
+        addProperty("readOnly", config.readOnly || config.confirmWrites)
+      })
+    }
+  }
+
+  private fun listObjects(config: ConnectionConfig, path: List<String>): JsonElement {
+    val columns = config.effectiveAiAccess.allows(AiAccess.COLUMNS)
+    val nodes = withSession(config) { session ->
+      var parent: DataNode? = null
+      for (name in path) {
+        parent = session.children(parent).firstOrNull { it.name == name } ?: throw McpToolError("No object \"$name\" in the path ${path.joinToString("/")}")
+        if (parent.kind == NodeKind.COLUMN && !columns) throw McpToolError("The access level of the connection does not show columns.")
+      }
+      session.children(parent)
+    }
+    return JsonArray().apply {
+      for (node in nodes.filter { columns || it.kind != NodeKind.COLUMN }) {
+        add(JsonObject().apply {
+          addProperty("name", node.name)
+          addProperty("kind", node.kind.name.lowercase())
+          if (columns) node.detail?.let { addProperty("detail", it) }
+          addProperty("leaf", node.leaf)
+        })
+      }
+    }
+  }
+
+  private fun describeTable(config: ConnectionConfig, table: String, schema: String?): JsonElement {
+    if (!config.effectiveAiAccess.allows(AiAccess.COLUMNS)) throw McpToolError("The access level of the connection does not show columns.")
+    val model = withSession(config) { it.completionModel() }
+    val matches = model.tables.filter { it.name.equals(table, ignoreCase = true) && (schema == null || it.schema.equals(schema, ignoreCase = true)) }
+    val info = matches.firstOrNull { it.name == table } ?: matches.firstOrNull() ?: throw McpToolError("No table \"$table\"")
+    return JsonObject().apply {
+      info.schema?.let { addProperty("schema", it) }
+      addProperty("table", info.name)
+      addProperty("view", info.isView)
+      add("columns", JsonArray().apply { info.columns.forEach { add(it) } })
+      add("foreignKeys", JsonArray().apply {
+        for (key in model.foreignKeys.filter { it.fromTable == info.name && it.fromSchema == info.schema || it.toTable == info.name && it.toSchema == info.schema }) {
+          add(JsonObject().apply {
+            addProperty("from", listOfNotNull(key.fromSchema, key.fromTable).joinToString(".") + key.fromColumns.joinToString(", ", "(", ")"))
+            addProperty("to", listOfNotNull(key.toSchema, key.toTable).joinToString(".") + key.toColumns.joinToString(", ", "(", ")"))
+          })
+        }
+      })
+    }
+  }
+
+  private fun runQuery(config: ConnectionConfig, sql: String, limit: Int): JsonElement {
+    if (!config.effectiveAiAccess.allows(AiAccess.SAMPLE_ROWS)) {
+      throw McpToolError("The access level of the connection does not allow row values. Set it to \"Schema and sample rows\" in the connection settings.")
+    }
+    if (sql.isBlank()) throw McpToolError("The statement is empty.")
+    val rows = limit.coerceIn(1, MAX_LIMIT)
+    val result = withSession(config) { session ->
+      if (WriteGuard.isWrite(session.consoleExtension, sql)) checkWrite(config)
+      session.execute(sql)
+    }
+    return when (result) {
+      is QueryResult.Message -> JsonObject().apply { addProperty("message", result.text) }
+      is QueryResult.Table -> JsonObject().apply {
+        add("columns", JsonArray().apply { result.columns.forEach { add(it) } })
+        add("rows", JsonArray().apply {
+          for (row in result.rows.take(rows)) add(JsonArray().apply { row.forEach { add(it) } })
+        })
+        addProperty("truncated", result.truncated || result.rows.size > rows)
+      }
+    }
+  }
+
+  private fun checkWrite(config: ConnectionConfig) {
+    if (!allowWrites()) throw McpToolError("The statement changes data or schema. Writes from MCP are off in the ReStudio Data AI settings.")
+    when (WriteGuard.decide(config, write = true)) {
+      WriteDecision.DENY -> throw McpToolError("The connection is read-only.")
+      WriteDecision.CONFIRM -> throw McpToolError("The connection asks the user to confirm each change. The MCP server cannot ask, so it refuses the change.")
+      WriteDecision.ALLOW -> Unit
+    }
+  }
+
+  private fun find(connection: String): ConnectionConfig {
+    val all = visible()
+    return all.firstOrNull { it.id == connection } ?: all.firstOrNull { it.name == connection }
+           ?: throw McpToolError("No connection \"$connection\" that the AI can see. Call list_connections.")
+  }
+
+  /** Runs [block] with the session of [config]. Only one call at a time uses a session. A failed session closes. */
+  private fun <T> withSession(config: ConnectionConfig, block: (DataSession) -> T): T {
+    synchronized(locks.computeIfAbsent(config.id) { Any() }) {
+      val session = sessions[config.id] ?: try {
+        DataConnector.connect(config, password(config), sshSecret(config)).also { sessions[config.id] = it }
+      }
+      catch (e: Exception) {
+        throw McpToolError("Cannot connect: ${e.message ?: e.javaClass.simpleName}")
+      }
+      try {
+        return block(session)
+      }
+      catch (e: McpToolError) {
+        throw e
+      }
+      catch (e: Exception) {
+        // A broken connection opens again on the next call.
+        if (session.isBroken()) sessions.remove(config.id)?.closeQuietly()
+        throw McpToolError(e.message ?: e.javaClass.simpleName)
+      }
+    }
+  }
+
+  private fun DataSession.isBroken(): Boolean = runCatching { children(null); false }.getOrDefault(true)
+
+  override fun close() {
+    sessions.values.forEach { it.closeQuietly() }
+    sessions.clear()
+  }
+
+  private fun DataSession.closeQuietly() {
+    try {
+      close()
+    }
+    catch (e: Exception) {
+      LOG.info("Cannot close the MCP session", e)
+    }
+  }
+
+  companion object {
+    const val DEFAULT_LIMIT = 100
+    const val MAX_LIMIT = 1000
+    private val LOG = logger<McpTools>()
+
+    private fun tool(name: String, description: String, properties: JsonObject, vararg required: String) = JsonObject().apply {
+      addProperty("name", name)
+      addProperty("description", description)
+      add("inputSchema", JsonObject().apply {
+        addProperty("type", "object")
+        add("properties", properties)
+        add("required", JsonArray().apply { required.forEach { add(it) } })
+        addProperty("additionalProperties", false)
+      })
+    }
+
+    private fun props(vararg entries: Pair<String, JsonObject>) = JsonObject().apply { entries.forEach { (name, schema) -> add(name, schema) } }
+
+    private fun string(description: String) = JsonObject().apply {
+      addProperty("type", "string")
+      addProperty("description", description)
+    }
+
+    private fun stringArray(description: String) = JsonObject().apply {
+      addProperty("type", "array")
+      add("items", JsonParser.parseString("""{"type":"string"}"""))
+      addProperty("description", description)
+    }
+
+    private fun JsonObject.text(name: String): String =
+      get(name)?.takeIf { it.isJsonPrimitive }?.asString ?: throw McpToolError("The argument \"$name\" is missing.")
+
+    private fun JsonObject.optionalText(name: String): String? = get(name)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotEmpty() }
+  }
+}

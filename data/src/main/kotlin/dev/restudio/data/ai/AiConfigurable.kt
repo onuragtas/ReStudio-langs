@@ -1,0 +1,142 @@
+package dev.restudio.data.ai
+
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.options.BoundConfigurable
+import com.intellij.openapi.ui.DialogPanel
+import com.intellij.ui.components.JBPasswordField
+import com.intellij.ui.components.JBTextArea
+import com.intellij.ui.dsl.builder.AlignX
+import com.intellij.ui.dsl.builder.bindIntText
+import com.intellij.ui.dsl.builder.bindItem
+import com.intellij.ui.dsl.builder.bindSelected
+import com.intellij.ui.dsl.builder.bindText
+import com.intellij.ui.dsl.builder.columns
+import com.intellij.ui.dsl.builder.panel
+import com.intellij.ui.dsl.builder.selected
+import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
+import com.intellij.util.ui.JBFont
+import dev.restudio.data.DataBundle
+import dev.restudio.data.ai.mcp.McpServer
+import dev.restudio.data.ai.mcp.McpService
+import java.awt.datatransfer.StringSelection
+import javax.swing.JLabel
+
+/** The settings page Settings | Tools | ReStudio Data AI. */
+class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")) {
+  private val keyField = JBPasswordField()
+
+  /** The API key in the password safe, after the background read. Null until the read ends. */
+  private var savedKey: String? = null
+  private val mcpStatus = JLabel()
+  private val mcpConfig = JBTextArea(7, 60).apply {
+    isEditable = false
+    font = JBFont.create(java.awt.Font(java.awt.Font.MONOSPACED, java.awt.Font.PLAIN, font.size))
+  }
+  private var mcpToken: String? = null
+
+  override fun createPanel(): DialogPanel {
+    loadSecrets()
+    return panel {
+      row(DataBundle.message("ai.settings.provider")) {
+        comboBox(AiProvider.entries, textListCellRenderer("") { it: AiProvider -> DataBundle.message("ai.provider." + it.name.lowercase()) })
+          .bindItem({ AiSettings.provider }, { AiSettings.provider = it ?: AiProvider.OFF })
+          .comment(DataBundle.message("ai.settings.provider.comment"))
+      }
+      row(DataBundle.message("ai.settings.base.url")) {
+        textField().bindText(AiSettings::baseUrl).align(AlignX.FILL).comment(DataBundle.message("ai.settings.base.url.comment"))
+      }
+      row(DataBundle.message("ai.settings.model")) {
+        textField().bindText(AiSettings::model).columns(30).comment(DataBundle.message("ai.settings.model.comment", AiProvider.ANTHROPIC.defaultModel))
+      }
+      row(DataBundle.message("ai.settings.key")) {
+        cell(keyField).align(AlignX.FILL).comment(DataBundle.message("ai.settings.key.comment"))
+      }
+      row(DataBundle.message("ai.settings.max.tokens")) {
+        intTextField(256..128_000).bindIntText(AiSettings::maxTokens).columns(8)
+      }
+      group(DataBundle.message("ai.settings.mcp")) {
+        lateinit var enabled: com.intellij.ui.dsl.builder.Cell<javax.swing.JCheckBox>
+        row {
+          enabled = checkBox(DataBundle.message("ai.settings.mcp.enabled")).bindSelected(AiSettings::mcpEnabled)
+            .comment(DataBundle.message("ai.settings.mcp.enabled.comment"))
+        }
+        row {
+          checkBox(DataBundle.message("ai.settings.mcp.writes")).bindSelected(AiSettings::mcpAllowWrites)
+            .comment(DataBundle.message("ai.settings.mcp.writes.comment"))
+        }.enabledIf(enabled.selected)
+        row { cell(mcpStatus) }
+        row(DataBundle.message("ai.settings.mcp.config")) {
+          cell(mcpConfig).align(AlignX.FILL)
+        }
+        row {
+          button(DataBundle.message("ai.settings.mcp.copy")) {
+            CopyPasteManager.getInstance().setContents(StringSelection(mcpConfig.text))
+          }
+          button(DataBundle.message("ai.settings.mcp.new.token")) { newToken() }
+        }
+      }
+    }
+  }
+
+  override fun isModified(): Boolean = super.isModified() || savedKey != null && String(keyField.password) != savedKey
+
+  override fun apply() {
+    super.apply()
+    val key = String(keyField.password)
+    val keyChanged = savedKey != null && key != savedKey
+    if (keyChanged) savedKey = key
+    background {
+      if (keyChanged) AiSecrets.apiKey = key
+      val error = McpService.getInstance().sync()
+      showMcp(error?.message)
+    }
+  }
+
+  override fun reset() {
+    super.reset()
+    savedKey?.let { keyField.text = it }
+  }
+
+  private fun loadSecrets() {
+    background {
+      val key = AiSecrets.apiKey.orEmpty()
+      mcpToken = AiSecrets.mcpToken
+      ApplicationManager.getApplication().invokeLater({
+        savedKey = key
+        keyField.text = key
+      }, ModalityState.any())
+      showMcp(null)
+    }
+  }
+
+  private fun newToken() {
+    background {
+      mcpToken = AiSecrets.newMcpToken()
+      val error = McpService.getInstance().sync(restart = true)
+      showMcp(error?.message)
+    }
+  }
+
+  /** Shows the state of the MCP server and the client configuration. Call it on a background thread. */
+  private fun showMcp(error: String?) {
+    val token = mcpToken ?: AiSecrets.mcpToken.also { mcpToken = it }
+    val url = McpService.getInstance().url
+    val port = AiSettings.mcpPort
+    val status = when {
+      error != null -> DataBundle.message("ai.settings.mcp.failed", error)
+      url != null -> DataBundle.message("ai.settings.mcp.running", url)
+      else -> DataBundle.message("ai.settings.mcp.stopped")
+    }
+    val configText = McpServer.clientConfig(url ?: "http://127.0.0.1:${if (port > 0) port else "<port>"}${McpServer.PATH}", token)
+    ApplicationManager.getApplication().invokeLater({
+      mcpStatus.text = status
+      mcpConfig.text = configText
+    }, ModalityState.any())
+  }
+
+  private fun background(block: () -> Unit) {
+    ApplicationManager.getApplication().executeOnPooledThread(block)
+  }
+}

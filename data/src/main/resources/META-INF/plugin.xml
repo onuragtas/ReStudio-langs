@@ -17,7 +17,26 @@
     <toolWindow id="Databases" anchor="right" icon="AllIcons.Nodes.DataTables"
                 factoryClass="dev.restudio.data.ui.DataToolWindowFactory"/>
     <fileEditorProvider implementation="dev.restudio.data.ui.DataConsoleEditorProvider"/>
+    <fileEditorProvider implementation="dev.restudio.data.ui.RedisKeyEditorProvider"/>
+    <fileEditorProvider implementation="dev.restudio.data.ui.RedisServerEditorProvider"/>
+    <fileEditorProvider implementation="dev.restudio.data.ui.TableDataEditorProvider"/>
+    <fileEditorProvider implementation="dev.restudio.data.schema.ErDiagramEditorProvider"/>
+    <fileEditorProvider implementation="dev.restudio.data.ui.SourceEditorProvider"/>
+    <fileEditorProvider implementation="dev.restudio.data.admin.DatabaseServerEditorProvider"/>
     <completion.contributor language="any" order="first" implementationClass="dev.restudio.data.completion.DataCompletionContributor"/>
     <typedHandler implementation="dev.restudio.data.completion.DataConsoleTypedHandler" order="first"/>
+    <searchEverywhereContributor implementation="dev.restudio.data.search.DataSearchContributorFactory"/>
+    <projectCloseHandler implementation="dev.restudio.data.grid.PendingTransactionsCloseHandler"/>
+    <applicationConfigurable parentId="tools" instance="dev.restudio.data.ai.AiConfigurable"
+                             id="dev.restudio.data.ai" key="ai.settings.title"/>
+    <postStartupActivity implementation="dev.restudio.data.ai.mcp.McpStartup"/>
   </extensions>
+
+  <actions>
+    <action id="ReStudio.Data.RunSqlFile" class="dev.restudio.data.console.RunSqlFileAction" icon="AllIcons.Actions.Execute">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+      <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+    </action>
+  </actions>
 </idea-plugin>

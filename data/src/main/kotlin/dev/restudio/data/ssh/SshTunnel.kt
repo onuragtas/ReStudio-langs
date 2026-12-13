@@ -129,7 +129,7 @@ class SshTunnel private constructor(private val sessions: List<Session>, val loc
 }
 
 /** A session through an SSH tunnel. Its close also closes the tunnel. */
-class TunneledSession(private val delegate: DataSession, private val tunnel: SshTunnel) : DataSession by delegate {
+class TunneledSession(val delegate: DataSession, internal val tunnel: SshTunnel) : DataSession by delegate {
   override fun close() {
     try {
       delegate.close()

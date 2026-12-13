@@ -7,6 +7,7 @@ import dev.restudio.data.DockerSupport.freePort
 import dev.restudio.data.DockerSupport.retry
 import dev.restudio.data.DockerSupport.run
 import dev.restudio.data.DockerSupport.waitForPort
+import dev.restudio.data.api.DataNode
 import dev.restudio.data.api.NodeKind
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.api.RowEdit
@@ -21,6 +22,7 @@ import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.StringDeserializer
 import java.nio.file.Files
 import java.nio.file.Path
+import dev.restudio.data.ui.SourceTab
 
 /** Kafka, Elasticsearch, TLS and the SSH jump host against real servers in Docker. */
 class DockerSourcesTest : BasePlatformTestCase() {
@@ -52,6 +54,8 @@ class DockerSourcesTest : BasePlatformTestCase() {
         assertEquals(listOf("{\"n\": 1}", "{\"n\": 2}", "{\"n\": 3}"), all.rows.map { it[4] })
         assertEquals("source=test", all.rows[0][5])
         assertEquals(listOf("{\"n\": 3}"), (session.execute("consume orders --last 1") as QueryResult.Table).rows.map { it[4] })
+        TreeWalk.check(session)
+        IndexScenario.check(session, mapOf("orders" to NodeKind.COLLECTION))
 
         val folders = session.children(null)
         val orders = session.children(folders[0]).single { it.name == "orders" }
@@ -69,6 +73,9 @@ class DockerSourcesTest : BasePlatformTestCase() {
         assertEquals(row[3], row[4])
         assertTrue((session.execute("describe orders") as QueryResult.Table).rows.any { it[0] == "retention.ms" })
         assertTrue(session.completionModel().tables.any { it.name == "orders" })
+        checkKafkaEditors(session) { group, partition, offset -> commit(port, group, partition, offset) }
+        val billing = DataNode(NodeKind.OTHER, "billing", mapOf("group" to "billing"))
+        checkSourceEditorUi(project, testRootDisposable, config, null, listOf(SourceTab.KAFKA_TOPIC to orders, SourceTab.KAFKA_GROUP to billing))
         session.execute("delete-topic orders")
       }
     }
@@ -98,6 +105,8 @@ class DockerSourcesTest : BasePlatformTestCase() {
                         "\"address\": {\"properties\": {\"city\": {\"type\": \"keyword\"}}}}}}")
         session.execute("PUT /orders/_doc/1?refresh=true\n{\"customer\": \"ada\", \"total\": 120, \"address\": {\"city\": \"London\"}}")
         session.execute("PUT /orders/_doc/2?refresh=true\n{\"customer\": \"bob\", \"total\": 30}")
+        TreeWalk.check(session)
+        IndexScenario.check(session, mapOf("orders" to NodeKind.COLLECTION))
 
         val orders = session.children(null).single { it.name == "orders" }
         assertTrue(orders.detail, orders.detail!!.startsWith("2 docs"))
@@ -119,6 +128,8 @@ class DockerSourcesTest : BasePlatformTestCase() {
         val error = runCatching { session.execute("GET /missing/_search") }.exceptionOrNull()
         assertTrue(error?.message, error?.message?.contains("index_not_found_exception") == true)
         assertEquals(listOf("address", "address.city", "customer", "total"), session.completionModel().tables.single { it.name == "orders" }.columns)
+        checkElasticEditors(session)
+        checkSourceEditorUi(project, testRootDisposable, config, null, listOf(SourceTab.ELASTIC_INDEX to orders))
       }
     }
   }

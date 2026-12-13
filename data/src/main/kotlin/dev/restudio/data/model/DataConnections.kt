@@ -46,6 +46,7 @@ class DataConnections : PersistentStateComponent<DataConnections.State> {
     val index = state.connections.indexOfFirst { it.id == config.id }
     if (index >= 0) state.connections[index] = config.copy() else state.connections.add(config.copy())
     dispatcher.multicaster.connectionsChanged()
+    flush()
   }
 
   fun remove(id: String) {
@@ -53,7 +54,16 @@ class DataConnections : PersistentStateComponent<DataConnections.State> {
     DataPasswords.set(id, null)
     DataPasswords.setSsh(id, null)
     ConsoleStore.delete(id)
+    dev.restudio.data.console.QueryHistory.clear(id)
     dispatcher.multicaster.connectionsChanged()
+    flush()
+  }
+
+  /** Writes the settings to disk at once, so a crash of the IDE does not lose a changed connection. */
+  private fun flush() {
+    val application = com.intellij.openapi.application.ApplicationManager.getApplication()
+    if (application.isUnitTestMode) return
+    application.invokeLater { application.saveSettings() }
   }
 
   fun addListener(listener: Listener, parent: com.intellij.openapi.Disposable) {

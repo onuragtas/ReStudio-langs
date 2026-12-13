@@ -9,7 +9,9 @@ import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.ui.components.JBPasswordField
 import com.intellij.ui.components.JBTextField
 import com.intellij.ui.dsl.builder.AlignX
+import com.intellij.ui.dsl.builder.bindIntText
 import com.intellij.ui.dsl.builder.bindItem
+import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.selected
 import com.intellij.ui.dsl.builder.bindText
@@ -17,8 +19,11 @@ import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.layout.ComponentPredicate
 import dev.restudio.data.DataBundle
 import dev.restudio.data.model.ConnectionConfig
+import dev.restudio.data.model.ConnectionType
+import dev.restudio.data.model.DataConnections
 import dev.restudio.data.model.DataConnector
 import dev.restudio.data.model.DataKind
+import dev.restudio.data.model.MongoDriver
 import dev.restudio.data.model.TlsMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,6 +45,12 @@ class ConnectionDialog(
   private val portText: String get() = portField.text.trim()
   private val urlField = JBTextField()
   private lateinit var urlComment: javax.swing.JEditorPane
+  private lateinit var typeBox: JComboBox<ConnectionType>
+  private lateinit var customColor: javax.swing.JCheckBox
+  private val colorPanel = com.intellij.ui.ColorPanel()
+  private lateinit var groupBox: JComboBox<String>
+  private lateinit var confirmBox: javax.swing.JCheckBox
+  private lateinit var readOnlyBox: javax.swing.JCheckBox
 
   /** The password that the user typed. */
   val password: String get() = String(passwordField.password)
@@ -84,8 +95,8 @@ class ConnectionDialog(
       }
     }
     row(DataBundle.message("dialog.url")) {
-      cell(urlField).bindText(config::url).align(AlignX.FILL)
-      urlComment = comment("").component
+      // The comment goes below the field. Next to the field, the long text takes the width of the field.
+      urlComment = cell(urlField).bindText(config::url).align(AlignX.FILL).comment(" ").comment!!
     }.visibleIf(hasUrl)
     row(DataBundle.message("dialog.host")) {
       textField().bindText(config::host).align(AlignX.FILL)
@@ -96,6 +107,17 @@ class ConnectionDialog(
     row(DataBundle.message("dialog.database")) { textField().bindText(config::database).align(AlignX.FILL) }.visibleIf(server).enabledIf(noUrl)
     row(DataBundle.message("dialog.user")) { textField().bindText(config::user).align(AlignX.FILL) }.visibleIf(server)
     row(DataBundle.message("dialog.password")) { cell(passwordField).align(AlignX.FILL) }.visibleIf(server)
+    val mongo = object : ComponentPredicate() {
+      override fun invoke() = kindBox.selectedItem == DataKind.MONGODB
+      override fun addListener(listener: (Boolean) -> Unit) {
+        kindBox.addItemListener { listener(invoke()) }
+      }
+    }
+    row(DataBundle.message("dialog.mongo.driver")) {
+      comboBox(MongoDriver.entries, com.intellij.ui.dsl.listCellRenderer.textListCellRenderer("") { it: MongoDriver -> DataBundle.message("dialog.mongo.driver." + it.name.lowercase()) })
+        .bindItem({ config.mongoDriver }, { config.mongoDriver = it ?: MongoDriver.AUTO })
+        .comment(DataBundle.message("dialog.mongo.driver.comment"))
+    }.visibleIf(mongo)
     row(DataBundle.message("dialog.tls")) {
       comboBox(TlsMode.entries, com.intellij.ui.dsl.listCellRenderer.textListCellRenderer("") { it: TlsMode -> DataBundle.message("dialog.tls." + it.name.lowercase()) })
         .bindItem({ config.tlsMode }, { config.tlsMode = it ?: TlsMode.DISABLE })
@@ -129,6 +151,40 @@ class ConnectionDialog(
         textField().bindText(config::sshJump).align(AlignX.FILL).comment(DataBundle.message("dialog.ssh.jump.comment"))
       }.enabledIf(enabled)
     }.apply { expanded = config.sshEnabled }.visibleIf(server)
+    group(DataBundle.message("dialog.environment")) {
+      row(DataBundle.message("dialog.connection.type")) {
+        typeBox = comboBox(ConnectionType.entries, com.intellij.ui.dsl.listCellRenderer.textListCellRenderer("") { it: ConnectionType -> ConnectionDecor.typeName(it) })
+          .bindItem({ config.connectionType }, { config.connectionType = it ?: ConnectionType.NONE }).component
+      }
+      row(DataBundle.message("dialog.color")) {
+        customColor = checkBox(DataBundle.message("dialog.color.custom")).component
+        cell(colorPanel)
+      }.rowComment(DataBundle.message("dialog.color.comment"))
+      row(DataBundle.message("dialog.group")) {
+        val groups = (DataConnections.getInstance().all.map { it.group.trim() } + config.group).filter { it.isNotEmpty() }.distinct().sorted()
+        groupBox = comboBox(listOf("") + groups).applyToComponent {
+          isEditable = true
+          selectedItem = config.group
+        }.align(AlignX.FILL).comment(DataBundle.message("dialog.group.comment")).component
+      }
+      row { confirmBox = checkBox(DataBundle.message("dialog.confirm.writes")).bindSelected(config::confirmWrites).component }
+      row { readOnlyBox = checkBox(DataBundle.message("dialog.read.only")).bindSelected(config::readOnly).component }
+      row(DataBundle.message("dialog.ai.access")) {
+        // What the AI features and the MCP server can see of the connection.
+        val access = comboBox(dev.restudio.data.ai.AiAccess.entries, com.intellij.ui.dsl.listCellRenderer.textListCellRenderer("") { it: dev.restudio.data.ai.AiAccess ->
+          DataBundle.message("dialog.ai.access." + it.name.lowercase())
+        }).bindItem({ config.aiAccess }, { config.aiAccess = it ?: dev.restudio.data.ai.AiAccess.DEFAULT }).component
+        label(DataBundle.message("dialog.ai.sample.rows"))
+        intTextField(1..50).bindIntText(config::aiSampleRows).columns(4)
+          .enabledIf(object : ComponentPredicate() {
+            override fun invoke() = access.selectedItem == dev.restudio.data.ai.AiAccess.SAMPLE_ROWS
+            override fun addListener(listener: (Boolean) -> Unit) = access.addItemListener { listener(invoke()) }
+          })
+      }.rowComment(DataBundle.message("dialog.ai.access.comment"))
+    }
+    row(DataBundle.message("dialog.query.timeout")) {
+      intTextField(0..86_400).bindIntText(config::queryTimeout).columns(6).comment(DataBundle.message("dialog.query.timeout.comment"))
+    }
     row {
       button(DataBundle.message("dialog.test")) { testConnection() }
     }
@@ -145,15 +201,31 @@ class ConnectionDialog(
         portField.text = kind.defaultPort.toString()
       }
     }
+    customColor.isSelected = config.color.isNotBlank()
+    colorPanel.selectedColor = ConnectionDecor.color(config)
+    colorPanel.isEnabled = customColor.isSelected
+    customColor.addItemListener {
+      colorPanel.isEnabled = customColor.isSelected
+      if (!customColor.isSelected) colorPanel.selectedColor = typeColor()
+    }
+    // A new type gives its defaults: the color, the confirmation and the read-only mode.
+    typeBox.addItemListener {
+      val type = typeBox.selectedItem as ConnectionType
+      if (!customColor.isSelected) colorPanel.selectedColor = typeColor()
+      confirmBox.isSelected = type.defaultConfirmWrites
+      readOnlyBox.isSelected = type.defaultReadOnly
+    }
     init()
   }
+
+  private fun typeColor() = ConnectionDecor.color(ConnectionConfig().also { it.connectionType = typeBox.selectedItem as ConnectionType })
 
   override fun createCenterPanel(): JComponent = content
 
   private fun updateUrlComment() {
     val examples = when (kindBox.selectedItem as DataKind) {
-      DataKind.POSTGRESQL -> "jdbc:postgresql://host1:5432,host2:5432/db?targetServerType=primary"
-      DataKind.MYSQL -> "jdbc:mysql://host:3306/db"
+      DataKind.POSTGRESQL -> "postgresql://user:password@host:5432/db, jdbc:postgresql://host1:5432,host2:5432/db?targetServerType=primary"
+      DataKind.MYSQL -> "mysql://user:password@host:3306/db, jdbc:mysql://host:3306/db"
       DataKind.ORACLE -> "jdbc:oracle:thin:@(DESCRIPTION=...)"
       DataKind.SQLSERVER -> "jdbc:sqlserver://host:1433;databaseName=db;multiSubnetFailover=true"
       DataKind.REDIS -> "redis://host:6379/0, rediss://..., redis-sentinel://host:26379#master"
@@ -181,6 +253,8 @@ class ConnectionDialog(
     content.apply()
     config.port = portText.toIntOrNull() ?: config.kind.defaultPort
     config.sshPort = sshPortField.text.trim().toIntOrNull() ?: 22
+    config.color = colorPanel.selectedColor?.takeIf { customColor.isSelected }?.let { "#" + com.intellij.ui.ColorUtil.toHex(it) }.orEmpty()
+    config.group = (groupBox.editor.item as? String).orEmpty().trim()
     super.doOKAction()
   }
 

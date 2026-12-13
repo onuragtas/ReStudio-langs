@@ -76,8 +76,12 @@ class RedisAdapter : DataAdapter {
         }
         else -> {
           // A pool of one connection, so a `SELECT` in the console stays in effect.
-          val pool = GenericObjectPoolConfig<Connection>().apply { maxTotal = 1; maxIdle = 1 }
-          RedisSession(RedisClient.builder().hostAndPort(node).clientConfig(clientConfig).poolConfig(pool).build())
+          fun client(database: Int): UnifiedJedis {
+            val pool = GenericObjectPoolConfig<Connection>().apply { maxTotal = 1; maxIdle = 1 }
+            val dbConfig = if (database == target.database) clientConfig else clientConfig(config, target, target.user, target.password, database)
+            return RedisClient.builder().hostAndPort(node).clientConfig(dbConfig).poolConfig(pool).build()
+          }
+          RedisSession(client(target.database), database = target.database, openDatabase = ::client)
         }
       }.also { it.ping() }
     }
@@ -188,9 +192,33 @@ data class RedisTarget(
  * The tree groups the keys at the `:` separator, like `user:42:name` → `user` → `42` → `name`.
  *
  * The tree reads the keys with `SCAN`, never with `KEYS`, so a large database does not block the server.
+ *
+ * A single server has the numbered databases `db0`, `db1` and so on. When a database other than [database] has keys,
+ * the top level of the tree shows one node for each database with keys. The keys of another database go through a
+ * session of their own ([database]), so the console keeps its own `SELECT`.
  */
-class RedisSession(private val jedis: UnifiedJedis, private val cluster: RedisClusterClient? = null) : DataSession {
+class RedisSession(
+  private val jedis: UnifiedJedis,
+  private val cluster: RedisClusterClient? = null,
+  /** The database of the connection. The console starts in it. */
+  val database: Int = 0,
+  /** Opens a client for another database. It is null for a cluster and for Sentinel, where the tree shows one database. */
+  private val openDatabase: ((Int) -> UnifiedJedis)? = null,
+) : DataSession {
   override val consoleExtension: String = "redis"
+
+  /** The sessions of the other databases, by number. */
+  private val others = java.util.concurrent.ConcurrentHashMap<Int, RedisSession>()
+
+  /**
+   * The session of the database [db]. It is this session for [database], and also for a cluster or Sentinel, which have
+   * one database only.
+   */
+  fun database(db: Int): RedisSession {
+    val open = openDatabase ?: return this
+    if (db == database) return this
+    return others.computeIfAbsent(db) { RedisSession(open(it), database = it) }
+  }
 
   fun ping() {
     try {
@@ -202,10 +230,39 @@ class RedisSession(private val jedis: UnifiedJedis, private val cluster: RedisCl
     }
   }
 
-  override fun children(parent: DataNode?): List<DataNode> {
+  override fun children(parent: DataNode?): List<DataNode> = children(parent, "")
+
+  /**
+   * With a [pattern], the server gives only the keys that match it (`SCAN MATCH`). A glob cannot also say "starts with
+   * the prefix of the group", so the session drops the keys outside the group itself.
+   */
+  override fun children(parent: DataNode?, pattern: String): List<DataNode> {
+    val db = parent?.path?.get(DB)?.toIntOrNull()
+    if (parent != null && db != null) {
+      // The keys of another database get its number in their path, so the editor and the actions find the database.
+      val session = database(db)
+      val nodes = session.keyChildren(parent.takeIf { it.kind == NodeKind.FOLDER }, pattern)
+      return if (db == database) nodes else nodes.map { it.copy(path = it.path + (DB to db.toString())) }
+    }
+    if (parent == null && openDatabase != null) {
+      val keyspace = RedisServerData.keyspace(command(listOf("INFO", "keyspace"), keyIndex = 0).let(RedisKeyData::text))
+      if (keyspace.keys.any { it != database }) return databaseNodes(keyspace)
+    }
+    return keyChildren(parent, pattern)
+  }
+
+  /** One node for each database with keys, and for the database of the connection. */
+  private fun databaseNodes(keyspace: Map<Int, Long>): List<DataNode> = (keyspace.keys + database).sorted().map { db ->
+    val keys = DataBundle.message("redis.keys", keyspace[db] ?: 0L)
+    val path = mapOf(DB to db.toString()) + if (db == database) mapOf(DEFAULT to "true") else emptyMap()
+    DataNode(NodeKind.DATABASE, "db$db", path, if (db == database) DataBundle.message("redis.db.default", keys) else keys)
+  }
+
+  /** The key groups and the keys below [parent] in this database. */
+  private fun keyChildren(parent: DataNode?, pattern: String): List<DataNode> {
     if (parent != null && parent.kind != NodeKind.FOLDER) return emptyList()
     val prefix = parent?.path?.get(PREFIX).orEmpty()
-    val keys = scan(escapeGlob(prefix) + "*")
+    val keys = if (pattern.isEmpty()) scan(escapeGlob(prefix) + "*") else scan(pattern).filter { it.startsWith(prefix) }
     val folders = sortedMapOf<String, Int>()
     val leaves = mutableListOf<String>()
     for (key in keys) {
@@ -229,8 +286,17 @@ class RedisSession(private val jedis: UnifiedJedis, private val cluster: RedisCl
     }
   }
 
+  /**
+   * The first [limit] keys of the database, with `SCAN`. The search index of the connection uses it. The order of the
+   * keys is the order of the server, so a larger database gives only a part of its keys.
+   */
+  fun scanKeys(limit: Int): List<String> = scan("*", limit).take(limit)
+
+  /** The first [limit] keys that match the glob [pattern], with `SCAN`. A transfer of keys uses it. */
+  fun scanKeys(pattern: String, limit: Int): List<String> = scan(pattern, limit).take(limit)
+
   /** In a cluster, each node has its own keys, so the scan asks each node. A replica repeats the keys of its master. */
-  private fun scan(pattern: String): List<String> {
+  private fun scan(pattern: String, limit: Int = SCAN_LIMIT): List<String> {
     val keys = LinkedHashSet<String>()
     val params = ScanParams().match(pattern).count(1000)
     fun scanAll(scan: (String) -> ScanResult<String>) {
@@ -240,14 +306,14 @@ class RedisSession(private val jedis: UnifiedJedis, private val cluster: RedisCl
         keys += page.result
         cursor = page.cursor
       }
-      while (cursor != ScanParams.SCAN_POINTER_START && keys.size < SCAN_LIMIT)
+      while (cursor != ScanParams.SCAN_POINTER_START && keys.size < limit)
     }
     if (cluster == null) {
       scanAll { jedis.scan(it, params) }
     }
     else {
       for (pool in cluster.clusterNodes.values) {
-        if (keys.size >= SCAN_LIMIT) break
+        if (keys.size >= limit) break
         Jedis(pool.resource).use { node -> scanAll { node.scan(it, params) } }
       }
     }
@@ -272,6 +338,7 @@ class RedisSession(private val jedis: UnifiedJedis, private val cluster: RedisCl
       "set" -> "SMEMBERS $quoted"
       "zset" -> "ZRANGE $quoted 0 99 WITHSCORES"
       "stream" -> "XRANGE $quoted - + COUNT 100"
+      JSON_TYPE -> "JSON.GET $quoted"
       else -> "TYPE $quoted"
     }
   }
@@ -349,7 +416,37 @@ class RedisSession(private val jedis: UnifiedJedis, private val cluster: RedisCl
 
   override fun completionModel(): CompletionModel = CompletionModel(keywords = COMMANDS)
 
+  override fun command(args: List<Any>, keyIndex: Int): Any? {
+    require(args.isNotEmpty()) { DataBundle.message("redis.error.empty") }
+    val arguments = CommandArguments(RawCommand(args[0].toString().uppercase()))
+    args.drop(1).forEachIndexed { i, arg ->
+      val bytes = arg as? ByteArray ?: SafeEncoder.encode(arg.toString())
+      if (i + 1 == keyIndex && cluster != null) arguments.key(bytes) else arguments.add(bytes)
+    }
+    return jedis.executeCommand(arguments)
+  }
+
+  /**
+   * The type and the memory in bytes of each of [keys], in one round trip. The memory is null when the server does not
+   * give it, for example for a key that expired.
+   */
+  fun typesAndMemory(keys: List<String>): List<Pair<String, Long?>> {
+    if (keys.isEmpty()) return emptyList()
+    val responses = jedis.pipelined().use { pipeline -> keys.map { pipeline.type(it) to pipeline.memoryUsage(it) } }
+    return responses.map { (type, memory) -> type.get() to runCatching { memory.get() }.getOrNull() }
+  }
+
+  /**
+   * Listens to the channels that match [patterns] (`PSUBSCRIBE`). The call blocks until [listener] unsubscribes, so
+   * use a session of its own and a background thread.
+   */
+  fun psubscribe(listener: redis.clients.jedis.JedisPubSub, patterns: List<String>) {
+    jedis.psubscribe(listener, *patterns.toTypedArray())
+  }
+
   override fun close() {
+    others.values.forEach { runCatching { it.close() } }
+    others.clear()
     jedis.close()
   }
 
@@ -364,22 +461,32 @@ class RedisSession(private val jedis: UnifiedJedis, private val cluster: RedisCl
     /** The commands that the console completion offers. */
     val COMMANDS: List<String> = """
       GET SET MGET MSET SETEX SETNX GETSET GETDEL INCR INCRBY DECR DECRBY APPEND STRLEN DEL UNLINK EXISTS TYPE TTL PTTL
-      EXPIRE PEXPIRE PERSIST RENAME KEYS SCAN DBSIZE FLUSHDB SELECT PING INFO CONFIG CLIENT MEMORY OBJECT DUMP
+      EXPIRE PEXPIRE PERSIST RENAME KEYS SCAN DBSIZE FLUSHDB SELECT PING INFO CONFIG CLIENT MEMORY OBJECT DUMP SLOWLOG
       HGET HSET HMGET HGETALL HDEL HEXISTS HKEYS HVALS HLEN HINCRBY HSCAN
       LPUSH RPUSH LPOP RPOP LRANGE LLEN LINDEX LSET LREM LTRIM
       SADD SREM SMEMBERS SISMEMBER SCARD SPOP SRANDMEMBER SINTER SUNION SDIFF SSCAN
       ZADD ZREM ZRANGE ZREVRANGE ZRANGEBYSCORE ZSCORE ZCARD ZCOUNT ZINCRBY ZRANK ZSCAN
       XADD XRANGE XREVRANGE XLEN XREAD XINFO XDEL XTRIM
       PUBLISH PUBSUB SUBSCRIBE EVAL EVALSHA SCRIPT MULTI EXEC DISCARD WATCH
+      JSON.GET JSON.SET JSON.DEL JSON.TYPE JSON.MGET JSON.ARRAPPEND JSON.NUMINCRBY JSON.OBJKEYS
     """.trim().split(Regex("\\s+"))
     private const val DELETE_ITEM_SCRIPT = "redis.call('LSET', KEYS[1], ARGV[1], ARGV[2]); return redis.call('LREM', KEYS[1], 1, ARGV[2])"
     private const val SEPARATOR = ':'
-    private const val PREFIX = "prefix"
-    private const val KEY = "key"
-    private const val TYPE = "type"
+    /** A key of [DataNode.path]. */
+    const val PREFIX = "prefix"
+    /** A key of [DataNode.path]. */
+    const val KEY = "key"
+    /** A key of [DataNode.path]. */
+    const val TYPE = "type"
+    /** A key of [DataNode.path]: the number of the database of a database node and of the keys in another database. */
+    const val DB = "db"
+    /** A key of [DataNode.path]: "true" on the node of the database of the connection. */
+    const val DEFAULT = "default"
+    /** The type name of a RedisJSON key. */
+    const val JSON_TYPE = "ReJSON-RL"
     private const val START = "start"
 
-    private fun escapeGlob(text: String) = text.replace(Regex("""[\\*?\[\]]""")) { "\\" + it.value }
+    fun escapeGlob(text: String) = text.replace(Regex("""[\\*?\[\]]""")) { "\\" + it.value }
   }
 }
 
@@ -462,3 +569,13 @@ object RedisReplies {
     else -> value.toString()
   }
 }
+
+/** The Redis session of this session, also through an SSH tunnel, or null for another kind of data source. */
+fun DataSession.redis(): RedisSession? = when (this) {
+  is RedisSession -> this
+  is dev.restudio.data.ssh.TunneledSession -> delegate.redis()
+  else -> null
+}
+
+/** The session of the Redis database [db], or this session when [db] is null or the session is not Redis. */
+fun DataSession.inDatabase(db: Int?): DataSession = if (db == null) this else redis()?.database(db) ?: this

@@ -7,6 +7,11 @@ plugins {
 
 version = providers.gradleProperty("restudio.version").get()
 
+// The legacy MongoDB driver (3.12) for MongoDB 3.x servers. It has the same package names as the modern driver, so it
+// does not go on the plugin class path. The small Java bridge and the driver go into `lib/mongo-legacy/`, and the
+// plugin loads them in a separate class loader (LegacyMongoClient).
+val mongoLegacy: SourceSet by sourceSets.creating
+
 repositories {
   mavenCentral()
   intellijPlatform {
@@ -41,6 +46,26 @@ dependencies {
   // SSH tunnels. BSD-3-Clause, no dependencies.
   implementation("com.github.mwiede:jsch:2.28.9")
   testImplementation("junit:junit:4.13.2")
+  // Apache-2.0. Only the bridge compiles against it.
+  "mongoLegacyImplementation"("org.mongodb:mongo-java-driver:3.12.14")
+}
+
+val mongoLegacyJar by tasks.registering(Jar::class) {
+  archiveFileName = "restudio-mongo-legacy-bridge.jar"
+  from(mongoLegacy.output)
+}
+
+/** The bridge and the legacy driver, as the plugin gets them in `lib/mongo-legacy/`. */
+val mongoLegacyLibs by tasks.registering(Sync::class) {
+  from(mongoLegacyJar)
+  from(configurations.named("mongoLegacyRuntimeClasspath"))
+  into(layout.buildDirectory.dir("mongo-legacy"))
+}
+
+tasks.prepareSandbox {
+  from(mongoLegacyLibs) {
+    into(pluginName.map { "$it/lib/mongo-legacy" })
+  }
 }
 
 kotlin {
@@ -74,4 +99,52 @@ intellijPlatformTesting.runIde.register("runFork") {
 tasks.test {
   // -Prestudio.data.docker=true also runs the tests against PostgreSQL and MySQL in Docker (DockerDatabasesTest).
   systemProperty("restudio.data.docker", providers.gradleProperty("restudio.data.docker").getOrElse("false"))
+  dependsOn(mongoLegacyLibs)
+  systemProperty("restudio.data.mongoLegacyDir", layout.buildDirectory.dir("mongo-legacy").get().asFile.absolutePath)
+}
+
+// UI tests. They start a separate IDE with the built plugin through IDE Starter and UI Driver.
+// The IDE has its own config and system folders, so it does not touch the dev IDE. Run: ./gradlew :data:uiTest.
+// The normal test task does not run them. See src/uiTest/README.md.
+val uiTestSourceSet: SourceSet = sourceSets.create("uiTest")
+
+dependencies {
+  intellijPlatform {
+    testFramework(TestFrameworkType.Starter, configurationName = "uiTestImplementation")
+  }
+  "uiTestImplementation"("org.junit.jupiter:junit-jupiter:5.13.4")
+  "uiTestImplementation"("org.jetbrains.kotlin:kotlin-stdlib:2.4.20")
+  "uiTestImplementation"("org.xerial:sqlite-jdbc:3.55.0.0")
+  // Starter needs the IntelliJ build of kotlinx.coroutines.
+  "uiTestImplementation"("org.jetbrains.intellij.deps.kotlinx:kotlinx-coroutines-core-jvm:1.11.0-intellij-1")
+  "uiTestRuntimeOnly"("org.junit.platform:junit-platform-launcher:1.13.4")
+}
+
+val uiTest by tasks.registering(Test::class) {
+  description = "Starts an IDE with the data plugin and drives its UI (IDE Starter and UI Driver)."
+  group = "verification"
+  testClassesDirs = uiTestSourceSet.output.classesDirs
+  classpath = uiTestSourceSet.runtimeClasspath
+  useJUnitPlatform {
+    excludeEngines("junit-vintage")
+  }
+  dependsOn(tasks.buildPlugin)
+  // The tests run one IDE at a time.
+  maxParallelForks = 1
+  outputs.upToDateWhen { false }
+  val pluginArchive = tasks.buildPlugin.flatMap { it.archiveFile }
+  val uiOut = layout.buildDirectory.dir("ui-test")
+  val docker = providers.gradleProperty("restudio.data.docker").orElse("false")
+  val idePath = providers.gradleProperty("restudio.uiTest.idePath").orElse(forkIdePath.map { file(it).parentFile.absolutePath })
+  doFirst {
+    systemProperty("path.to.build.plugin", pluginArchive.get().asFile.absolutePath)
+    systemProperty("restudio.uiTest.out", uiOut.get().asFile.absolutePath)
+    systemProperty("restudio.data.docker", docker.get())
+    systemProperty("restudio.uiTest.idePath", idePath.get())
+  }
+  testLogging {
+    events("passed", "failed", "skipped")
+    showStandardStreams = true
+    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+  }
 }

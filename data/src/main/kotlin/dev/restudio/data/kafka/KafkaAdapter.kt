@@ -123,10 +123,10 @@ class TrustAllEngineFactory : SslEngineFactory {
  *
  * The console takes one command for each line:
  * `topics`, `describe <topic>`, `consume <topic> [--last N | --from-beginning | --offset N | --since <ISO time>]
- * [--partition N] [--limit N]`, `produce <topic> [--key K] [--header k=v] <value>`, `groups`, `lag <group>`,
+ * [--partition N] [--limit N]`, `produce <topic> [--key K] [--header k=v] [--partition N] <value>`, `groups`, `lag <group>`,
  * `create-topic <name> [--partitions N] [--replication N]`, `delete-topic <name>`.
  */
-class KafkaSession(private val admin: Admin, private val properties: Properties) : DataSession {
+class KafkaSession(internal val admin: Admin, internal val properties: Properties) : DataSession {
   override val consoleExtension: String = "kafka"
   private var producer: KafkaProducer<ByteArray, ByteArray>? = null
 
@@ -205,7 +205,7 @@ class KafkaSession(private val admin: Admin, private val properties: Properties)
       .sortedBy { it.first }
 
   /** One row for each partition of the group: topic, partition, committed offset, end offset, lag. */
-  private fun lag(group: String): List<List<String?>> {
+  internal fun lag(group: String): List<List<String?>> {
     val committed = admin.listConsumerGroupOffsets(group).partitionsToOffsetAndMetadata().get(TIMEOUT, TimeUnit.SECONDS)
       .filterValues { it != null }
     val ends = offsets(committed.keys, OffsetSpec.latest())
@@ -215,7 +215,7 @@ class KafkaSession(private val admin: Admin, private val properties: Properties)
     }
   }
 
-  private fun offsets(partitions: Collection<TopicPartition>, spec: OffsetSpec): Map<TopicPartition, Long> {
+  internal fun offsets(partitions: Collection<TopicPartition>, spec: OffsetSpec): Map<TopicPartition, Long> {
     if (partitions.isEmpty()) return emptyMap()
     return admin.listOffsets(partitions.associateWith { spec }).all().get(TIMEOUT, TimeUnit.SECONDS).mapValues { it.value.offset() }
   }
@@ -272,7 +272,7 @@ class KafkaSession(private val admin: Admin, private val properties: Properties)
   private fun produce(command: KafkaCommand, millis: Long): QueryResult {
     val topic = command.argument(0)
     val value = command.argument(1)
-    val record = ProducerRecord(topic, command.option("key")?.toByteArray(), value.toByteArray())
+    val record = ProducerRecord(topic, command.option("partition")?.toInt(), command.option("key")?.toByteArray(), value.toByteArray())
     for (header in command.options("header")) {
       val (name, headerValue) = header.split('=', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
       record.headers().add(name, headerValue.toByteArray())
@@ -281,7 +281,7 @@ class KafkaSession(private val admin: Admin, private val properties: Properties)
     return QueryResult.Message(DataBundle.message("kafka.sent", metadata.partition(), metadata.offset()), millis)
   }
 
-  private fun producer(): KafkaProducer<ByteArray, ByteArray> = producer ?: KafkaProducer<ByteArray, ByteArray>(Properties().apply {
+  internal fun producer(): KafkaProducer<ByteArray, ByteArray> = producer ?: KafkaProducer<ByteArray, ByteArray>(Properties().apply {
     putAll(properties)
     put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer::class.java)
     put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer::class.java)
@@ -289,7 +289,7 @@ class KafkaSession(private val admin: Admin, private val properties: Properties)
   }).also { producer = it }
 
   /** UTF-8 text, or `0x…` hex for binary data. */
-  private fun text(bytes: ByteArray): String = try {
+  internal fun text(bytes: ByteArray): String = try {
     Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
   }
   catch (_: CharacterCodingException) {

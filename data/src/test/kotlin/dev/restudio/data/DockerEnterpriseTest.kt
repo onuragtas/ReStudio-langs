@@ -27,6 +27,9 @@ class DockerEnterpriseTest : BasePlatformTestCase() {
         session.execute("CREATE TABLE orders (id NUMBER PRIMARY KEY, customer VARCHAR2(40) NOT NULL, total NUMBER(10,2))")
         session.execute("INSERT INTO orders VALUES (1, 'ada', 120)")
         session.execute("INSERT INTO orders VALUES (2, 'bob', 30)")
+        TreeWalk.check(session)
+        IndexScenario.check(session, mapOf("orders" to NodeKind.TABLE, "shop" to NodeKind.SCHEMA))
+        SqlScenario.check(session, SqlScenario.Dialect(SqlScenario.ANSI, "NVARCHAR2(200)", "NUMBER(10,2)", "DATE", tablesFolder = listOf("SHOP", "tables")))
         // A ";" at the end of a SQL statement is removed; a PL/SQL block keeps it.
         assertEquals(listOf(listOf("ada")), (session.execute("SELECT customer FROM orders WHERE id = 1;") as QueryResult.Table).rows)
         assertTrue(session.execute("BEGIN NULL; END;") is QueryResult.Message)
@@ -65,6 +68,10 @@ class DockerEnterpriseTest : BasePlatformTestCase() {
       DataConnector.connect(config, "Secret_Passw0rd", null).use { session ->
         session.execute("CREATE TABLE orders (id INT PRIMARY KEY, customer NVARCHAR(40) NOT NULL, total DECIMAL(10,2))")
         session.execute("INSERT INTO orders VALUES (1, 'ada', 120), (2, 'bob', 30)")
+        TreeWalk.check(session)
+        IndexScenario.check(session, mapOf("orders" to NodeKind.TABLE, "dbo" to NodeKind.SCHEMA))
+        SqlScenario.check(session, SqlScenario.Dialect(SqlScenario.ANSI, "NVARCHAR(200)", "DECIMAL(10,2)", "DATE", date = { "'$it'" },
+                                                       text = { "N'" + it.replace("'", "''") + "'" }, tablesFolder = listOf("dbo", "tables")))
         val schema = session.children(null).first()
         assertEquals("dbo", schema.name)
         assertTrue(session.children(null).none { it.name == "sys" || it.name.startsWith("db_") })
@@ -90,6 +97,8 @@ class DockerEnterpriseTest : BasePlatformTestCase() {
         session.execute("CREATE TABLE shop.orders (customer text, id int, total decimal, note text, PRIMARY KEY (customer, id))")
         session.execute("INSERT INTO shop.orders (customer, id, total, note) VALUES ('ada', 1, 120, 'first')")
         session.execute("INSERT INTO shop.orders (customer, id, total, note) VALUES ('ada', 2, 30, 'second')")
+        TreeWalk.check(session)
+        IndexScenario.check(session, mapOf("orders" to NodeKind.TABLE, "shop" to NodeKind.SCHEMA))
         val keyspaces = session.children(null)
         assertEquals("shop", keyspaces.first().name)
         val orders = session.children(keyspaces.first()).single()

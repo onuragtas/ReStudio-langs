@@ -1,6 +1,8 @@
 package dev.restudio.data.ui
 
 import com.intellij.icons.AllIcons
+import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.actionSystem.ToggleAction
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DefaultActionGroup
@@ -10,6 +12,7 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.SimpleToolWindowPanel
+import com.intellij.openapi.wm.StatusBar
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.ColoredTreeCellRenderer
@@ -21,18 +24,33 @@ import com.intellij.ui.content.ContentFactory
 import com.intellij.ui.treeStructure.Tree
 import com.intellij.util.ui.tree.TreeUtil
 import dev.restudio.data.DataBundle
+import dev.restudio.data.api.DataSession
 import dev.restudio.data.api.DataNode
 import dev.restudio.data.api.NodeKind
+import dev.restudio.data.api.QueryResult
 import dev.restudio.data.model.ConnectionConfig
+import dev.restudio.data.model.ConnectionType
 import dev.restudio.data.model.DataConnections
+import dev.restudio.data.model.DataKind
 import dev.restudio.data.model.DataPasswords
 import dev.restudio.data.model.DataSessions
+import dev.restudio.data.redis.RedisCommandLine
+import dev.restudio.data.redis.RedisKeyCommands
+import dev.restudio.data.redis.RedisSession
+import dev.restudio.data.redis.inDatabase
+import dev.restudio.data.search.DataSearchIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.awt.datatransfer.DataFlavor
+import java.awt.datatransfer.StringSelection
+import java.awt.datatransfer.Transferable
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
+import javax.swing.DropMode
+import javax.swing.JComponent
 import javax.swing.JTree
+import javax.swing.TransferHandler
 import javax.swing.event.TreeExpansionEvent
 import javax.swing.event.TreeWillExpandListener
 import javax.swing.tree.DefaultMutableTreeNode
@@ -54,52 +72,132 @@ class ConnectionItem(val config: ConnectionConfig)
 /** The user object of a row below a connection. */
 class NodeItem(val connectionId: String, val node: DataNode)
 
+/** The user object of a group row. The connections of the group are below it. */
+class GroupItem(val name: String, val count: Int)
+
 /** The user object of a row that shows a load state: "Loading…" or an error. */
 class StateItem(val text: String, val error: Boolean)
 
 /** The tree of the connections and their databases, schemas, tables and columns. The rows below a connection load on expand. */
-class DataExplorer(private val project: Project) : SimpleToolWindowPanel(true, true), com.intellij.openapi.Disposable {
+class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), com.intellij.openapi.Disposable {
   private val root = DefaultMutableTreeNode()
   private val model = DefaultTreeModel(root)
   val tree = Tree(model)
   private val loaded = HashSet<DefaultMutableTreeNode>()
+
+  /** The rows that a refresh found open. They open again when the new rows load. The key is the connection and the node path. */
+  private val reopen = HashSet<Pair<String, Map<String, String>>>()
+
+  /** The nodes whose children load now. */
+  private val loading = HashSet<DefaultMutableTreeNode>()
+
+  /** The calls that wait for the load of a node. [load] runs them when the load ends. */
+  private val afterLoad = HashMap<DefaultMutableTreeNode, MutableList<() -> Unit>>()
+
+  /** The kinds of objects and the Redis key patterns that the tree shows. */
+  val filter: TreeFilter = loadFilter()
+
+  /** The groups that the tree showed. A new group opens; a known group keeps its state. */
+  private val knownGroups = HashSet<String>()
 
   init {
     tree.isRootVisible = false
     tree.showsRootHandles = true
     tree.cellRenderer = Renderer()
     TreeUIHelper.getInstance().installTreeSpeedSearch(tree)
+    // The tooltip of a row shows the comment of its object.
+    javax.swing.ToolTipManager.sharedInstance().registerComponent(tree)
     tree.addTreeWillExpandListener(object : TreeWillExpandListener {
       override fun treeWillExpand(event: TreeExpansionEvent) = load(event.path.lastPathComponent as DefaultMutableTreeNode)
       override fun treeWillCollapse(event: TreeExpansionEvent) = Unit
     })
+    // A double-click opens a table, a collection or a key, and does not also expand it. It expands the other rows.
+    tree.toggleClickCount = 0
     tree.addMouseListener(object : MouseAdapter() {
       override fun mouseClicked(e: MouseEvent) {
-        if (e.clickCount == 2 && e.button == MouseEvent.BUTTON1) openSelected(preview = true)
+        if (e.clickCount != 2 || e.button != MouseEvent.BUTTON1) return
+        val path = tree.getPathForLocation(e.x, e.y) ?: return
+        val kind = ((path.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? NodeItem)?.node?.kind
+        if (kind in OPENABLE) openSelected(preview = true)
+        else if (tree.isExpanded(path)) tree.collapsePath(path) else tree.expandPath(path)
       }
     })
-    val actions = DefaultActionGroup(AddAction(), EditAction(), RemoveAction(), RefreshAction(), ConsoleAction(), DisconnectAction())
+    // Enter opens the selected table, collection or key, like a double-click.
+    tree.addKeyListener(object : java.awt.event.KeyAdapter() {
+      override fun keyPressed(e: java.awt.event.KeyEvent) {
+        if (e.keyCode == java.awt.event.KeyEvent.VK_ENTER && e.modifiersEx == 0) openSelected(preview = true)
+      }
+    })
+    val base = listOf(AddAction(), EditAction(), RemoveAction(), RefreshAction(), ConsoleAction(), DisconnectAction())
+    val filterGroup = DefaultActionGroup(DataBundle.message("tree.filter"), true).apply {
+      templatePresentation.icon = AllIcons.General.Filter
+      templatePresentation.description = DataBundle.message("tree.filter.description")
+      ObjectFilter.entries.forEach { add(FilterAction(it)) }
+      addSeparator()
+      add(RedisPatternAction())
+    }
+    val actions = DefaultActionGroup(base)
+    actions.addSeparator()
+    actions.add(filterGroup)
+    actions.add(dev.restudio.data.transfer.TransferActions.tasksAction(this))
     toolbar = com.intellij.openapi.actionSystem.ActionManager.getInstance()
       .createActionToolbar("ReStudioData", actions, true).also { it.targetComponent = tree }.component
-    PopupHandler.installPopupMenu(tree, actions, "ReStudioDataPopup")
+    val popup = DefaultActionGroup(base.flatMap { if (it is ConsoleAction) listOf(it, NewConsoleAction()) else listOf(it) })
+    popup.add(MoveToGroupAction())
+    popup.addSeparator()
+    popup.addAll(RedisPatternAction(), NewRedisKeyAction(), RenameRedisKeyAction(), RedisTtlAction(), DeleteRedisKeysAction(), RedisServerAction())
+    popup.addSeparator()
+    popup.addAll(dev.restudio.data.schema.SchemaActions.create(this))
+    popup.addAll(dev.restudio.data.admin.AdminActions.create(this))
+    popup.addAll(dev.restudio.data.transfer.TransferActions.create(this))
+    popup.addAll(dev.restudio.data.backup.BackupActions.create(this))
+    popup.addSeparator()
+    popup.addAll(SourceActions.create(this))
+    popup.addSeparator()
+    popup.add(RefreshIndexAction())
+    PopupHandler.installPopupMenu(tree, popup, "ReStudioDataPopup")
+    installDragAndDrop()
     setContent(ScrollPaneFactory.createScrollPane(tree))
     DataConnections.getInstance().addListener({ reloadConnections() }, this)
     reloadConnections()
   }
 
   private fun reloadConnections() {
-    val expanded = TreeUtil.collectExpandedUserObjects(tree).filterIsInstance<ConnectionItem>().map { it.config.id }.toSet()
+    val open = TreeUtil.collectExpandedUserObjects(tree)
+    val expanded = open.filterIsInstance<ConnectionItem>().map { it.config.id }.toSet()
+    val openGroups = open.filterIsInstance<GroupItem>().map { it.name }.toSet()
+    // The open folders and objects of each connection open again when the connection loads again.
+    open.filterIsInstance<NodeItem>().forEach { reopen += it.connectionId to it.node.path }
     root.removeAllChildren()
     loaded.clear()
-    for (config in DataConnections.getInstance().all.sortedBy { it.name.lowercase() }) {
-      root.add(DefaultMutableTreeNode(ConnectionItem(config)).also { it.add(placeholder()) })
+    afterLoad.clear()
+    val groupRows = mutableListOf<DefaultMutableTreeNode>()
+    for ((group, configs) in TreeFilter.groups(DataConnections.getInstance().all)) {
+      val parent = if (group.isEmpty()) root else DefaultMutableTreeNode(GroupItem(group, configs.size)).also(groupRows::add)
+      for (config in configs) parent.add(DefaultMutableTreeNode(ConnectionItem(config)).also { it.add(placeholder()) })
     }
+    // The groups come before the connections without a group, like folders before files.
+    groupRows.asReversed().forEach { root.insert(it, 0) }
     model.reload()
-    for (i in 0 until root.childCount) {
-      val child = root.getChildAt(i) as DefaultMutableTreeNode
+    for (row in groupRows) {
+      val name = (row.userObject as GroupItem).name
+      if (name in openGroups || knownGroups.add(name)) tree.expandPath(TreePath(row.path))
+    }
+    for (child in connectionNodes()) {
       if ((child.userObject as ConnectionItem).config.id in expanded) tree.expandPath(TreePath(child.path))
     }
   }
+
+  /** The rows of the connections, in the groups and outside of them. */
+  private fun connectionNodes(): List<DefaultMutableTreeNode> = buildList {
+    for (i in 0 until root.childCount) {
+      val child = root.getChildAt(i) as DefaultMutableTreeNode
+      if (child.userObject is GroupItem) (0 until child.childCount).forEach { add(child.getChildAt(it) as DefaultMutableTreeNode) } else add(child)
+    }
+  }
+
+  private fun connectionRow(connectionId: String): DefaultMutableTreeNode? =
+    connectionNodes().firstOrNull { (it.userObject as ConnectionItem).config.id == connectionId }
 
   private fun placeholder() = DefaultMutableTreeNode(StateItem(DataBundle.message("node.loading"), false))
 
@@ -114,14 +212,24 @@ class DataExplorer(private val project: Project) : SimpleToolWindowPanel(true, t
     if (!loaded.add(node)) return
     val id = connectionId(node) ?: return
     val parent = (node.userObject as? NodeItem)?.node
+    val kind = (connectionNode(node).userObject as? ConnectionItem)?.config?.kind ?: return
+    val pattern = if (kind == DataKind.REDIS) filter.pattern(id) else ""
     val sessions = DataSessions.getInstance(project)
+    loading += node
     sessions.scope.launch {
-      val result = runCatching { sessions.use(id) { it.children(parent) } }
+      val result = runCatching { sessions.use(id) { session -> session.children(parent, pattern).filter { filter.accepts(kind, it) } } }
+      // The search index of a connection follows the tree. It is built again when the connection loads.
+      if (parent == null && result.isSuccess) DataSearchIndex.getInstance().refreshIfOld(project, id)
       withContext(Dispatchers.EDT) {
+        loading -= node
         node.removeAllChildren()
+        val again = mutableListOf<DefaultMutableTreeNode>()
         result.onSuccess { children ->
           for (child in children) {
-            node.add(DefaultMutableTreeNode(NodeItem(id, child)).also { if (!child.leaf) it.add(placeholder()) })
+            val expandable = filter.canExpand(kind, child)
+            val row = DefaultMutableTreeNode(NodeItem(id, child)).also { if (expandable) it.add(placeholder()) }
+            node.add(row)
+            if (expandable && reopen.remove(id to child.path)) again += row
           }
           if (children.isEmpty()) node.add(DefaultMutableTreeNode(StateItem(DataBundle.message("node.empty"), false)))
         }
@@ -130,6 +238,9 @@ class DataExplorer(private val project: Project) : SimpleToolWindowPanel(true, t
           node.add(DefaultMutableTreeNode(StateItem(e.message ?: e.javaClass.simpleName, true)))
         }
         model.nodeStructureChanged(node)
+        // The rows that were open before a refresh open again, after the structure change.
+        again.forEach { tree.expandPath(TreePath(it.path)) }
+        afterLoad.remove(node)?.forEach { it() }
       }
     }
   }
@@ -149,23 +260,89 @@ class DataExplorer(private val project: Project) : SimpleToolWindowPanel(true, t
   fun openSelected(preview: Boolean) {
     val config = selectedConnection() ?: return
     val item = selectedNode()?.userObject as? NodeItem
-    if (preview && (item == null || item.node.kind !in setOf(NodeKind.TABLE, NodeKind.VIEW, NodeKind.COLLECTION, NodeKind.KEY))) return
-    val sessions = DataSessions.getInstance(project)
-    sessions.scope.launch {
-      val opened = runCatching { sessions.use(config.id) { it.consoleExtension to item?.node?.let(it::previewQuery) } }
-      withContext(Dispatchers.EDT) {
-        opened.onSuccess { (extension, query) ->
-          DataConsoleEditor.open(project, config.id, config.name, extension, if (preview) query else null)
-        }
-        opened.onFailure { e ->
-          Messages.showErrorDialog(project, e.message ?: e.javaClass.simpleName, DataBundle.message("error.connect.title"))
-        }
+    if (preview && (item == null || item.node.kind !in OPENABLE)) return
+    openDataNode(project, config, item?.node, preview)
+  }
+
+  /**
+   * Opens the rows of [steps] below the connection [connectionId] and selects the last one. Each step is a node of the
+   * tree, found by its kind and its name. A step that is not in the tree stops the walk at its parent.
+   */
+  fun reveal(connectionId: String, steps: List<DataNode>) {
+    val connection = connectionRow(connectionId) ?: return
+    revealBelow(connection, steps, waited = false)
+  }
+
+  private fun revealBelow(node: DefaultMutableTreeNode, steps: List<DataNode>, waited: Boolean) {
+    if (steps.isEmpty()) {
+      select(node)
+      return
+    }
+    if (node in loading || node !in loaded) {
+      // A second wait means that the load failed. The walk stops at this node.
+      if (waited && node !in loading) {
+        select(node)
+        return
       }
+      afterLoad.getOrPut(node) { mutableListOf() } += { revealBelow(node, steps, waited = true) }
+      val path = TreePath(node.path)
+      if (node !in loaded) {
+        if (tree.isExpanded(path)) load(node) else tree.expandPath(path)
+      }
+      return
+    }
+    tree.expandPath(TreePath(node.path))
+    val step = steps.first()
+    val children = (0 until node.childCount).map { node.getChildAt(it) as DefaultMutableTreeNode }
+    val child = children.firstOrNull {
+      val found = (it.userObject as? NodeItem)?.node
+      found != null && found.kind == step.kind && found.name == step.name
+    }
+    // The search index of Redis has the keys of the connection database. The tree can show them below its database node.
+    val database = children.firstOrNull { (it.userObject as? NodeItem)?.node?.path?.get(RedisSession.DEFAULT) == "true" }
+    when {
+      child != null -> revealBelow(child, steps.drop(1), waited = false)
+      database != null && step.kind != NodeKind.DATABASE -> revealBelow(database, steps, waited = false)
+      else -> select(node)
     }
   }
 
-  private fun refresh(node: DefaultMutableTreeNode) {
-    connectionId(node)?.let { if (node.userObject is ConnectionItem) dev.restudio.data.completion.DataCompletionCache.getInstance(project).invalidate(it) }
+  private fun select(node: DefaultMutableTreeNode) {
+    val path = TreePath(node.path)
+    tree.selectionPath = path
+    tree.scrollPathToVisible(path)
+  }
+
+  /** True when the tree shows the rows below the connection [connectionId]. */
+  fun isConnectionLoaded(connectionId: String): Boolean = connectionRow(connectionId)?.let { it in loaded } == true
+
+  /** Reads the rows below the connection [connectionId] again, for example after a schema change in the console. */
+  fun refreshConnection(connectionId: String) {
+    connectionRow(connectionId)?.let(::refresh)
+  }
+
+  /** The selected connection, the selected node below it (null for the connection row) and the selected row. */
+  internal fun selection(): Triple<ConnectionConfig, DataNode?, DefaultMutableTreeNode>? {
+    val row = selectedNode() ?: return null
+    val config = selectedConnection() ?: return null
+    return Triple(config, (row.userObject as? NodeItem)?.node, row)
+  }
+
+  internal fun refresh(node: DefaultMutableTreeNode) {
+    // reloadRows keeps the open rows below the node, so a refresh after a change does not close the tree.
+    val id = connectionId(node)
+    id?.let { if (node.userObject is ConnectionItem) dev.restudio.data.completion.DataCompletionCache.getInstance(project).invalidate(it) }
+    // A refresh can show new or removed tables, so the search index of the connection is built again.
+    id?.let { DataSearchIndex.getInstance().rebuild(project, it) }
+    reloadRows(node)
+  }
+
+  /** Reads the rows below [node] again. The open rows below it open again. */
+  private fun reloadRows(node: DefaultMutableTreeNode) {
+    val id = connectionId(node)
+    if (id != null) {
+      TreeUtil.collectExpandedUserObjects(tree, TreePath(node.path)).filterIsInstance<NodeItem>().forEach { reopen += id to it.node.path }
+    }
     loaded.removeIf { it == node || it.isNodeAncestor(node) }
     node.removeAllChildren()
     node.add(placeholder())
@@ -177,11 +354,25 @@ class DataExplorer(private val project: Project) : SimpleToolWindowPanel(true, t
 
   private inner class Renderer : ColoredTreeCellRenderer() {
     override fun customizeCellRenderer(tree: JTree, value: Any?, selected: Boolean, expanded: Boolean, leaf: Boolean, row: Int, hasFocus: Boolean) {
+      toolTipText = null
       when (val item = (value as? DefaultMutableTreeNode)?.userObject) {
+        is GroupItem -> {
+          icon = AllIcons.Nodes.Folder
+          append(item.name)
+          append("  " + item.count, SimpleTextAttributes.GRAYED_ATTRIBUTES)
+        }
         is ConnectionItem -> {
-          icon = AllIcons.Nodes.DataSchema
-          append(item.config.name)
-          append("  " + item.config.location(), SimpleTextAttributes.GRAYED_ATTRIBUTES)
+          val config = item.config
+          val color = ConnectionDecor.color(config)
+          icon = if (color == null) AllIcons.Nodes.DataSchema else com.intellij.ui.RowIcon(AllIcons.Nodes.DataSchema, com.intellij.util.ui.ColorIcon(8, color))
+          append(config.name)
+          if (config.connectionType != ConnectionType.NONE) {
+            append("  " + ConnectionDecor.typeName(config.connectionType), SimpleTextAttributes(SimpleTextAttributes.STYLE_BOLD, color?.let(ConnectionDecor::tagColor)))
+          }
+          append("  " + config.location(), SimpleTextAttributes.GRAYED_ATTRIBUTES)
+          filter.pattern(config.id).takeIf { it.isNotEmpty() && config.kind == DataKind.REDIS }?.let {
+            append("  " + DataBundle.message("tree.filter.redis.active", it), SimpleTextAttributes.GRAY_ITALIC_ATTRIBUTES)
+          }
         }
         is NodeItem -> {
           icon = when (item.node.kind) {
@@ -190,11 +381,13 @@ class DataExplorer(private val project: Project) : SimpleToolWindowPanel(true, t
             NodeKind.TABLE, NodeKind.COLLECTION -> AllIcons.Nodes.DataTables
             NodeKind.VIEW -> AllIcons.Nodes.DataTables
             NodeKind.COLUMN -> AllIcons.Nodes.DataColumn
-            NodeKind.KEY -> AllIcons.Nodes.Padlock
+            // A Redis key shows its type as a colored letter; a SQL primary key column keeps the lock.
+            NodeKind.KEY -> item.node.path[RedisSession.TYPE]?.let(RedisTypeColors::icon) ?: AllIcons.Nodes.Padlock
             NodeKind.OTHER -> AllIcons.Nodes.Property
           }
           append(item.node.name)
           item.node.detail?.let { append("  $it", SimpleTextAttributes.GRAYED_ATTRIBUTES) }
+          toolTipText = item.node.comment
         }
         is StateItem -> append(item.text, if (item.error) SimpleTextAttributes.ERROR_ATTRIBUTES else SimpleTextAttributes.GRAYED_ATTRIBUTES)
       }
@@ -276,12 +469,53 @@ class DataExplorer(private val project: Project) : SimpleToolWindowPanel(true, t
     }
   }
 
+  /** Builds the search index of the selected connection again, and shows the object count in the status bar. */
+  private inner class RefreshIndexAction : Action(DataBundle.message("search.index.refresh"), AllIcons.Actions.Find) {
+    init {
+      templatePresentation.description = DataBundle.message("search.index.refresh.description")
+    }
+
+    override fun update(e: AnActionEvent) {
+      e.presentation.isEnabled = selectedConnection() != null
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val config = selectedConnection() ?: return
+      DataSearchIndex.getInstance().rebuild(project, config.id) { result ->
+        val text = result.fold(
+          { index -> DataBundle.message(if (index.truncated) "search.index.done.truncated" else "search.index.done", config.name, index.objects.size) },
+          { error -> DataBundle.message("search.index.failed", config.name, error.message ?: error.javaClass.simpleName) },
+        )
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater({ StatusBar.Info.set(text, project) }, project.disposed)
+      }
+    }
+  }
+
   private inner class ConsoleAction : Action(DataBundle.message("action.console"), AllIcons.Debugger.Console) {
     override fun update(e: AnActionEvent) {
       e.presentation.isEnabled = selectedConnection() != null
     }
 
     override fun actionPerformed(e: AnActionEvent) = openSelected(preview = false)
+  }
+
+  /** Opens one more console of the selected connection. */
+  private inner class NewConsoleAction : Action(DataBundle.message("action.console.new"), AllIcons.General.Add) {
+    override fun update(e: AnActionEvent) {
+      e.presentation.isEnabled = selectedConnection() != null
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val config = selectedConnection() ?: return
+      val sessions = DataSessions.getInstance(project)
+      sessions.scope.launch {
+        val extension = runCatching { sessions.use(config.id) { it.consoleExtension } }
+        withContext(Dispatchers.EDT) {
+          extension.onSuccess { DataConsoleEditor.openNew(project, config.id, config.name, it) }
+          extension.onFailure { Messages.showErrorDialog(project, it.message ?: it.javaClass.simpleName, DataBundle.message("error.connect.title")) }
+        }
+      }
+    }
   }
 
   private inner class DisconnectAction : Action(DataBundle.message("action.disconnect"), AllIcons.Actions.Suspend) {
@@ -291,18 +525,353 @@ class DataExplorer(private val project: Project) : SimpleToolWindowPanel(true, t
 
     override fun actionPerformed(e: AnActionEvent) {
       val config = selectedConnection() ?: return
+      // A pending transaction ends first with the choice of the user.
+      dev.restudio.data.grid.TransactionActions.resolveBeforeDisconnect(project, config.id) { disconnect(config) }
+    }
+
+    private fun disconnect(config: ConnectionConfig) {
       val sessions = DataSessions.getInstance(project)
       sessions.scope.launch {
         sessions.disconnect(config.id)
         withContext(Dispatchers.EDT) {
-          val node = (0 until root.childCount).map { root.getChildAt(it) as DefaultMutableTreeNode }
-            .firstOrNull { (it.userObject as ConnectionItem).config.id == config.id } ?: return@withContext
+          val node = connectionRow(config.id) ?: return@withContext
           tree.collapsePath(TreePath(node.path))
           loaded.removeIf { it == node || it.isNodeAncestor(node) }
           node.removeAllChildren()
           node.add(placeholder())
           model.nodeStructureChanged(node)
         }
+      }
+    }
+  }
+
+  // The groups and the filter of the tree.
+
+  /** Loads the rows of each loaded connection again with the new filter. A closed connection loads on its next expand. */
+  private fun applyFilter(connectionId: String? = null) {
+    saveFilter()
+    for (row in connectionNodes()) {
+      val id = (row.userObject as ConnectionItem).config.id
+      if (connectionId != null && id != connectionId) continue
+      model.nodeChanged(row)
+      if (row !in loaded) continue
+      if (tree.isExpanded(TreePath(row.path))) {
+        reloadRows(row)
+      }
+      else {
+        loaded.removeIf { it == row || it.isNodeAncestor(row) }
+        row.removeAllChildren()
+        row.add(placeholder())
+        model.nodeStructureChanged(row)
+      }
+    }
+  }
+
+  private fun loadFilter(): TreeFilter {
+    val properties = PropertiesComponent.getInstance(project)
+    val hidden = properties.getList(HIDDEN_KEY).orEmpty().mapNotNull { name -> ObjectFilter.entries.firstOrNull { it.name == name } }.toSet()
+    val patterns = properties.getList(PATTERNS_KEY).orEmpty().filter { '\t' in it }
+      .associateTo(HashMap()) { it.substringBefore('\t') to it.substringAfter('\t') }
+    return TreeFilter(hidden, patterns)
+  }
+
+  private fun saveFilter() {
+    val properties = PropertiesComponent.getInstance(project)
+    properties.setList(HIDDEN_KEY, filter.hidden.map { it.name }.sorted())
+    val ids = DataConnections.getInstance().all.map { it.id }.toSet()
+    properties.setList(PATTERNS_KEY, filter.redisPatterns.filter { it.key in ids && it.value.isNotEmpty() }.map { "${it.key}\t${it.value}" }.sorted())
+  }
+
+  /** Moves the connection [id] into [group]. An empty group is no group. */
+  private fun moveToGroup(id: String, group: String) {
+    val connections = DataConnections.getInstance()
+    val config = connections.find(id) ?: return
+    if (config.group.trim() == group.trim()) return
+    config.group = group.trim()
+    connections.save(config)
+  }
+
+  /** A connection row can move onto a group row, onto a connection row of another group, or onto the empty area (no group). */
+  private fun installDragAndDrop() {
+    tree.dragEnabled = true
+    tree.dropMode = DropMode.ON
+    tree.transferHandler = object : TransferHandler() {
+      override fun getSourceActions(c: JComponent) = MOVE
+
+      override fun createTransferable(c: JComponent): Transferable? {
+        val config = (selectedNode()?.userObject as? ConnectionItem)?.config ?: return null
+        return StringSelection(DRAG_PREFIX + config.id)
+      }
+
+      override fun canImport(support: TransferSupport): Boolean =
+        support.isDrop && support.isDataFlavorSupported(DataFlavor.stringFlavor) && dropGroup(support) != null
+
+      override fun importData(support: TransferSupport): Boolean {
+        if (!canImport(support)) return false
+        val text = runCatching { support.transferable.getTransferData(DataFlavor.stringFlavor) as String }.getOrNull() ?: return false
+        if (!text.startsWith(DRAG_PREFIX)) return false
+        moveToGroup(text.removePrefix(DRAG_PREFIX), dropGroup(support) ?: return false)
+        return true
+      }
+
+      /** The group under the drop point, or "" for no group, or null when the point is below a connection. */
+      private fun dropGroup(support: TransferSupport): String? {
+        val path = (support.dropLocation as? JTree.DropLocation)?.path ?: return ""
+        return when (val item = (path.lastPathComponent as? DefaultMutableTreeNode)?.userObject) {
+          is GroupItem -> item.name
+          is ConnectionItem -> item.config.group.trim()
+          else -> null
+        }
+      }
+    }
+  }
+
+  private inner class MoveToGroupAction : Action(DataBundle.message("action.move.group"), AllIcons.Nodes.Folder) {
+    override fun update(e: AnActionEvent) {
+      e.presentation.isEnabled = selectedNode()?.userObject is ConnectionItem
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val config = (selectedNode()?.userObject as? ConnectionItem)?.config ?: return
+      val groups = (listOf("") + DataConnections.getInstance().all.map { it.group.trim() }.filter { it.isNotEmpty() }.distinct().sorted()).toTypedArray()
+      val group = Messages.showEditableChooseDialog(DataBundle.message("action.move.group.prompt", config.name), DataBundle.message("action.move.group.title"),
+                                                    null, groups, config.group, null) ?: return
+      moveToGroup(config.id, group)
+    }
+  }
+
+  /** Shows or hides one kind of objects in the tree. */
+  private inner class FilterAction(private val kind: ObjectFilter) : ToggleAction(DataBundle.message(kind.messageKey)), DumbAware {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun isSelected(e: AnActionEvent) = kind !in filter.hidden
+
+    override fun setSelected(e: AnActionEvent, state: Boolean) {
+      filter.hidden = if (state) filter.hidden - kind else filter.hidden + kind
+      applyFilter()
+    }
+  }
+
+  /** Sets the key pattern of the selected Redis connection. */
+  private inner class RedisPatternAction : Action(DataBundle.message("tree.filter.redis"), AllIcons.General.Filter) {
+    override fun update(e: AnActionEvent) {
+      e.presentation.isEnabled = selectedConnection()?.kind == DataKind.REDIS
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val config = selectedConnection()?.takeIf { it.kind == DataKind.REDIS } ?: return
+      val pattern = Messages.showInputDialog(project, DataBundle.message("tree.filter.redis.prompt", config.name), DataBundle.message("tree.filter.redis.title"),
+                                             null, filter.pattern(config.id), null)?.trim() ?: return
+      if (pattern.isEmpty()) filter.redisPatterns.remove(config.id) else filter.redisPatterns[config.id] = pattern
+      applyFilter(config.id)
+      connectionRow(config.id)?.let { row ->
+        if (!tree.isExpanded(TreePath(row.path))) tree.expandPath(TreePath(row.path))
+      }
+    }
+  }
+
+  // The key actions of a Redis connection. They run the commands of RedisKeyCommands through the session.
+
+  /** The selected row of a Redis connection: the connection, a key group or a key. */
+  private fun selectedRedis(): Pair<ConnectionConfig, DefaultMutableTreeNode>? {
+    val config = selectedConnection()?.takeIf { it.kind == DataKind.REDIS } ?: return null
+    return config to (selectedNode() ?: return null)
+  }
+
+  private fun selectedRedisKey(): DataNode? =
+    (selectedRedis()?.second?.userObject as? NodeItem)?.node?.takeIf { it.kind == NodeKind.KEY }
+
+  /** The Redis database of [node], or null for the database of the connection. */
+  private fun redisDb(node: DefaultMutableTreeNode): Int? = (node.userObject as? NodeItem)?.node?.path?.get(RedisSession.DB)?.toIntOrNull()
+
+  /** True when the selected Redis connection can change. A read-only connection shows its key actions disabled. */
+  private fun redisWritable(): Boolean = selectedRedis()?.first?.readOnly == false
+
+  /**
+   * Runs [commands] one after the other, then refreshes [node]. An error stops the rest and shows its message. A
+   * protected connection asks first, unless the action [confirmed] the change already.
+   */
+  private fun runRedis(config: ConnectionConfig, node: DefaultMutableTreeNode, db: Int?, confirmed: Boolean = false, commands: (DataSession) -> List<String>) {
+    if (!ConnectionDecor.allowWrite(project, config.id, confirmed)) return
+    val sessions = DataSessions.getInstance(project)
+    sessions.scope.launch {
+      val result = runCatching {
+        sessions.use(config.id) { session -> session.inDatabase(db).let { target -> commands(target).map(target::execute) } }
+      }
+      withContext(Dispatchers.EDT) {
+        result.onFailure { e -> Messages.showErrorDialog(project, e.message ?: e.javaClass.simpleName, DataBundle.message("redis.key.error.title")) }
+        // The parent row shows the key count of the group, so it loads again too. The open rows stay open.
+        refresh((node.parent as? DefaultMutableTreeNode)?.takeIf { node.userObject is NodeItem } ?: node)
+      }
+    }
+  }
+
+  /** The row of the connection of [node]. */
+  private fun connectionNode(node: DefaultMutableTreeNode): DefaultMutableTreeNode {
+    var current = node
+    while (current.userObject !is ConnectionItem) current = current.parent as? DefaultMutableTreeNode ?: return node
+    return current
+  }
+
+  /** The node to refresh after a change of a key: the group of the key, or the connection. */
+  private fun groupOf(node: DefaultMutableTreeNode): DefaultMutableTreeNode =
+    if ((node.userObject as? NodeItem)?.node?.kind == NodeKind.KEY) node.parent as DefaultMutableTreeNode else node
+
+  private inner class NewRedisKeyAction : Action(DataBundle.message("redis.key.new"), AllIcons.General.Add) {
+    override fun update(e: AnActionEvent) {
+      e.presentation.isVisible = selectedRedis() != null
+      e.presentation.isEnabled = redisWritable()
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val (config, node) = selectedRedis() ?: return
+      val db = redisDb(node)
+      val group = groupOf(node)
+      val prefix = (group.userObject as? NodeItem)?.node?.path?.get(RedisSession.PREFIX).orEmpty()
+      val dialog = RedisKeyDialog(project, prefix)
+      if (!dialog.showAndGet()) return
+      val key = dialog.keyName
+      val sessions = DataSessions.getInstance(project)
+      sessions.scope.launch {
+        val exists = runCatching {
+          sessions.use(config.id) { (it.inDatabase(db).execute("EXISTS ${RedisCommandLine.quote(key)}") as? QueryResult.Message)?.text == "1" }
+        }
+          .getOrDefault(false)
+        withContext(Dispatchers.EDT) {
+          if (exists && Messages.showYesNoDialog(project, DataBundle.message("redis.key.exists", key), DataBundle.message("redis.key.new.title"), null) != Messages.YES) {
+            return@withContext
+          }
+          val target = if (key.startsWith(prefix)) group else connectionNode(node)
+          runRedis(config, target, db) { listOfNotNull(if (exists) RedisKeyCommands.delete(key) else null) + dialog.commands }
+        }
+      }
+    }
+  }
+
+  private inner class RenameRedisKeyAction : Action(DataBundle.message("redis.key.rename"), AllIcons.Actions.Edit) {
+    override fun update(e: AnActionEvent) {
+      e.presentation.isVisible = selectedRedisKey() != null
+      e.presentation.isEnabled = redisWritable()
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val (config, node) = selectedRedis() ?: return
+      val key = selectedRedisKey()?.path?.get(RedisSession.KEY) ?: return
+      val newName = Messages.showInputDialog(project, DataBundle.message("redis.key.rename.prompt", key), DataBundle.message("redis.key.rename.title"), null, key, null)
+        ?.trim()?.takeIf { it.isNotEmpty() && it != key } ?: return
+      runRedis(config, connectionNode(node), redisDb(node)) { session ->
+        val reply = session.execute(RedisKeyCommands.rename(key, newName))
+        require((reply as? QueryResult.Message)?.text != "0") { DataBundle.message("redis.key.exists.rename", newName) }
+        emptyList()
+      }
+    }
+  }
+
+  private inner class RedisTtlAction : Action(DataBundle.message("redis.key.ttl.action"), AllIcons.Vcs.History) {
+    override fun update(e: AnActionEvent) {
+      e.presentation.isVisible = selectedRedisKey() != null
+      e.presentation.isEnabled = redisWritable()
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val (config, node) = selectedRedis() ?: return
+      val key = selectedRedisKey()?.path?.get(RedisSession.KEY) ?: return
+      val text = Messages.showInputDialog(project, DataBundle.message("redis.key.ttl.prompt", key), DataBundle.message("redis.key.ttl.title"), null, "", null)
+        ?.trim() ?: return
+      val ttl = if (text.isEmpty()) null else text.toLongOrNull()?.takeIf { it > 0 }
+      if (text.isNotEmpty() && ttl == null) {
+        Messages.showErrorDialog(project, DataBundle.message("redis.key.error.ttl"), DataBundle.message("redis.key.error.title"))
+        return
+      }
+      runRedis(config, groupOf(node), redisDb(node)) { listOf(RedisKeyCommands.ttl(key, ttl)) }
+    }
+  }
+
+  private inner class DeleteRedisKeysAction : Action(DataBundle.message("redis.key.delete"), AllIcons.General.Remove) {
+    override fun update(e: AnActionEvent) {
+      val node = (selectedRedis()?.second?.userObject as? NodeItem)?.node
+      e.presentation.isVisible = node != null && (node.kind == NodeKind.KEY || node.kind == NodeKind.FOLDER)
+      e.presentation.isEnabled = redisWritable()
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val (config, node) = selectedRedis() ?: return
+      val item = (node.userObject as? NodeItem)?.node ?: return
+      val sessions = DataSessions.getInstance(project)
+      sessions.scope.launch {
+        // A group deletes all the keys below it. The tree reads them with SCAN, so a group has at most SCAN_LIMIT keys at a time.
+        val db = redisDb(node)
+        val keys = runCatching { sessions.use(config.id) { session -> keysBelow(session, item) } }
+        withContext(Dispatchers.EDT) {
+          val list = keys.getOrElse { e ->
+            Messages.showErrorDialog(project, e.message ?: e.javaClass.simpleName, DataBundle.message("redis.key.error.title"))
+            return@withContext
+          }
+          if (list.isEmpty()) return@withContext
+          val question = if (item.kind == NodeKind.KEY) DataBundle.message("redis.key.delete.one", list.single())
+                         else DataBundle.message("redis.key.delete.group", list.size, item.path[RedisSession.PREFIX].orEmpty())
+          if (Messages.showYesNoDialog(project, question, DataBundle.message("redis.key.delete.title"), Messages.getWarningIcon()) != Messages.YES) return@withContext
+          val parent = if (item.kind == NodeKind.KEY) groupOf(node) else node.parent as DefaultMutableTreeNode
+          runRedis(config, parent, db, confirmed = true) { list.map(RedisKeyCommands::delete) }
+        }
+      }
+    }
+
+    private fun keysBelow(session: DataSession, node: DataNode): List<String> =
+      if (node.kind == NodeKind.KEY) listOfNotNull(node.path[RedisSession.KEY])
+      else session.children(node).flatMap { if (it.kind == NodeKind.KEY || it.kind == NodeKind.FOLDER) keysBelow(session, it) else emptyList() }
+  }
+
+  /** Opens the server editor of the selected Redis connection: info, slow log, clients, memory and Pub/Sub. */
+  private inner class RedisServerAction : Action(DataBundle.message("redis.server.action"), AllIcons.Nodes.DataSchema) {
+    override fun update(e: AnActionEvent) {
+      e.presentation.isEnabledAndVisible = selectedRedis() != null
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val (config, _) = selectedRedis() ?: return
+      RedisServerFile.open(project, config.id, config.name)
+    }
+  }
+}
+
+private const val HIDDEN_KEY = "restudio.data.tree.hidden"
+private const val PATTERNS_KEY = "restudio.data.tree.redis.patterns"
+private const val DRAG_PREFIX = "restudio-data-connection:"
+
+/** The kinds whose tables open in the data editor ([TableDataEditor]). */
+private val SQL_KINDS = setOf(DataKind.POSTGRESQL, DataKind.MYSQL, DataKind.SQLITE, DataKind.ORACLE, DataKind.SQLSERVER)
+
+/** The rows that a double-click opens in an editor. */
+internal val OPENABLE = setOf(NodeKind.TABLE, NodeKind.VIEW, NodeKind.COLLECTION, NodeKind.KEY)
+
+/**
+ * Opens [node] of [config] as a double-click in the tree does. A Redis key opens in the key editor, a SQL table or view
+ * in the data editor, and the other nodes in a console with their preview query. With [preview] false, or without a
+ * node, an empty console opens.
+ */
+internal fun openDataNode(project: Project, config: ConnectionConfig, node: DataNode?, preview: Boolean) {
+  // A Redis key opens in its own editor, with the value view of its type.
+  val redisKey = node?.takeIf { preview && config.kind == DataKind.REDIS && it.kind == NodeKind.KEY }?.path?.get(RedisSession.KEY)
+  if (redisKey != null) {
+    RedisKeyFile.open(project, config.id, config.name, redisKey, node.path[RedisSession.DB]?.toIntOrNull())
+    return
+  }
+  // A MongoDB collection, a Kafka topic and an Elasticsearch index open in their editors.
+  if (preview && node != null && openSourceNode(project, config, node)) return
+  // A SQL table or view opens in the data editor.
+  if (preview && node != null && config.kind in SQL_KINDS && (node.kind == NodeKind.TABLE || node.kind == NodeKind.VIEW)) {
+    TableDataFile.open(project, config.id, config.name, node)
+    return
+  }
+  val sessions = DataSessions.getInstance(project)
+  sessions.scope.launch {
+    val opened = runCatching { sessions.use(config.id) { it.consoleExtension to node?.let(it::previewQuery) } }
+    withContext(Dispatchers.EDT) {
+      opened.onSuccess { (extension, query) ->
+        DataConsoleEditor.open(project, config.id, config.name, extension, if (preview) query else null)
+      }
+      opened.onFailure { e ->
+        Messages.showErrorDialog(project, e.message ?: e.javaClass.simpleName, DataBundle.message("error.connect.title"))
       }
     }
   }

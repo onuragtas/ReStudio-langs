@@ -95,13 +95,14 @@ class DataCompletionContributor : CompletionContributor() {
 
   private fun icon(kind: ConsoleCompletion.Kind) = when (kind) {
     ConsoleCompletion.Kind.SCHEMA -> AllIcons.Nodes.DataSchema
-    ConsoleCompletion.Kind.TABLE, ConsoleCompletion.Kind.VIEW -> AllIcons.Nodes.DataTables
+    ConsoleCompletion.Kind.TABLE, ConsoleCompletion.Kind.VIEW, ConsoleCompletion.Kind.JOIN -> AllIcons.Nodes.DataTables
     ConsoleCompletion.Kind.COLUMN -> AllIcons.Nodes.DataColumn
     ConsoleCompletion.Kind.METHOD -> AllIcons.Nodes.Method
     ConsoleCompletion.Kind.KEYWORD -> null
   }
 
   private fun priority(kind: ConsoleCompletion.Kind) = when (kind) {
+    ConsoleCompletion.Kind.JOIN -> 50.0
     ConsoleCompletion.Kind.COLUMN -> 40.0
     ConsoleCompletion.Kind.TABLE, ConsoleCompletion.Kind.VIEW, ConsoleCompletion.Kind.METHOD -> 30.0
     ConsoleCompletion.Kind.SCHEMA -> 20.0

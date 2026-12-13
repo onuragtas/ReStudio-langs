@@ -1,0 +1,127 @@
+package dev.restudio.data.ui
+
+import com.intellij.driver.client.Driver
+import com.intellij.driver.sdk.openToolWindow
+import com.intellij.driver.sdk.ui.Finder
+import com.intellij.driver.sdk.ui.components.UiComponent
+import com.intellij.driver.sdk.ui.components.elements.JTableUiComponent
+import com.intellij.driver.sdk.ui.components.elements.JTreeUiComponent
+import com.intellij.driver.sdk.ui.components.elements.table
+import com.intellij.driver.sdk.ui.components.elements.tree
+import com.intellij.driver.sdk.ui.ui
+import com.intellij.driver.sdk.waitFor
+import com.intellij.driver.sdk.waitForProjectOpen
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/** The page objects and the steps that the data UI tests share. */
+
+/** Waits for the project and opens the "Databases" tool window. */
+fun Driver.openDatabases(): JTreeUiComponent {
+  waitForProjectOpen(3.minutes)
+  openToolWindow("Databases")
+  return databasesTree()
+}
+
+fun Driver.databasesTree(): JTreeUiComponent = ui.tree("//div[@class='DataExplorer']//div[@class='Tree']")
+
+/** A button of a toolbar. The text is the action text, for example "Submit Changes". */
+fun Finder.action(text: String): UiComponent =
+  x("//div[(@class='ActionButton' or @class='ActionButtonWithText') and @accessiblename='$text']")
+
+/** Expands the rows of [path] one by one. Each row loads its children in the background. */
+fun JTreeUiComponent.open(vararg path: String) {
+  for (i in path.indices) {
+    val part = path.copyOfRange(0, i + 1)
+    waitFor("The tree shows ${part.joinToString(" / ")}", 60.seconds) { findExpandedPath(*part, fullMatch = false) != null }
+    if (i < path.lastIndex) expandPath(*part, fullMatch = false)
+  }
+}
+
+/** The result table of a data editor or a console. */
+fun Finder.dataTable(xpath: String): JTableUiComponent = table(xpath)
+
+/** Waits until [table] shows [rows] rows. */
+fun waitRows(table: JTableUiComponent, rows: Int) {
+  waitFor("The table shows $rows rows", 30.seconds, getter = { table.rowCount() }, checker = { it == rows })
+}
+
+@com.intellij.driver.client.Remote("javax.swing.JTextField")
+interface SwingTextField {
+  fun postActionEvent()
+}
+
+@com.intellij.driver.client.Remote("javax.swing.JTabbedPane")
+interface SwingTabbedPane {
+  fun getTabCount(): Int
+}
+
+/**
+ * Sets the text of a text field and runs its action, as Enter does.
+ * The test does not use the keyboard, because the IDE window can be in the background.
+ */
+fun UiComponent.enterText(value: String) {
+  driver.withContext(com.intellij.driver.model.OnDispatcher.EDT) {
+    driver.cast(component, SwingTextComponent::class).setText(value)
+    driver.cast(component, SwingTextField::class).postActionEvent()
+  }
+}
+
+@com.intellij.driver.client.Remote("javax.swing.text.JTextComponent")
+interface SwingTextComponent {
+  fun setText(text: String)
+  fun getText(): String
+}
+
+/** The number of tabs of a [javax.swing.JTabbedPane]. */
+fun UiComponent.tabCount(): Int = driver.withContext(com.intellij.driver.model.OnDispatcher.EDT) {
+  driver.cast(component, SwingTabbedPane::class).getTabCount()
+}
+
+/** The table of the open data editor. */
+fun Finder.editorTable(): JTableUiComponent = dataTable("//div[@class='EditorsSplitters']//div[@class='JBTable']")
+
+/** The WHERE box of the open data editor. */
+fun Finder.whereField(): UiComponent =
+  x("//div[@class='EditorsSplitters']//div[@class='JBLabel' and @visible_text='WHERE']/following-sibling::div[@class='JBTextField'][1]")
+
+/** Sets the text of a text component and does not run its action. */
+fun UiComponent.enterTextOnly(value: String) {
+  driver.withContext(com.intellij.driver.model.OnDispatcher.EDT) {
+    driver.cast(component, SwingTextComponent::class).setText(value)
+  }
+}
+
+/**
+ * Clicks the toggle button [text] until it is on. A toolbar can move while a result loads, so one click can miss.
+ */
+fun Finder.toggleOn(text: String) {
+  val button = action(text)
+  fun selected() = button.driver.withContext(com.intellij.driver.model.OnDispatcher.EDT) {
+    button.driver.cast(button.component, SwingActionButton::class).isSelected()
+  }
+  var clicks = 0
+  waitFor("The toggle '$text' is on", 30.seconds) {
+    if (!selected()) {
+      clicks++
+      if (clicks <= 3) {
+        button.click()
+      }
+      else {
+        // The test logs it, so a person can check the button by hand.
+        println("toggleOn: $clicks mouse clicks did not switch '$text' on, the test calls ActionButton.click()")
+        button.driver.withContext(com.intellij.driver.model.OnDispatcher.EDT) {
+          button.driver.cast(button.component, SwingActionButton::class).click()
+        }
+      }
+    }
+    selected()
+  }
+  println("toggleOn: '$text' is on after $clicks clicks")
+}
+
+@com.intellij.driver.client.Remote("com.intellij.openapi.actionSystem.impl.ActionButton")
+interface SwingActionButton {
+  fun isSelected(): Boolean
+  fun click()
+}

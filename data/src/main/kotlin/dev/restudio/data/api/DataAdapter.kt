@@ -17,6 +17,12 @@ interface DataSession : AutoCloseable {
   /** The children of [parent] in the tree. A null [parent] gives the top level of the connection. */
   fun children(parent: DataNode?): List<DataNode>
 
+  /**
+   * The children of [parent] that match the key [pattern] of the tree filter. Only Redis uses the pattern: it goes to
+   * `SCAN MATCH`. An empty pattern gives all the children.
+   */
+  fun children(parent: DataNode?, pattern: String): List<DataNode> = children(parent)
+
   /** Runs one statement or command and gives its result. */
   fun execute(text: String): QueryResult
 
@@ -34,7 +40,75 @@ interface DataSession : AutoCloseable {
 
   /** The names for the console completion. The call can take some time on a large schema. */
   fun completionModel(): CompletionModel = CompletionModel()
+
+  /**
+   * The query of one page of the rows of [node] for the data editor, or null when the session has no data editor for
+   * the node. [where] and [orderBy] are the SQL text that the user typed, without the keywords; an empty text is no
+   * filter or no order.
+   */
+  fun pageQuery(node: DataNode, where: String, orderBy: String, limit: Int, offset: Long): String? = null
+
+  /** The query that counts the rows of [node] with the filter [where], or null. */
+  fun countQuery(node: DataNode, where: String): String? = null
+
+  /**
+   * Runs one command with its arguments as they are, without the text parser of [execute]. An argument is a [String] or
+   * a [ByteArray]. The reply keeps the bytes of a value ([ByteArray]), so a binary value is not changed. The argument
+   * at [keyIndex] is the key: a cluster sends the command to the node of that key. Only Redis has commands.
+   */
+  fun command(args: List<Any>, keyIndex: Int = 1): Any? = throw UnsupportedOperationException()
+
+  /**
+   * Stops the statement that runs now. Another thread calls it, while [execute] blocks. A session that cannot stop a
+   * statement does nothing.
+   */
+  fun cancel() = Unit
+
+  /**
+   * Turns the automatic commit after each statement on or off. Gives false when the data source has no transactions.
+   * Then [commit] and [rollback] do nothing.
+   */
+  fun setAutoCommit(enabled: Boolean): Boolean = false
+
+  fun commit() = Unit
+
+  fun rollback() = Unit
+
+  /** True while each statement commits by itself. A data source without transactions always gives true. */
+  fun isAutoCommit(): Boolean = true
+
+  /** The quoting of names and texts for the SQL that the data grid writes, or null for a source without SQL. */
+  fun sqlStyle(): SqlStyle? = null
+
+  /** The table node of [target], or null. The data grid finds the relations of a console result with it. */
+  fun tableNode(target: EditTarget): DataNode? = null
+
+  /** The foreign keys from the table [node] to other tables, and from other tables to it. */
+  fun relations(node: DataNode): List<Relation> = emptyList()
+
+  /** The query of the first [limit] distinct values of [column] in [node] with the filter [where], or null. */
+  fun distinctQuery(node: DataNode, column: String, where: String, limit: Int): String? = null
+
+  /**
+   * The plan of the statement [text], or null when the session cannot show a plan. With [analyze], the data source runs
+   * the statement and gives the real times. The session then rolls back the changes of the statement.
+   */
+  fun explain(text: String, analyze: Boolean): PlanNode? = null
 }
+
+/**
+ * One step of a query plan. [cost] and [actualMillis] include the steps below, as the databases give them.
+ * A null value is a value that the database did not give.
+ */
+data class PlanNode(
+  val operation: String,
+  val detail: String = "",
+  val cost: Double? = null,
+  val rows: Double? = null,
+  val actualRows: Double? = null,
+  val actualMillis: Double? = null,
+  val children: List<PlanNode> = emptyList(),
+)
 
 enum class NodeKind { DATABASE, SCHEMA, FOLDER, TABLE, VIEW, COLUMN, KEY, COLLECTION, OTHER }
 
@@ -49,6 +123,8 @@ data class DataNode(
   val path: Map<String, String> = emptyMap(),
   val detail: String? = null,
   val leaf: Boolean = false,
+  /** The comment of the object in the database, for example a table comment. The tree shows it as a tooltip. */
+  val comment: String? = null,
 )
 
 sealed interface QueryResult {
@@ -77,8 +153,20 @@ data class CompletionModel(
   val tables: List<TableInfo> = emptyList(),
   /** The names that the console offers everywhere, for example SQL keywords or Redis commands. */
   val keywords: List<String> = emptyList(),
+  /** The foreign keys between the tables. The completion after `JOIN` makes the join conditions from them. */
+  val foreignKeys: List<ForeignKey> = emptyList(),
 ) {
   data class TableInfo(val schema: String?, val name: String, val columns: List<String>, val isView: Boolean = false)
+
+  /** The columns [fromColumns] of [fromTable] point to the columns [toColumns] of [toTable], in the same order. */
+  data class ForeignKey(
+    val fromSchema: String?,
+    val fromTable: String,
+    val fromColumns: List<String>,
+    val toSchema: String?,
+    val toTable: String,
+    val toColumns: List<String>,
+  )
 }
 
 /**
@@ -86,7 +174,13 @@ data class CompletionModel(
  *
  * [handle] holds what the session needs to write, for example the qualified table name.
  */
-data class EditTarget(val keyColumns: List<String>, val editableColumns: Set<String>, val handle: Map<String, String>)
+data class EditTarget(
+  val keyColumns: List<String>,
+  val editableColumns: Set<String>,
+  val handle: Map<String, String>,
+  /** True when the session can add rows ([RowEdit.Insert]). The new row can set the key columns too. */
+  val canInsert: Boolean = false,
+)
 
 /** One change of a result row. [key] has the values of [EditTarget.keyColumns] as the database gave them. */
 sealed interface RowEdit {
@@ -95,4 +189,9 @@ sealed interface RowEdit {
   /** [changes] maps a column to its new value; null is the database null. */
   data class Update(override val key: Map<String, String?>, val changes: Map<String, String?>) : RowEdit
   data class Delete(override val key: Map<String, String?>) : RowEdit
+
+  /** A new row. [values] has only the columns that the user set; the other columns get their default. */
+  data class Insert(val values: Map<String, String?>) : RowEdit {
+    override val key: Map<String, String?> get() = emptyMap()
+  }
 }

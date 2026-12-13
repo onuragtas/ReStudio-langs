@@ -2,14 +2,19 @@ package dev.restudio.data
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.restudio.data.api.DataSession
+import dev.restudio.data.api.DataNode
 import dev.restudio.data.api.NodeKind
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.api.RowEdit
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataConnector
 import dev.restudio.data.model.DataKind
+import dev.restudio.data.redis.RedisKeyCommands
+import dev.restudio.data.redis.RedisKeyType
+import dev.restudio.data.redis.RedisSession
 import java.nio.file.Files
 import java.net.Socket
+import dev.restudio.data.ui.SourceTab
 
 /**
  * The SQL adapter against real PostgreSQL and MySQL servers in Docker.
@@ -23,12 +28,33 @@ class DockerDatabasesTest : BasePlatformTestCase() {
     if (!enabled) return
     withContainer("postgres:17", 5432, "-e", "POSTGRES_PASSWORD=secret", "-e", "POSTGRES_DB=shop") { port ->
       val config = ConnectionConfig().apply { kind = DataKind.POSTGRESQL; this.port = port; database = "shop"; user = "postgres" }
+      // A native URL with the user and the password, as in DATABASE_URL.
+      val native = ConnectionConfig().apply { kind = DataKind.POSTGRESQL; url = "postgresql://postgres:secret@127.0.0.1:$port/shop" }
+      connect(native, "").use { session ->
+        assertEquals("shop", (session.execute("SELECT current_database()") as QueryResult.Table).rows.single().single())
+        // The driver gives these as "PARTITIONED TABLE", "MATERIALIZED VIEW", "SYSTEM TABLE" and "SYSTEM VIEW".
+        session.execute("CREATE TABLE events (id int, at date) PARTITION BY RANGE (at)")
+        session.execute("CREATE MATERIALIZED VIEW totals AS SELECT 1 AS x")
+        fun names(schema: String, folder: Int) =
+          session.children(session.children(session.children(null).first { it.name == schema })[folder]).map { it.name }
+        assertTrue(names("public", 0).contains("events"))
+        assertTrue(names("public", 1).contains("totals"))
+        assertTrue(names("pg_catalog", 0).contains("pg_class"))
+        assertTrue(names("information_schema", 1).contains("tables"))
+        session.execute("DROP MATERIALIZED VIEW totals")
+        session.execute("DROP TABLE events")
+      }
       connect(config, "secret").use { session ->
         session.execute("CREATE SCHEMA sales")
         session.execute("CREATE TABLE sales.orders (id serial PRIMARY KEY, customer varchar(40) NOT NULL, data jsonb)")
         session.execute("INSERT INTO sales.orders (customer, data) VALUES ('ada', '{\"a\": 1}'), ('bob', NULL)")
+        TreeWalk.check(session, mustHaveRows = setOf("pg_catalog/tables", "information_schema/views"))
+        IndexScenario.check(session, mapOf("orders" to NodeKind.TABLE, "sales" to NodeKind.SCHEMA, "pg_class" to NodeKind.TABLE))
+        SqlScenario.check(session, SqlScenario.Dialect(SqlScenario.ANSI, "TEXT", "NUMERIC(10,2)", "DATE", tablesFolder = listOf("public", "tables")))
+        GridScenario.check(session, listOf("public", "tables"))
         val json = session.execute("SELECT data #> '{a}' AS a FROM sales.orders ORDER BY id") as QueryResult.Table
         assertEquals(listOf(listOf("1"), listOf(null)), json.rows)
+        ConsoleScenario.check(session, "SELECT pg_sleep(30)")
         // The check changes the rows, so it comes last.
         check(session, schemaOrDatabase = "sales", schemaKind = NodeKind.SCHEMA, preview = "SELECT * FROM \"sales\".\"orders\" LIMIT 100;")
       }
@@ -42,6 +68,11 @@ class DockerDatabasesTest : BasePlatformTestCase() {
       connect(config, "secret").use { session ->
         session.execute("CREATE TABLE orders (id int AUTO_INCREMENT PRIMARY KEY, customer varchar(40) NOT NULL, data json)")
         session.execute("INSERT INTO orders (customer, data) VALUES ('ada', '{\"a\": 1}'), ('bob', NULL)")
+        TreeWalk.check(session, mustHaveRows = setOf("information_schema/views"))
+        IndexScenario.check(session, mapOf("orders" to NodeKind.TABLE, "sales" to NodeKind.DATABASE))
+        SqlScenario.check(session, SqlScenario.Dialect(SqlScenario.BACKTICK, "TEXT", "DECIMAL(10,2)", "DATE", tablesFolder = listOf("sales", "tables")))
+        GridScenario.check(session, listOf("sales", "tables"))
+        ConsoleScenario.check(session, "SELECT SLEEP(30)")
         check(session, schemaOrDatabase = "sales", schemaKind = NodeKind.DATABASE, preview = "SELECT * FROM `sales`.`orders` LIMIT 100;")
       }
     }
@@ -57,9 +88,18 @@ class DockerDatabasesTest : BasePlatformTestCase() {
         session.execute("RPUSH queue:jobs a b c")
         session.execute("ZADD board 10 ada 20 bob")
         session.execute("SET plain 1 EX 500")
+        TreeWalk.check(session)
+        IndexScenario.check(session, mapOf("user:1:profile" to NodeKind.KEY, "queue:" to NodeKind.FOLDER, "user:1:" to NodeKind.FOLDER, "board" to NodeKind.KEY))
         val top = session.children(null)
         assertEquals(listOf("queue", "user", "board", "plain"), top.map { it.name })
         assertEquals("2 keys", top[1].detail)
+        // The key pattern of the tree filter goes to SCAN MATCH. A group keeps only the matching keys below it.
+        assertEquals(listOf("queue", "board"), session.children(null, "[qb]*").map { it.name })
+        val profileTop = session.children(null, "*:profile")
+        assertEquals(listOf("user" to "1 key"), profileTop.map { it.name to it.detail })
+        val profileIds = session.children(profileTop.single(), "*:profile")
+        assertEquals(listOf("profile"), session.children(profileIds.single(), "*:profile").map { it.name })
+        assertTrue(session.children(null, "nothing:*").isEmpty())
         assertTrue(top[3].detail, top[3].detail!!.matches(Regex("string, TTL \\d+ s")))
         val userIds = session.children(top[1])
         assertEquals(listOf("1"), userIds.map { it.name })
@@ -92,6 +132,31 @@ class DockerDatabasesTest : BasePlatformTestCase() {
         assertNull((session.execute("LRANGE queue:jobs -2 -1") as QueryResult.Table).editTarget)
         val error = runCatching { session.execute("NOSUCHCOMMAND") }.exceptionOrNull()
         assertTrue(error?.message, error?.message?.contains("unknown command") == true)
+
+        // The key actions of the tree.
+        fun run(commands: List<String>) = commands.map(session::execute)
+        fun message(command: String) = (session.execute(command) as QueryResult.Message).text
+        val values = mapOf(
+          RedisKeyType.STRING to "Ğüşİçö 漢字 \"quoted\"\nsecond line", RedisKeyType.HASH to "name=Ada\ncity=İzmir",
+          RedisKeyType.LIST to "a\nb c", RedisKeyType.SET to "go\nphp", RedisKeyType.ZSET to "ada=1.5\nbob=2", RedisKeyType.STREAM to "level=info",
+        )
+        for ((type, value) in values) run(RedisKeyCommands.create("new:${type.id}", type, value, 100))
+        for (type in values.keys) {
+          assertEquals(type.id, message("TYPE new:${type.id}"))
+          assertTrue(message("TTL new:${type.id}").toLong() in 1..100)
+        }
+        assertEquals(listOf(listOf(values.getValue(RedisKeyType.STRING))), (session.execute("GET new:string") as QueryResult.Table).rows)
+        assertEquals(listOf(listOf("name", "Ada"), listOf("city", "İzmir")), (session.execute("HGETALL new:hash") as QueryResult.Table).rows)
+        assertEquals(listOf("a", "b c"), (session.execute("LRANGE new:list 0 -1") as QueryResult.Table).rows.map { it[1] })
+        assertEquals("1", message(RedisKeyCommands.rename("new:list", "new:renamed list")))
+        assertEquals("0", message(RedisKeyCommands.rename("new:set", "new:hash")))
+        assertEquals("1", message(RedisKeyCommands.ttl("new:hash", null)))
+        assertEquals("-1", message("TTL new:hash"))
+        val group = session.children(session.children(null).single { it.name == "new" })
+        assertEquals(listOf("hash", "renamed list", "set", "stream", "string", "zset"), group.map { it.name })
+        group.forEach { session.execute(RedisKeyCommands.delete(it.path.getValue(RedisSession.KEY))) }
+        assertTrue(session.children(null).none { it.name == "new" })
+        checkKeyEditor(session)
       }
     }
   }
@@ -101,9 +166,13 @@ class DockerDatabasesTest : BasePlatformTestCase() {
     withContainer("mongo:8", 27017, "-e", "MONGO_INITDB_ROOT_USERNAME=root", "-e", "MONGO_INITDB_ROOT_PASSWORD=secret") { port ->
       val config = ConnectionConfig().apply { kind = DataKind.MONGODB; this.port = port; user = "root" }
       connect(config, "secret").use { session ->
+        // The automatic driver choice keeps the modern driver for a new server.
+        assertTrue(session is dev.restudio.data.mongo.MongoSession)
         session.execute("use shop")
         session.execute("db.orders.insertMany([{customer: 'ada', total: 120, items: [1, 2]}, {customer: 'bob', total: 30, address: {city: 'Paris'}}])")
         session.execute("db.orders.createIndex({customer: 1})")
+        TreeWalk.check(session)
+        IndexScenario.check(session, mapOf("orders" to NodeKind.COLLECTION, "shop" to NodeKind.DATABASE))
         val databases = session.children(null)
         val shop = databases.single { it.name == "shop" }
         assertEquals("shop", databases.first().name)
@@ -131,6 +200,9 @@ class DockerDatabasesTest : BasePlatformTestCase() {
         val changed = session.execute("db.orders.findOne({total: 99})") as QueryResult.Table
         assertEquals("Ada L.", changed.rows.single()[1])
         assertNull((session.execute("db.orders.aggregate([])") as QueryResult.Table).editTarget)
+        checkMongoEditor(session)
+        val people = DataNode(NodeKind.COLLECTION, "people", mapOf("database" to "shop", "collection" to "people"))
+        checkSourceEditorUi(project, testRootDisposable, config, "secret", listOf(SourceTab.MONGO_COLLECTION to people, SourceTab.MONGO_SERVER to null))
       }
     }
   }

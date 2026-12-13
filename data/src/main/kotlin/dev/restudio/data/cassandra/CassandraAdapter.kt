@@ -155,6 +155,7 @@ class CassandraSession(private val session: CqlSession) : DataSession {
         is RowEdit.Update -> "UPDATE $name SET ${edit.changes.keys.joinToString(", ") { "${CqlIdentifier.fromInternal(it).asCql(true)} = ?" }} WHERE $where" to
           (edit.changes.entries + edit.key.entries).map { (column, text) -> value(table, column, text) }
         is RowEdit.Delete -> "DELETE FROM $name WHERE $where" to edit.key.entries.map { (column, text) -> value(table, column, text) }
+        is RowEdit.Insert -> throw UnsupportedOperationException()
       }
       session.execute(session.prepare(cql).bind(*values.toTypedArray()))
     }

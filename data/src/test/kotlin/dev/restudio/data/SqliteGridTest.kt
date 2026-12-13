@@ -1,0 +1,310 @@
+package dev.restudio.data
+
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
+import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.restudio.data.api.DataNode
+import dev.restudio.data.api.DataSession
+import dev.restudio.data.api.NodeKind
+import dev.restudio.data.api.QueryResult
+import dev.restudio.data.api.RowEdit
+import dev.restudio.data.console.ErrorPolicy
+import dev.restudio.data.console.ScriptParser
+import dev.restudio.data.console.ScriptRunner
+import dev.restudio.data.grid.Comparison
+import dev.restudio.data.grid.GridFiles
+import dev.restudio.data.grid.GridImport
+import dev.restudio.data.grid.GridSql
+import dev.restudio.data.grid.VirtualRelations
+import dev.restudio.data.model.ConnectionConfig
+import dev.restudio.data.model.DataConnections
+import dev.restudio.data.model.DataKind
+import dev.restudio.data.model.DataSessions
+import dev.restudio.data.model.Transactions
+import dev.restudio.data.ui.DataConsoleEditor
+import dev.restudio.data.ui.DataConsoleFile
+import dev.restudio.data.ui.ResultTableModel
+import dev.restudio.data.ui.TableDataEditor
+import dev.restudio.data.ui.TableDataFile
+import kotlinx.coroutines.runBlocking
+import java.nio.file.Files
+
+/**
+ * The data grid against a SQLite file: clone, paste, undo and submit in the data editor, the foreign keys, the manual
+ * commit mode, the filters and the sort of a console result, and the import of a CSV file.
+ */
+class SqliteGridTest : BasePlatformTestCase() {
+  private lateinit var config: ConnectionConfig
+  private val orders = DataNode(NodeKind.TABLE, "orders", mapOf("type" to "TABLE", "table" to "orders"))
+
+  override fun setUp() {
+    super.setUp()
+    val file = Files.createTempFile("restudio-grid", ".db")
+    config = ConnectionConfig().apply { name = "grid"; kind = DataKind.SQLITE; this.file = file.toString() }
+    DataConnections.getInstance().save(config)
+    config.kind.adapter().connect(config, null).use { session ->
+      session.execute("CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT)")
+      session.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers (id), note TEXT)")
+      session.execute("INSERT INTO customers VALUES (1, 'ada'), (2, 'bob')")
+      session.execute("INSERT INTO orders VALUES (1, 1, 'first'), (2, 2, 'second'), (3, 2, 'third')")
+    }
+  }
+
+  override fun tearDown() {
+    try {
+      TestDialogManager.setTestDialog(TestDialog.DEFAULT)
+      FileEditorManager.getInstance(project).openFiles.forEach { FileEditorManager.getInstance(project).closeFile(it) }
+      val transactions = Transactions.getInstance(project)
+      runBlocking {
+        if (transactions.isManual(config.id)) transactions.setManual(config.id, false)
+        DataSessions.getInstance(project).disconnect(config.id)
+      }
+      VirtualRelations.removeFrom(config.id, orders)
+      DataConnections.getInstance().remove(config.id)
+    }
+    finally {
+      super.tearDown()
+    }
+  }
+
+  private fun editor(node: DataNode, where: String = ""): TableDataEditor {
+    val file = TableDataFile(config.id, config.name, node).also { it.initialWhere = where }
+    return TableDataEditor(project, file).also { Disposer.register(testRootDisposable, it) }
+  }
+
+  private fun console(): DataConsoleEditor =
+    DataConsoleEditor(project, DataConsoleFile(config.id, config.name, "sql", "")).also { Disposer.register(testRootDisposable, it) }
+
+  /** The note of the order [id], read with a second connection, which sees only committed data. */
+  private fun committedNote(id: Int): String? = config.kind.adapter().connect(config, null).use { note(it, id) }
+
+  private fun note(session: DataSession, id: Int): String? =
+    (session.execute("SELECT note FROM orders WHERE id = $id") as QueryResult.Table).rows.singleOrNull()?.single()
+
+  private fun count(): Int = config.kind.adapter().connect(config, null).use {
+    (it.execute("SELECT count(*) FROM orders") as QueryResult.Table).rows.single().single()!!.toInt()
+  }
+
+  fun `test clone, paste, undo, preview and submit in the data editor`() {
+    val editor = editor(orders)
+    val grid = editor.grid
+    waitFor({ editor.pageText }) { editor.loadedRows == 3 && grid.style != null }
+    grid.table.changeSelection(0, 2, false, false)
+    assertEquals(listOf(3), grid.cloneRows())
+    assertEquals(ResultTableModel.DEFAULT, grid.model.getValueAt(3, 0))
+    assertEquals(listOf("1", "first"), listOf(grid.model.getValueAt(3, 1), grid.model.getValueAt(3, 2)))
+    // The rows of the clipboard start at the focused column. A header line is skipped.
+    grid.table.changeSelection(0, 1, false, false)
+    assertEquals(listOf(4, 5), grid.pasteRows("customer_id\tnote\n2\tpasted\n1\t\n"))
+    assertEquals("pasted", grid.model.getValueAt(4, 2))
+    assertEquals(ResultTableModel.NULL, grid.model.getValueAt(5, 2))
+    grid.table.changeSelection(1, 2, false, false)
+    grid.setSelected { it?.uppercase() }
+    assertEquals("SECOND", grid.model.getValueAt(1, 2))
+    val preview = grid.previewText()!!.lines()
+    assertEquals(listOf(
+      "UPDATE \"orders\" SET \"note\" = 'SECOND' WHERE \"id\" = '2';",
+      "INSERT INTO \"orders\" (\"customer_id\", \"note\") VALUES ('1', 'first');",
+      "INSERT INTO \"orders\" (\"customer_id\", \"note\") VALUES ('2', 'pasted');",
+      "INSERT INTO \"orders\" (\"customer_id\", \"note\") VALUES ('1', NULL);",
+    ), preview)
+    grid.undo()
+    assertEquals("second", grid.model.getValueAt(1, 2))
+    grid.undo()
+    assertEquals(4, grid.model.rowCount)
+    grid.redo()
+    assertEquals(6, grid.model.rowCount)
+    editor.submit()
+    waitFor({ editor.pageText }) { editor.loadedRows == 6 && !grid.model.hasChanges }
+    assertEquals(6, count())
+    // The generated statements of the selected rows run as they are.
+    grid.table.changeSelection(4, 0, false, false)
+    val delete = grid.generatedText(GridSql.Kind.DELETE)!!
+    assertEquals("DELETE FROM \"orders\" WHERE \"id\" = '5';", delete)
+  }
+
+  fun `test the foreign keys open the referenced and the referencing rows`() {
+    val editor = editor(orders)
+    val grid = editor.grid
+    waitFor({ grid.relations }) { editor.loadedRows == 3 && grid.relations.isNotEmpty() }
+    val relation = grid.relations.single()
+    assertEquals(listOf("orders", "customer_id", "customers", "id"), listOf(relation.from.name, relation.fromColumns.single(), relation.to.name, relation.toColumns.single()))
+    assertEquals(mapOf("type" to "TABLE", "table" to "customers"), relation.to.path)
+    grid.table.changeSelection(1, 1, false, false)
+    assertTrue(grid.openReferenced())
+    val customersFile = FileEditorManager.getInstance(project).openFiles.filterIsInstance<TableDataFile>().single { it.node.name == "customers" }
+    assertEquals("\"id\" = '2'", customersFile.initialWhere)
+    val customers = TableDataEditor(project, customersFile).also { Disposer.register(testRootDisposable, it) }
+    waitFor { customers.loadedRows == 1 && customers.grid.relations.isNotEmpty() }
+    assertEquals("bob", customers.grid.model.getValueAt(0, 1))
+    // The customer has two orders.
+    customers.grid.openReferencing(customers.grid.relations.single { it.from.name == "orders" }, 0)
+    val ordersFile = FileEditorManager.getInstance(project).openFiles.filterIsInstance<TableDataFile>().single { it.node.name == "orders" }
+    assertEquals("\"customer_id\" = '2'", ordersFile.initialWhere)
+    val referencing = TableDataEditor(project, ordersFile).also { Disposer.register(testRootDisposable, it) }
+    waitFor { referencing.loadedRows == 2 }
+
+    // A virtual key navigates as a real key.
+    grid.table.changeSelection(0, 2, false, false)
+    grid.addVirtualKey("customers.name")
+    assertEquals(1, VirtualRelations.of(config.id, orders).size)
+    grid.table.changeSelection(0, 2, false, false)
+    assertTrue(grid.openReferenced())
+    grid.removeVirtualKeys()
+    assertEquals(0, VirtualRelations.of(config.id, orders).size)
+  }
+
+  fun `test the manual commit mode keeps the changes until commit`() {
+    val transactions = Transactions.getInstance(project)
+    runBlocking { assertTrue(transactions.setManual(config.id, true)) }
+    val console = console()
+    console.run("UPDATE orders SET note = 'changed' WHERE id = 1")
+    waitFor { transactions.isPending(config.id) }
+    assertEquals("first", committedNote(1))
+    runBlocking { transactions.finish(config.id, Transactions.Finish.ROLLBACK) }
+    assertFalse(transactions.isPending(config.id))
+    assertEquals("first", runBlocking { DataSessions.getInstance(project).use(config.id) { note(it, 1) } })
+
+    // A submit of the data editor joins the transaction.
+    val editor = editor(orders)
+    waitFor { editor.loadedRows == 3 }
+    editor.grid.model.setValueAt("edited", 0, 2)
+    editor.submit()
+    // The submit reads the rows again in the same transaction, so the editor shows the change.
+    waitFor { transactions.isPending(config.id) && !editor.grid.model.hasChanges && editor.grid.model.getValueAt(0, 2) == "edited" }
+    assertEquals("first", committedNote(1))
+    runBlocking { transactions.finish(config.id, Transactions.Finish.COMMIT) }
+    assertEquals("edited", committedNote(1))
+
+    // A script does not commit in the manual mode.
+    runBlocking {
+      DataSessions.getInstance(project).use(config.id) { session ->
+        ScriptRunner(session, ErrorPolicy.STOP_ROLLBACK, 0, HashMap(), emptyMap()).run(ScriptParser.parse("UPDATE orders SET note = 's' WHERE id = 2;"))
+        assertFalse(session.isAutoCommit())
+      }
+    }
+    assertEquals("second", committedNote(2))
+
+    // The last editor of the connection closes: the user rolls back.
+    TestDialogManager.setTestDialog { 1 }
+    transactions.markWrite(config.id)
+    Disposer.dispose(console)
+    Disposer.dispose(editor)
+    waitFor { !transactions.isPending(config.id) }
+    assertEquals("second", runBlocking { DataSessions.getInstance(project).use(config.id) { note(it, 2) } })
+
+    runBlocking { transactions.setManual(config.id, false) }
+    assertTrue(runBlocking { DataSessions.getInstance(project).use(config.id) { it.isAutoCommit() } })
+  }
+
+  fun `test the console grid filters, sorts and searches the shown rows`() {
+    val console = console()
+    console.run("SELECT * FROM orders")
+    waitFor { console.resultModel.rowCount == 3 }
+    val grid = console.resultGrid
+    waitFor { grid.style != null }
+    grid.table.changeSelection(1, 1, false, false)
+    grid.filterByCell(Comparison.EQUAL)
+    assertEquals(2, grid.table.rowCount)
+    grid.search.text = "third"
+    assertEquals(1, grid.table.rowCount)
+    grid.clearFilters()
+    assertEquals(3, grid.table.rowCount)
+    grid.sortBy(2, false)
+    assertEquals("third", grid.table.getValueAt(0, 2))
+    grid.sortBy(0, true)
+    assertEquals("1", grid.table.getValueAt(0, 0))
+    // The selection of two cells shows the aggregates.
+    grid.table.changeSelection(0, 0, false, false)
+    grid.table.changeSelection(2, 0, false, true)
+    assertEquals("Count: 3  Sum: 6  Avg: 2  Min: 1  Max: 3", grid.aggregates.text)
+    grid.hiddenColumns += "note"
+    grid.setHideEmptyColumns(false)
+    assertEquals(listOf("id", "customer_id"), grid.visibleColumns)
+    grid.hiddenColumns.clear()
+    grid.setHideEmptyColumns(false)
+    assertEquals(listOf("id", "customer_id", "note"), grid.visibleColumns)
+  }
+
+  fun `test the data editor filters by a cell and sorts by a column in the database`() {
+    val editor = editor(orders)
+    val grid = editor.grid
+    waitFor { editor.loadedRows == 3 && grid.style != null }
+    grid.table.changeSelection(1, 1, false, false)
+    grid.filterByCell(Comparison.NOT_EQUAL)
+    waitFor({ editor.pageText }) { editor.loadedRows == 1 }
+    grid.sortBy(2, false)
+    editor.filter("")
+    waitFor { editor.loadedRows == 3 }
+    assertEquals("third", grid.model.getValueAt(0, 2))
+    assertEquals(listOf("(\"customer_id\" <> '2' OR \"customer_id\" IS NULL)"), dev.restudio.data.grid.FilterHistory.get(config.id, orders).take(1))
+    dev.restudio.data.grid.FilterHistory.clear(config.id, orders)
+  }
+
+  fun `test the relation hints, the detail rows, the groups and the tools`() {
+    val editor = editor(orders)
+    val grid = editor.grid
+    waitFor({ grid.hint(0, 1) }) { editor.loadedRows == 3 && grid.hint(0, 1) == "ada" }
+    assertEquals("bob", grid.hint(2, 1))
+    assertEquals(listOf("2" to 2, "1" to 1), grid.groupCounts(1))
+
+    val customers = editor(DataNode(NodeKind.TABLE, "customers", mapOf("type" to "TABLE", "table" to "customers")))
+    waitFor { customers.loadedRows == 2 && customers.grid.incoming().isNotEmpty() }
+    customers.grid.table.changeSelection(1, 0, false, false)
+    customers.detail.refresh()
+    waitFor { customers.detail.rowCount == 2 }
+
+    config.kind.adapter().connect(config, null).use { session ->
+      session.execute("CREATE TABLE orders_copy (id INTEGER PRIMARY KEY, customer_id INTEGER, note TEXT)")
+      session.execute("INSERT INTO orders_copy VALUES (1, 1, 'first'), (2, 2, 'changed'), (9, 1, 'extra')")
+    }
+    var compared: String? = null
+    grid.compareWith("orders_copy") { compared = it }
+    waitFor { compared != null }
+    assertEquals(listOf(
+      "-- orders compared with orders_copy: 1 rows are equal, 1 rows only in orders, 1 rows only in orders_copy, 1 rows changed.",
+      "-- This script makes orders_copy equal to orders.",
+      "INSERT INTO \"orders_copy\" (\"id\", \"customer_id\", \"note\") VALUES ('3', '2', 'third');",
+      "UPDATE \"orders_copy\" SET \"note\" = 'second' WHERE \"id\" = '2';",
+      "DELETE FROM \"orders_copy\" WHERE \"id\" = '9';",
+    ), compared!!.lines())
+
+    grid.generateFakeRows(3)
+    waitFor { grid.model.rowCount == 6 }
+    assertEquals(ResultTableModel.DEFAULT, grid.model.getValueAt(5, 0))
+    assertNotNull(grid.model.valueOrNull(5, 2))
+    grid.undo()
+    assertEquals(3, grid.model.rowCount)
+
+    val console = console()
+    console.run("SELECT 1 AS id, '{\"a\": 1, \"b\": {\"c\": 2}}' AS doc")
+    waitFor { console.resultModel.rowCount == 1 }
+    assertEquals(listOf("a", "b") to listOf(listOf("1", "{\"c\":2}")), console.resultGrid.expandedJson(1))
+  }
+
+  fun `test imports a CSV file into the table`() {
+    val file = Files.createTempFile("orders", ".csv")
+    Files.writeString(file, "﻿ID,Note,extra\n10,imported,x\n11,\"with, comma\",y\n")
+    val data = GridFiles.read(file)
+    val editor = editor(orders)
+    waitFor { editor.loadedRows == 3 }
+    val target = editor.grid.model.table!!.editTarget!!
+    val mapping = GridImport.mapping(data.columns, listOf("id", "customer_id", "note"))
+    assertEquals(listOf("id", "note", null), mapping)
+    val edits = GridImport.inserts(data, mapping).map { RowEdit.Insert(it) }
+    assertEquals(2, runBlocking { DataSessions.getInstance(project).use(config.id) { it.applyEdits(target, edits) } })
+    assertEquals("with, comma", committedNote(11))
+  }
+
+  private fun waitFor(state: () -> Any? = { null }, condition: () -> Boolean) {
+    val end = System.currentTimeMillis() + 30_000
+    while (!condition()) {
+      check(System.currentTimeMillis() < end) { "The condition did not become true in 30 seconds: ${state()}" }
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      Thread.sleep(20)
+    }
+  }
+}

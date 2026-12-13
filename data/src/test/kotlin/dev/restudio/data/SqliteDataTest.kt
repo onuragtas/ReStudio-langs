@@ -9,12 +9,20 @@ import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataConnections
 import dev.restudio.data.model.DataKind
 import dev.restudio.data.model.DataSessions
+import dev.restudio.data.model.ConnectionType
 import dev.restudio.data.ui.ConnectionItem
+import dev.restudio.data.ui.GroupItem
+import dev.restudio.data.ui.ObjectFilter
+import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
 import dev.restudio.data.ui.DataConsoleEditor
 import dev.restudio.data.ui.DataConsoleFile
 import dev.restudio.data.ui.DataExplorer
 import dev.restudio.data.ui.NodeItem
 import dev.restudio.data.ui.StateItem
+import dev.restudio.data.ui.TableDataEditor
+import dev.restudio.data.ui.TableDataFile
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.command.WriteCommandAction
 import kotlinx.coroutines.runBlocking
@@ -49,10 +57,20 @@ class SqliteDataTest : BasePlatformTestCase() {
     }
   }
 
+  fun `test difficult names and values`() {
+    config.kind.adapter().connect(config, null).use { session ->
+      SqlScenario.check(session, SqlScenario.Dialect(SqlScenario.ANSI, "TEXT", "NUMERIC", "TEXT", date = { "'$it'" }, tablesFolder = listOf("tables")))
+    }
+  }
+
+  fun `test the whole tree opens`() {
+    config.kind.adapter().connect(config, null).use { TreeWalk.check(it, mustHaveRows = setOf("tables", "views")) }
+  }
+
   fun `test the adapter gives the tables, the views and the columns`() {
     config.kind.adapter().connect(config, null).use { session ->
       val folders = session.children(null)
-      assertEquals(listOf("tables", "views"), folders.map { it.name })
+      assertEquals(listOf("tables", "views", "indexes", "triggers"), folders.map { it.name })
       val tables = session.children(folders[0])
       assertEquals(listOf("orders"), tables.map { it.name })
       assertEquals(listOf("big_orders"), session.children(folders[1]).map { it.name })
@@ -96,6 +114,17 @@ class SqliteDataTest : BasePlatformTestCase() {
     // A table preview goes to the end of the console and runs.
     console.append("SELECT 7 AS seven;")
     waitFor { console.resultColumns() == listOf("seven") }
+    assertEquals(1, console.resultTabCount)
+
+    // A pinned tab keeps its result: the next run opens a new tab.
+    console.pinResult(true)
+    console.run("SELECT 8 AS eight")
+    waitFor { console.resultColumns() == listOf("eight") }
+    assertEquals(2, console.resultTabCount)
+    console.run("SELECT 9 AS nine")
+    waitFor { console.resultColumns() == listOf("nine") }
+    assertEquals(2, console.resultTabCount)
+    assertEquals("SELECT a, b FROM t WHERE x = 1…", DataConsoleEditor.tabTitle("\n  SELECT a,  b FROM t WHERE x = 1 AND y = 2\nLIMIT 1"))
     val saved = console.editor.document.text
     assertTrue(saved, saved.endsWith("WHERE id = 2;\n\nSELECT 7 AS seven;\n"))
 
@@ -151,7 +180,8 @@ class SqliteDataTest : BasePlatformTestCase() {
     val connection = (tree.model.root as DefaultMutableTreeNode).children().toList()
       .map { it as DefaultMutableTreeNode }.single { (it.userObject as ConnectionItem).config.id == config.id }
     tree.expandPath(TreePath(connection.path))
-    waitFor { connection.childCount == 2 && connection.firstChild.let { (it as DefaultMutableTreeNode).userObject is NodeItem } }
+    // The folders: tables, views, indexes and triggers.
+    waitFor { connection.childCount == 4 && connection.firstChild.let { (it as DefaultMutableTreeNode).userObject is NodeItem } }
     val tables = connection.firstChild as DefaultMutableTreeNode
     tree.expandPath(TreePath(tables.path))
     waitFor({ (tables.firstChild as DefaultMutableTreeNode).userObject.let { (it as? StateItem)?.text } }) { (tables.firstChild as DefaultMutableTreeNode).userObject !is StateItem }
@@ -159,9 +189,76 @@ class SqliteDataTest : BasePlatformTestCase() {
 
     tree.selectionPath = TreePath((tables.firstChild as DefaultMutableTreeNode).path)
     explorer.openSelected(preview = true)
+    // A table opens in the data editor with its first page and the total count.
+    waitFor { FileEditorManager.getInstance(project).openFiles.any { it is TableDataFile } }
+    val file = FileEditorManager.getInstance(project).openFiles.filterIsInstance<TableDataFile>().single()
+    // The test editor manager makes only text editors, so the test makes the data editor itself.
+    val editor = TableDataEditor(project, file).also { Disposer.register(testRootDisposable, it) }
+    waitFor({ editor.pageText }) { editor.loadedRows == 100 && editor.pageText.endsWith("600") }
+    assertEquals("1–100 of 600", editor.pageText)
+
+    // Open Console still opens the console of the connection.
+    explorer.openSelected(preview = false)
     waitFor { FileEditorManager.getInstance(project).openFiles.any { it is DataConsoleFile } }
-    val file = FileEditorManager.getInstance(project).openFiles.filterIsInstance<DataConsoleFile>().single()
-    assertEquals("SELECT * FROM \"orders\" LIMIT 100;\n", com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(file)!!.text)
+  }
+
+  fun `test the tree shows the groups and hides the filtered kinds`() {
+    config.group = "Local files"
+    DataConnections.getInstance().save(config)
+    val explorer = DataExplorer(project)
+    Disposer.register(testRootDisposable, explorer)
+    val tree = explorer.tree
+    val group = (tree.model.root as DefaultMutableTreeNode).children().toList().map { it as DefaultMutableTreeNode }
+      .single { (it.userObject as? GroupItem)?.name == "Local files" }
+    val connection = group.children().toList().map { it as DefaultMutableTreeNode }.single { (it.userObject as ConnectionItem).config.id == config.id }
+    assertTrue(tree.isExpanded(TreePath(group.path)))
+
+    // The filter hides the views folder and the columns, so a table has no rows below it.
+    explorer.filter.hidden = setOf(ObjectFilter.VIEWS, ObjectFilter.COLUMNS)
+    tree.expandPath(TreePath(connection.path))
+    // The folders: tables, indexes and triggers.
+    waitFor { connection.childCount == 3 && (connection.firstChild as DefaultMutableTreeNode).userObject is NodeItem }
+    val tables = connection.firstChild as DefaultMutableTreeNode
+    assertEquals("tables", (tables.userObject as NodeItem).node.name)
+    tree.expandPath(TreePath(tables.path))
+    waitFor { (tables.firstChild as DefaultMutableTreeNode).userObject is NodeItem }
+    val orders = tables.firstChild as DefaultMutableTreeNode
+    assertEquals("orders", (orders.userObject as NodeItem).node.name)
+    assertEquals(0, orders.childCount)
+    explorer.filter.hidden = emptySet()
+  }
+
+  fun `test a protected connection asks before a change in the console`() {
+    config.connectionType = ConnectionType.PROD
+    config.confirmWrites = true
+    DataConnections.getInstance().save(config)
+    val console = DataConsoleEditor(project, DataConsoleFile(config.id, config.name, "sql", ""))
+    Disposer.register(testRootDisposable, console)
+    val text = "DELETE FROM orders WHERE id = 1;"
+    WriteCommandAction.runWriteCommandAction(project) { console.editor.document.setText(text) }
+    console.editor.caretModel.moveToOffset(3)
+    val old = TestDialogManager.setTestDialog(TestDialog.NO)
+    try {
+      console.runAtCaret()
+      PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      assertEquals(DataBundle.message("console.hint"), console.statusText)
+      // A read needs no answer.
+      console.run("SELECT count(*) AS n FROM orders")
+      waitFor { console.resultRows() == listOf(listOf("600")) }
+      TestDialogManager.setTestDialog(TestDialog.OK)
+      console.runAtCaret()
+      waitFor({ console.statusText }) { console.statusText.startsWith("1 rows changed") }
+      // A read-only connection blocks the change and shows an error.
+      config.readOnly = true
+      DataConnections.getInstance().save(config)
+      var shown: String? = null
+      TestDialogManager.setTestDialog { message -> shown = message; Messages.OK }
+      console.runAtCaret()
+      assertTrue(shown, shown!!.contains("read-only"))
+    }
+    finally {
+      TestDialogManager.setTestDialog(old)
+    }
   }
 
   private fun waitFor(state: () -> Any? = { null }, condition: () -> Boolean) {
