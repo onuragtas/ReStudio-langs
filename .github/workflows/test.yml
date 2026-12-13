@@ -134,8 +134,9 @@ jobs:
           sha256sum --check "$name.sha256"
           tar -xzf "$name"
           rm "$name"
-          ide=$(dirname "$(dirname "$(find "$dir" -maxdepth 3 -path '*/bin/idea.sh' | head -1)")")
+          ide=$(dirname "$(find "$dir" -maxdepth 3 -name product-info.json | head -1)")
           echo "IDE folder: $ide"
+          test -f "$ide/build.txt"
           echo "RESTUDIO_IDE=$ide" >> "$GITHUB_ENV"
 
       - name: Run the UI tests
