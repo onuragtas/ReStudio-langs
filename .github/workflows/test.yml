@@ -49,6 +49,17 @@ jobs:
         shell: bash
         run: xvfb-run --auto-servernum ./gradlew test --continue
 
+      - name: Show the failures
+        if: failure()
+        shell: bash
+        run: |
+          for f in $(grep -l '<failure' */build/test-results/test/*.xml); do
+            echo "::group::$f"
+            sed -n '/<failure/,/<\/failure>/p' "$f" | head -60
+            sed -n '/<system-out>/,/<\/system-out>/p' "$f" | tail -40
+            echo "::endgroup::"
+          done
+
       - name: Keep the reports
         if: always()
         uses: actions/upload-artifact@v5
@@ -72,6 +83,17 @@ jobs:
       - name: Run the data tests against the servers in Docker
         shell: bash
         run: xvfb-run --auto-servernum ./gradlew :data:test -Prestudio.data.docker=true
+
+      - name: Show the failures
+        if: failure()
+        shell: bash
+        run: |
+          for f in $(grep -l '<failure' data/build/test-results/test/*.xml); do
+            echo "::group::$f"
+            sed -n '/<failure/,/<\/failure>/p' "$f" | head -60
+            sed -n '/<system-out>/,/<\/system-out>/p' "$f" | tail -40
+            echo "::endgroup::"
+          done
 
       - name: Keep the reports
         if: always()
