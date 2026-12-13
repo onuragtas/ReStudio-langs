@@ -37,6 +37,7 @@ import dev.restudio.data.redis.RedisCommandLine
 import dev.restudio.data.redis.RedisKeyCommands
 import dev.restudio.data.redis.RedisSession
 import dev.restudio.data.redis.inDatabase
+import dev.restudio.data.redis.redis
 import dev.restudio.data.search.DataSearchIndex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -99,6 +100,20 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
   /** The groups that the tree showed. A new group opens; a known group keeps its state. */
   private val knownGroups = HashSet<String>()
 
+  /** The text box above the tree. The tree then shows only the objects whose names have the text, and their parents. */
+  private val filterField = com.intellij.ui.SearchTextField(false).apply {
+    textEditor.emptyText.text = DataBundle.message("tree.filter.text.hint")
+    border = com.intellij.util.ui.JBUI.Borders.empty(2, 4)
+  }
+
+  /** The text of the tree filter. An empty text shows the whole tree. */
+  var textFilter: String = ""
+    private set
+
+  /** The open rows before the text filter, so the tree opens them again when the filter text is removed. */
+  private var openBeforeFilter: List<Any>? = null
+  private var filterJob: kotlinx.coroutines.Job? = null
+
   init {
     tree.isRootVisible = false
     tree.showsRootHandles = true
@@ -158,13 +173,123 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
     popup.add(RefreshIndexAction())
     PopupHandler.installPopupMenu(tree, popup, "ReStudioDataPopup")
     installDragAndDrop()
-    setContent(ScrollPaneFactory.createScrollPane(tree))
-    DataConnections.getInstance().addListener({ reloadConnections() }, this)
+    installTextFilter()
+    setContent(javax.swing.JPanel(java.awt.BorderLayout()).apply {
+      add(filterField, java.awt.BorderLayout.NORTH)
+      add(ScrollPaneFactory.createScrollPane(tree), java.awt.BorderLayout.CENTER)
+    })
+    DataConnections.getInstance().addListener({ if (textFilter.isEmpty()) reloadConnections() else applyTextFilter(textFilter) }, this)
     reloadConnections()
   }
 
-  private fun reloadConnections() {
-    val open = TreeUtil.collectExpandedUserObjects(tree)
+  private fun installTextFilter() {
+    filterField.addDocumentListener(object : com.intellij.ui.DocumentAdapter() {
+      override fun textChanged(e: javax.swing.event.DocumentEvent) = applyTextFilter(filterField.text)
+    })
+    filterField.textEditor.addKeyListener(object : java.awt.event.KeyAdapter() {
+      override fun keyPressed(e: java.awt.event.KeyEvent) {
+        when (e.keyCode) {
+          // Escape removes the filter text; the down arrow goes to the rows.
+          java.awt.event.KeyEvent.VK_ESCAPE -> if (filterField.text.isNotEmpty()) { filterField.text = ""; e.consume() }
+          java.awt.event.KeyEvent.VK_DOWN -> {
+            if (tree.selectionCount == 0 && tree.rowCount > 0) tree.setSelectionRow(0)
+            tree.requestFocusInWindow()
+            e.consume()
+          }
+        }
+      }
+    })
+  }
+
+  /**
+   * Shows only the objects that [text] finds, with the rows above them. The objects come from the search index, so the
+   * filter also finds the rows that the tree did not load. A connected Redis database also gets a `SCAN MATCH` with
+   * the text, so the filter finds the keys that the index does not have. An empty text shows the whole tree again.
+   */
+  fun applyTextFilter(text: String) {
+    val pattern = text.trim()
+    filterJob?.cancel()
+    if (pattern.isEmpty()) {
+      if (textFilter.isEmpty()) return
+      textFilter = ""
+      val open = openBeforeFilter
+      openBeforeFilter = null
+      reloadConnections(open)
+      return
+    }
+    if (textFilter.isEmpty()) openBeforeFilter = TreeUtil.collectExpandedUserObjects(tree)
+    textFilter = pattern
+    val sessions = DataSessions.getInstance(project)
+    val configs = DataConnections.getInstance().all
+    filterJob = sessions.scope.launch {
+      kotlinx.coroutines.delay(FILTER_DELAY_MILLIS)
+      val found = HashMap<String, MutableList<dev.restudio.data.search.IndexedObject>>()
+      for (match in DataSearchIndex.getInstance().search(pattern, configs).take(MAX_FILTER_OBJECTS)) {
+        found.getOrPut(match.config.id) { mutableListOf() } += match.item
+      }
+      for (config in configs.filter { it.kind == DataKind.REDIS && sessions.isConnected(it.id) }) {
+        val keys = runCatching {
+          sessions.use(config.id) { session -> session.redis()?.scanKeys(TreeFilter.redisGlob(pattern), MAX_FILTER_OBJECTS).orEmpty() }
+        }.getOrDefault(emptyList())
+        val list = found.getOrPut(config.id) { mutableListOf() }
+        val known = list.map { it.node.kind to it.searchName }.toHashSet()
+        dev.restudio.data.search.DataObjectIndexer.redisObjects(keys)
+          .filter { dev.restudio.data.search.DataObjectMatcher.weight(pattern, it) != null && known.add(it.node.kind to it.searchName) }
+          .forEach { list += it }
+      }
+      withContext(Dispatchers.EDT) {
+        if (textFilter == pattern) showFiltered(TreeFilter.filtered(pattern, configs, found))
+      }
+    }
+  }
+
+  /** Builds the rows of the text filter. The rows above the found objects show only the found objects below them. */
+  private fun showFiltered(connections: List<TreeFilter.FilteredConnection>) {
+    root.removeAllChildren()
+    loaded.clear()
+    afterLoad.clear()
+    val open = mutableListOf<DefaultMutableTreeNode>()
+    val byConfig = connections.associateBy { it.config.id }
+    for ((group, configs) in TreeFilter.groups(connections.map { it.config })) {
+      val parent = if (group.isEmpty()) root else DefaultMutableTreeNode(GroupItem(group, configs.size)).also { root.add(it); open += it }
+      for (config in configs) {
+        val row = DefaultMutableTreeNode(ConnectionItem(config))
+        parent.add(row)
+        val objects = byConfig.getValue(config.id).objects
+        // A connection that only matches by its name loads its rows on expand, as without the filter.
+        if (objects.isEmpty()) {
+          row.add(placeholder())
+          continue
+        }
+        loaded += row
+        open += row
+        val rows = HashMap<Pair<DefaultMutableTreeNode, DataNode>, DefaultMutableTreeNode>()
+        for (item in objects) {
+          var above = row
+          for (step in item.trail) {
+            above = rows.getOrPut(above to step) {
+              DefaultMutableTreeNode(NodeItem(config.id, step)).also { above.add(it); loaded += it; open += it }
+            }
+          }
+          if (rows.containsKey(above to item.node)) continue
+          val leaf = DefaultMutableTreeNode(NodeItem(config.id, item.node))
+          rows[above to item.node] = leaf
+          if (filter.canExpand(config.kind, item.node)) leaf.add(placeholder())
+          above.add(leaf)
+        }
+      }
+    }
+    // The groups come before the connections without a group, as in the whole tree.
+    val groups = (0 until root.childCount).map { root.getChildAt(it) as DefaultMutableTreeNode }.filter { it.userObject is GroupItem }
+    groups.forEach { root.remove(it) }
+    groups.asReversed().forEach { root.insert(it, 0) }
+    if (connections.isEmpty()) root.add(DefaultMutableTreeNode(StateItem(DataBundle.message("tree.filter.text.none", textFilter), false)))
+    model.reload()
+    open.forEach { tree.expandPath(TreePath(it.path)) }
+  }
+
+  private fun reloadConnections(before: List<Any>? = null) {
+    val open = before ?: TreeUtil.collectExpandedUserObjects(tree)
     val expanded = open.filterIsInstance<ConnectionItem>().map { it.config.id }.toSet()
     val openGroups = open.filterIsInstance<GroupItem>().map { it.name }.toSet()
     // The open folders and objects of each connection open again when the connection loads again.
@@ -193,7 +318,9 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
   private fun connectionNodes(): List<DefaultMutableTreeNode> = buildList {
     for (i in 0 until root.childCount) {
       val child = root.getChildAt(i) as DefaultMutableTreeNode
-      if (child.userObject is GroupItem) (0 until child.childCount).forEach { add(child.getChildAt(it) as DefaultMutableTreeNode) } else add(child)
+      // The text filter can show a row that says that it found nothing. It is not a connection.
+      if (child.userObject is GroupItem) (0 until child.childCount).forEach { add(child.getChildAt(it) as DefaultMutableTreeNode) }
+      else if (child.userObject is ConnectionItem) add(child)
     }
   }
 
@@ -307,8 +434,11 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
     }
     // The search index of Redis has the keys of the connection database. The tree can show them below its database node.
     val database = children.firstOrNull { (it.userObject as? NodeItem)?.node?.path?.get(RedisSession.DEFAULT) == "true" }
+    // The columns of a SQL table are in its columns folder.
+    val columns = children.firstOrNull { (it.userObject as? NodeItem)?.node?.let(dev.restudio.data.schema.SchemaObjects::isColumnsFolder) == true }
     when {
       child != null -> revealBelow(child, steps.drop(1))
+      columns != null && step.kind in COLUMN_KINDS -> revealBelow(columns, steps)
       database != null && step.kind != NodeKind.DATABASE -> revealBelow(database, steps)
       else -> select(node)
     }
@@ -426,7 +556,8 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
             NodeKind.COLUMN -> AllIcons.Nodes.DataColumn
             // A Redis key shows its type as a colored letter; a SQL primary key column keeps the lock.
             NodeKind.KEY -> item.node.path[RedisSession.TYPE]?.let(RedisTypeColors::icon) ?: AllIcons.Nodes.Padlock
-            NodeKind.OTHER -> AllIcons.Nodes.Property
+            NodeKind.OTHER -> if (item.node.path[dev.restudio.data.schema.SchemaObjects.OBJECT_TYPE] == dev.restudio.data.schema.SchemaObjects.PRIMARY_KEY) AllIcons.Nodes.Padlock
+                              else AllIcons.Nodes.Property
           }
           append(item.node.name)
           item.node.detail?.let { append("  $it", SimpleTextAttributes.GRAYED_ATTRIBUTES) }
@@ -918,6 +1049,12 @@ private val SQL_KINDS = setOf(DataKind.POSTGRESQL, DataKind.MYSQL, DataKind.SQLI
 
 /** The kinds of the column rows of a table. */
 private val COLUMN_KINDS = setOf(NodeKind.COLUMN, NodeKind.KEY)
+
+/** The wait after a key press in the filter box, so a fast typist does not start a search for each letter. */
+private const val FILTER_DELAY_MILLIS = 250L
+
+/** At most this many found objects show in the tree for the filter text. */
+private const val MAX_FILTER_OBJECTS = 1000
 
 /** The rows that a double-click opens in an editor. */
 internal val OPENABLE = setOf(NodeKind.TABLE, NodeKind.VIEW, NodeKind.COLLECTION, NodeKind.KEY)

@@ -18,6 +18,7 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.util.IconLoader
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
 import com.intellij.ui.PopupHandler
@@ -381,26 +382,45 @@ class DataGrid(
     // The header shows an arrow at the sorted columns. The data editor sorts in the database, so the row sorter
     // has no sort keys there, and the arrow comes from the ORDER BY box.
     val headerRenderer = header.defaultRenderer
+    // Like DataGrip: an icon of the column kind before the name, and the filter and the order marks on the right.
+    val marks = JLabel()
+    val cell = javax.swing.JPanel(java.awt.BorderLayout()).apply { isOpaque = false }
     header.defaultRenderer = TableCellRenderer { owner, value, selected, focused, row, view ->
       val component = headerRenderer.getTableCellRendererComponent(owner, value, selected, focused, row, view)
-      if (component is JLabel && view >= 0) {
-        component.icon = when (sortDirection(owner.convertColumnIndexToModel(view))) {
-          true -> AllIcons.General.ArrowUp
-          false -> AllIcons.General.ArrowDown
-          null -> null
-        }
-        component.horizontalTextPosition = SwingConstants.LEADING
+      if (component !is JLabel || view < 0) return@TableCellRenderer component
+      val column = owner.convertColumnIndexToModel(view)
+      val name = model.getColumnName(column)
+      component.icon = if (name in model.table?.editTarget?.keyColumns.orEmpty()) AllIcons.Nodes.Padlock else AllIcons.Nodes.DataColumn
+      component.horizontalTextPosition = SwingConstants.TRAILING
+      val sort = when (sortDirection(column)) {
+        true -> AllIcons.General.ArrowUp
+        false -> AllIcons.General.ArrowDown
+        null -> IconLoader.getDisabledIcon(AllIcons.ObjectBrowser.Sorted)
       }
-      component
+      val filter = if (name in valueFilters) AllIcons.General.Filter else IconLoader.getDisabledIcon(AllIcons.General.Filter)
+      marks.icon = com.intellij.ui.RowIcon(filter, sort)
+      cell.removeAll()
+      cell.border = component.border
+      component.border = null
+      cell.add(component, java.awt.BorderLayout.CENTER)
+      cell.add(marks, java.awt.BorderLayout.EAST)
+      cell
     }
     var menuColumn = -1
     header.addMouseListener(object : MouseAdapter() {
       override fun mouseClicked(e: MouseEvent) {
-        if (host.serverFilter == null) return
         if (!SwingUtilities.isLeftMouseButton(e) || e.clickCount != 1) return
         val view = header.columnAtPoint(e.point).takeIf { it >= 0 } ?: return
         val column = table.convertColumnIndexToModel(view)
-        if (style == null) return
+        // The filter mark is the second icon from the right. A click on it opens the value filter of the column.
+        val fromRight = header.getHeaderRect(view).maxX - e.x
+        val mark = JBUI.scale(MARK_WIDTH)
+        if (fromRight > mark && fromRight <= 2 * mark + JBUI.scale(MARK_PADDING)) {
+          filterByValues(column)
+          return
+        }
+        // The console sorts the shown rows with the row sorter of the table.
+        if (host.serverFilter == null || style == null) return
         // A click cycles the order of the column: ascending, descending, none.
         sortBy(column, when (sortDirection(column)) {
           true -> false
@@ -786,7 +806,7 @@ class DataGrid(
     sessions.scope.launch {
       val result = runCatching {
         sessions.use(connectionId) { session ->
-          val columns = session.children(node).map {
+          val columns = dev.restudio.data.schema.SchemaObjects.columns(session, node).map {
             FakeData.Column(it.name, it.detail.orEmpty().substringBefore(" not null").lowercase(), it.kind == dev.restudio.data.api.NodeKind.KEY)
           }
           // A foreign key needs values that the referenced table has.
@@ -974,6 +994,8 @@ class DataGrid(
   // The init block comes after the actions, because it uses them.
   init {
     table.rowSorter = sorter
+    // The rows are as high as the rows of DataGrip.
+    table.rowHeight = JBUI.scale(ROW_HEIGHT)
     (table.getDefaultRenderer(Any::class.java) as? ResultCellRenderer)?.let {
       it.rowColor = ::rowColor
       it.display = ::display
@@ -999,6 +1021,13 @@ class DataGrid(
   fun edits(): List<RowEdit> = model.edits()
 
   companion object {
+    /** The width of one mark of the column header, and the space on the right of the marks. */
+    private const val MARK_WIDTH = 16
+    private const val MARK_PADDING = 6
+
+    /** The height of a row of the result table, before the scale of the screen. */
+    private const val ROW_HEIGHT = 26
+
     /**
      * The toolbar actions of a grid. They act on the grid that [current] gives, so the console can use one toolbar for
      * all its result tabs.

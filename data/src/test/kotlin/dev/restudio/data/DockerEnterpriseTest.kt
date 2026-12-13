@@ -7,6 +7,7 @@ import dev.restudio.data.DockerSupport.freePort
 import dev.restudio.data.DockerSupport.retry
 import dev.restudio.data.api.DataSession
 import dev.restudio.data.api.NodeKind
+import dev.restudio.data.schema.SchemaObjects
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.api.RowEdit
 import dev.restudio.data.model.ConnectionConfig
@@ -47,7 +48,7 @@ class DockerEnterpriseTest : BasePlatformTestCase() {
         assertEquals("SHOP", schema.name)
         assertTrue(session.children(null).none { it.name == "SYS" || it.name == "SYSTEM" })
         val orders = session.children(session.children(schema).first()).single { it.name == "ORDERS" }
-        val columns = session.children(orders)
+        val columns = SchemaObjects.columns(session, orders)
         assertEquals(listOf("ID", "CUSTOMER", "TOTAL"), columns.map { it.name })
         assertEquals(NodeKind.KEY, columns[0].kind)
         assertEquals("varchar2(40) not null", columns[1].detail)
@@ -90,7 +91,7 @@ class DockerEnterpriseTest : BasePlatformTestCase() {
         assertEquals("dbo", schema.name)
         assertTrue(session.children(null).none { it.name == "sys" || it.name.startsWith("db_") })
         val orders = session.children(session.children(schema).first()).single { it.name == "orders" }
-        assertEquals(listOf("id", "customer", "total"), session.children(orders).map { it.name })
+        assertEquals(listOf("id", "customer", "total"), SchemaObjects.columns(session, orders).map { it.name })
         assertEquals("SELECT TOP 100 * FROM \"dbo\".\"orders\";", session.previewQuery(orders))
         checkEdits(session, session.previewQuery(orders)!!, "id", "customer")
         assertEquals(listOf("id", "customer", "total"), session.completionModel().tables.single { it.name == "orders" }.columns)

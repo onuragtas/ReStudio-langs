@@ -63,6 +63,7 @@ class SchemaDdl(private val session: JdbcSession) {
     val type = objectType(node) ?: notFound(node.name)
     val name = node.path[SchemaObjects.OBJECT] ?: node.name
     val table = node.path[SchemaObjects.OWNER_TABLE]
+    if (type == SchemaObjects.PRIMARY_KEY || type == SchemaObjects.FOREIGN_KEY) return keyDdl(node, type, name, table.orEmpty())
     return when (dialect) {
       JdbcDialect.POSTGRESQL -> when (type) {
         SchemaObjects.INDEX -> firstOf("SELECT indexdef FROM pg_indexes WHERE schemaname = ? AND indexname = ?", schema, name)
@@ -96,6 +97,18 @@ class SchemaDdl(private val session: JdbcSession) {
         else -> definition(schema, name)
       }
     }
+  }
+
+  /** The ALTER TABLE statement that adds the primary key or the foreign key [name] of [table]. */
+  private fun keyDdl(node: DataNode, type: String, name: String, table: String): String {
+    // SQLite has no ALTER TABLE for the keys. They are in the CREATE TABLE statement.
+    if (dialect == JdbcDialect.SQLITE) {
+      return rows(session, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", listOf(table)).firstOrNull()?.get(0) ?: notFound(table)
+    }
+    val def = reader.table(node.path + (JdbcSession.TABLE to table))
+    if (type == SchemaObjects.PRIMARY_KEY) return generator.addPrimaryKey(def)
+    val key = def.foreignKeys.firstOrNull { it.name == name } ?: notFound(name)
+    return generator.addForeignKey(def, key)
   }
 
   private fun mysqlIndex(schema: String?, table: String, name: String): String {
@@ -146,6 +159,16 @@ class SchemaDdl(private val session: JdbcSession) {
     val table = node.path[SchemaObjects.OWNER_TABLE].orEmpty()
     return when (type) {
       SchemaObjects.INDEX -> if (dialect == JdbcDialect.MYSQL && name == "PRIMARY") null else generator.dropIndex(TableDef(table, schema), name)
+      SchemaObjects.PRIMARY_KEY -> when (dialect) {
+        JdbcDialect.SQLITE -> null
+        JdbcDialect.MYSQL -> "ALTER TABLE ${q(table)} DROP PRIMARY KEY"
+        else -> "ALTER TABLE ${q(table)} DROP CONSTRAINT ${generator.quote(name)}"
+      }
+      SchemaObjects.FOREIGN_KEY -> when (dialect) {
+        JdbcDialect.SQLITE -> null
+        JdbcDialect.MYSQL -> "ALTER TABLE ${q(table)} DROP FOREIGN KEY ${generator.quote(name)}"
+        else -> "ALTER TABLE ${q(table)} DROP CONSTRAINT ${generator.quote(name)}"
+      }
       SchemaObjects.TRIGGER -> when (dialect) {
         JdbcDialect.POSTGRESQL -> "DROP TRIGGER ${generator.quote(name)} ON ${q(table)}"
         JdbcDialect.SQLITE -> "DROP TRIGGER ${generator.quote(name)}"

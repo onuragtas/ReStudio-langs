@@ -33,14 +33,26 @@ class ResultTableModel : AbstractTableModel() {
       if (rowCount > 0) fireTableRowsUpdated(0, rowCount - 1)
     }
 
+  /** The model columns whose values are all numbers. The cells of these columns align to the right, like DataGrip. */
+  private var numericColumns: Set<Int> = emptySet()
+
+  fun isNumeric(column: Int): Boolean = column in numericColumns
+
   fun set(table: QueryResult.Table?) {
     showMissing = false
     this.table = table
+    numericColumns = table?.let(::numericColumns).orEmpty()
     changes.clear()
     deleted.clear()
     inserted.clear()
     fireTableStructureChanged()
   }
+
+  /** The columns of [table] whose first [NUMBER_SAMPLE] values that are not null are all numbers. */
+  private fun numericColumns(table: QueryResult.Table): Set<Int> = table.columns.indices.filter { column ->
+    val values = table.rows.asSequence().take(NUMBER_SAMPLE).mapNotNull { it.getOrNull(column) }.toList()
+    values.isNotEmpty() && values.all(NUMBER::matches)
+  }.toSet()
 
   val hasChanges: Boolean get() = changes.isNotEmpty() || deleted.isNotEmpty() || inserted.isNotEmpty()
 
@@ -180,6 +192,12 @@ class ResultTableModel : AbstractTableModel() {
 
     /** The text of a column that a new row does not set. */
     const val DEFAULT = "<default>"
+
+    /** The rows that decide if a column holds numbers. */
+    private const val NUMBER_SAMPLE = 100
+
+    /** A number as a database gives it. A text with a leading zero, such as a postal code, is not a number. */
+    private val NUMBER = Regex("""-?(0|[1-9]\d*)(\.\d+)?([eE][-+]?\d+)?""")
   }
 }
 
@@ -197,6 +215,7 @@ class ResultCellRenderer(private val model: ResultTableModel) : DefaultTableCell
     val text = value as? String
     val shown = if (text != null && text != ResultTableModel.NULL && text != ResultTableModel.DEFAULT) display?.invoke(modelRow, modelColumn, text) ?: text else value
     val component = super.getTableCellRendererComponent(table, shown, isSelected, hasFocus, row, column)
+    horizontalAlignment = if (model.isNumeric(modelColumn)) RIGHT else LEFT
     // A long value shows whole in the tooltip, because the column cuts it.
     val error = model.error(modelRow, modelColumn)
     toolTipText = error ?: (value as? String)?.takeIf { it.length > TOOLTIP_LENGTH }?.take(TOOLTIP_MAX)

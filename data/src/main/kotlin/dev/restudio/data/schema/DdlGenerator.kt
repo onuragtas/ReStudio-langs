@@ -67,6 +67,15 @@ class DdlGenerator(val dialect: JdbcDialect) {
     key.onDelete?.takeIf { it.isNotEmpty() && !it.equals("NO ACTION", ignoreCase = true) }?.let { append(" ON DELETE ").append(it) }
   }
 
+  /** The ALTER TABLE statement that adds the primary key of [table], with its constraint name. MySQL ignores the name. */
+  fun addPrimaryKey(table: TableDef): String {
+    val name = table.primaryKeyName?.takeIf { it.isNotEmpty() && dialect != JdbcDialect.MYSQL }?.let { "CONSTRAINT ${quote(it)} " }.orEmpty()
+    return "ALTER TABLE ${qualified(table)} ADD ${name}PRIMARY KEY (${names(table.primaryKey)})"
+  }
+
+  /** The ALTER TABLE statement that adds the foreign key [key] to [table]. */
+  fun addForeignKey(table: TableDef, key: ForeignKeyDef): String = "ALTER TABLE ${qualified(table)} ADD ${foreignKeySql(key)}"
+
   fun createIndex(table: TableDef, index: IndexDef): String {
     // An Oracle index is an object of a schema; the other databases put it into the schema of the table.
     val indexName = if (dialect == JdbcDialect.ORACLE) qualified(table.schema, index.name) else quote(index.name)

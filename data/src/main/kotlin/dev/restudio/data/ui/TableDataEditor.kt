@@ -37,6 +37,7 @@ import dev.restudio.data.grid.FilterHistory
 import dev.restudio.data.grid.GridFiles
 import dev.restudio.data.grid.TransactionActions
 import dev.restudio.data.grid.VirtualKeys
+import dev.restudio.data.log.QueryLog
 import dev.restudio.data.model.DataSessions
 import dev.restudio.data.model.Transactions
 import dev.restudio.data.value.ValueViewer
@@ -101,6 +102,8 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
     text = file.initialWhere
   }
   private val orderBy = JBTextField(20).apply { emptyText.text = DataBundle.message("data.editor.order.hint") }
+  private val whereLabel = JBLabel("WHERE")
+  private val orderLabel = JBLabel("ORDER BY")
   private val pageSize = ComboBox(DefaultComboBoxModel(arrayOf(100, 200, 500)))
   private val pageLabel = JBLabel()
   private val previous = ActionLink("‹") { page(-1) }
@@ -186,7 +189,11 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
     // Row 1: the actions on the left, the pages on the right. Row 2: WHERE and ORDER BY share the width.
     // In a narrow editor, the pages get their own row.
     val firstRow = WrapRow(toolbar.component, WrapRow.paging(grid.search, emptyList(), listOf(previous, pageLabel, next, pageSize)))
-    val filters = WrapRow(WrapRow.labeled("WHERE", where), WrapRow.labeled("ORDER BY", orderBy), share = 0.6, wrapBelow = JBUI.scale(420))
+    // Like DataGrip: WHERE and ORDER BY are one thin row of fields without a box, below a line.
+    val filters = WrapRow(WrapRow.compact(whereLabel, where), WrapRow.compact(orderLabel, orderBy, separator = true), share = 0.6,
+                          wrapBelow = JBUI.scale(420)).apply {
+      border = JBUI.Borders.customLineTop(JBUI.CurrentTheme.ToolWindow.borderColor())
+    }
     val top = JPanel(BorderLayout()).apply {
       add(firstRow, BorderLayout.NORTH)
       add(filters, BorderLayout.CENTER)
@@ -198,7 +205,8 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
     }
     errorBanner.isVisible = false
     // The value panel is closed at first, so the table has the whole width. The toolbar toggle opens it.
-    splitter.firstComponent = JBScrollPane(table)
+    // The row numbers on the left continue on the next pages.
+    splitter.firstComponent = JBScrollPane(table).apply { setRowHeaderView(RowNumbers(table) { offset }) }
     content.add(north, BorderLayout.NORTH)
     detailSplitter.firstComponent = splitter
     content.add(detailSplitter, BorderLayout.CENTER)
@@ -246,7 +254,13 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
       val result = runCatching {
         sessions.use(file.connectionId) { session ->
           val query = session.pageQuery(file.node, whereText, orderText, limit, offset) ?: error(DataBundle.message("data.editor.unsupported"))
-          val result = session.execute(query) as? QueryResult.Table ?: error(DataBundle.message("data.editor.no.rows"))
+          val started = System.currentTimeMillis()
+          val executed = runCatching { session.execute(query) }
+          // The query log shows the query of each page with its time, like the log of DataGrip.
+          QueryLog.getInstance(project).statement(file.connectionId, file.node.name, query, started, System.currentTimeMillis() - started,
+                                                  executed.getOrNull(), executed.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName },
+                                                  firstRow = offset + 1)
+          val result = executed.getOrThrow() as? QueryResult.Table ?: error(DataBundle.message("data.editor.no.rows"))
           val key = VirtualKeys.get(file.connectionId, file.node)
           val rows = if (result.editTarget != null || key.isEmpty()) result
           else result.copy(editTarget = session.editTarget(file.node, result.columns, key))
@@ -357,6 +371,9 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
     errorBanner.text = message.orEmpty()
     errorBanner.isVisible = message != null
     val outline = if (message != null) "error" else null
+    // The fields have no box, so the label of a field with an error turns red.
+    whereLabel.foreground = if (message != null && where.text.isNotBlank()) JBColor.RED else JBColor.GRAY
+    orderLabel.foreground = if (message != null && orderBy.text.isNotBlank()) JBColor.RED else JBColor.GRAY
     where.putClientProperty("JComponent.outline", outline.takeIf { where.text.isNotBlank() })
     orderBy.putClientProperty("JComponent.outline", outline.takeIf { orderBy.text.isNotBlank() })
     where.repaint()

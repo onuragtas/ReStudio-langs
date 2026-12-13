@@ -59,10 +59,17 @@ internal class WrapRow(
   }
 
   companion object {
-    /** A [label] with the [field] that takes the rest of the width. */
-    fun labeled(label: String, field: JComponent): JPanel = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
-      border = JBUI.Borders.empty(0, 6, 4, 6)
-      add(JBLabel(label), BorderLayout.WEST)
+    /**
+     * A [label] and a [field] without a box, for a thin row like the WHERE and ORDER BY row of DataGrip. With
+     * [separator], a line separates it from the part on its left.
+     */
+    fun compact(label: JBLabel, field: javax.swing.JTextField, separator: Boolean = false): JPanel = JPanel(BorderLayout(JBUI.scale(6), 0)).apply {
+      border = if (separator) JBUI.Borders.compound(JBUI.Borders.customLineLeft(JBUI.CurrentTheme.ToolWindow.borderColor()), JBUI.Borders.empty(0, 8))
+               else JBUI.Borders.empty(0, 8)
+      label.foreground = com.intellij.ui.JBColor.GRAY
+      field.border = JBUI.Borders.empty(3, 0)
+      field.isOpaque = false
+      add(label, BorderLayout.WEST)
       add(field, BorderLayout.CENTER)
     }
 

@@ -9,6 +9,7 @@ import dev.restudio.data.jdbc.JdbcSession
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.ConnectionType
 import dev.restudio.data.model.DataKind
+import dev.restudio.data.schema.SchemaObjects
 import dev.restudio.data.model.WriteDecision
 import dev.restudio.data.model.WriteGuard
 import dev.restudio.data.model.effectiveColor
@@ -119,13 +120,31 @@ class ConnectionSafetyTest : BasePlatformTestCase() {
     assertFalse(filter.accepts(DataKind.POSTGRESQL, DataNode(NodeKind.VIEW, "v")))
     assertFalse(filter.accepts(DataKind.POSTGRESQL, DataNode(NodeKind.COLUMN, "id", leaf = true)))
     assertTrue(filter.accepts(DataKind.POSTGRESQL, DataNode(NodeKind.SCHEMA, "public")))
-    assertFalse(filter.canExpand(DataKind.POSTGRESQL, table))
+    // A SQL table keeps its keys and indexes folders; the columns folder goes away.
+    assertTrue(filter.canExpand(DataKind.POSTGRESQL, table))
+    assertFalse(filter.canExpand(DataKind.CASSANDRA, table))
+    val tablePath = mapOf(JdbcSession.TYPE to "TABLE", JdbcSession.TABLE to "orders")
+    assertFalse(filter.accepts(DataKind.POSTGRESQL, DataNode(NodeKind.FOLDER, "columns", tablePath + (SchemaObjects.TABLE_FOLDER to SchemaObjects.COLUMNS))))
+    assertTrue(filter.accepts(DataKind.POSTGRESQL, DataNode(NodeKind.FOLDER, "keys", tablePath + (SchemaObjects.TABLE_FOLDER to SchemaObjects.KEYS))))
     assertTrue(filter.canExpand(DataKind.POSTGRESQL, tablesFolder))
     // A Redis key is not a column, and a Redis connection uses the key pattern instead.
     assertTrue(filter.accepts(DataKind.REDIS, DataNode(NodeKind.KEY, "a", leaf = true)))
     filter.redisPatterns["r1"] = "user:*"
     assertEquals("user:*", filter.pattern("r1"))
     assertEquals("", filter.pattern("r2"))
+  }
+
+  fun `test the filter text keeps the connections with found objects or a matching name`() {
+    val shop = ConnectionConfig().apply { name = "Shop" }
+    val cache = ConnectionConfig().apply { name = "cache"; group = "Prod" }
+    val other = ConnectionConfig().apply { name = "other" }
+    val item = dev.restudio.data.search.IndexedObject(DataNode(NodeKind.TABLE, "orders"), emptyList())
+    val result = TreeFilter.filtered("prod", listOf(shop, cache, other), mapOf(shop.id to listOf(item)))
+    assertEquals(listOf("Shop", "cache"), result.map { it.config.name })
+    assertEquals(listOf(item), result[0].objects)
+    assertEquals(emptyList<Any>(), result[1].objects)
+    assertEquals("*user:*", TreeFilter.redisGlob("user:"))
+    assertEquals("*a\\*b\\?*", TreeFilter.redisGlob("a*b?"))
   }
 
   fun `test the dialog opens the Environment section only for a value that is not the default`() {

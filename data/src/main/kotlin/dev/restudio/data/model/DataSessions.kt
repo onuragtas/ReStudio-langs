@@ -32,10 +32,17 @@ class DataSessions(private val project: Project, val scope: CoroutineScope) : Di
     val lock = locks.computeIfAbsent(id) { Mutex() }
     return lock.withLock {
       withContext(Dispatchers.IO) {
-        val session = sessions[id] ?: open(id).also { sessions[id] = it }
+        val session = sessions[id] ?: logged(id).also { sessions[id] = it }
         block(session)
       }
     }
+  }
+
+  /** Opens the session of [id] and writes the result into the query log. */
+  private fun logged(id: String): DataSession {
+    val result = runCatching { open(id) }
+    dev.restudio.data.log.QueryLog.getInstance(project).connected(id, result.exceptionOrNull())
+    return result.getOrThrow()
   }
 
   private fun open(id: String): DataSession {

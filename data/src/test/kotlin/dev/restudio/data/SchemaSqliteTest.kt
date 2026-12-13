@@ -8,6 +8,7 @@ import dev.restudio.data.model.DataKind
 import dev.restudio.data.schema.DdlGenerator
 import dev.restudio.data.schema.SchemaDdl
 import dev.restudio.data.schema.SchemaDiff
+import dev.restudio.data.schema.SchemaObjects
 import dev.restudio.data.schema.SchemaReader
 import dev.restudio.data.schema.jdbc
 import java.nio.file.Files
@@ -36,6 +37,45 @@ class SchemaSqliteTest : BasePlatformTestCase() {
       assertEquals("DROP TRIGGER \"log_trim\"", ddl.dropSql(trigger))
       session.execute(ddl.dropSql(trigger)!!)
       assertTrue(session.children(session.children(null).single { it.name == "triggers" }).isEmpty())
+    }
+  }
+
+  fun `test a table shows its columns, keys, foreign keys, indexes and triggers in folders`() {
+    session().use { session ->
+      session.execute("CREATE TABLE a (id INTEGER PRIMARY KEY, code TEXT)")
+      session.execute("CREATE UNIQUE INDEX a_code ON a (code)")
+      session.execute("CREATE TABLE b (id INTEGER PRIMARY KEY, a_id INTEGER REFERENCES a (id), note TEXT)")
+      session.execute("CREATE INDEX b_a ON b (a_id)")
+      session.execute("CREATE TRIGGER b_touch AFTER INSERT ON b BEGIN SELECT 1; END")
+      val tables = session.children(session.children(null).single { it.name == "tables" })
+      val b = tables.single { it.name == "b" }
+      val folders = session.children(b)
+      assertEquals(listOf("columns", "keys", "foreign keys", "indexes", "triggers"), folders.map { it.name })
+      assertTrue(folders.all { it.kind == NodeKind.FOLDER && !it.leaf })
+      val columns = session.children(folders[0])
+      assertEquals(listOf("id", "a_id", "note"), columns.map { it.name })
+      assertEquals(NodeKind.KEY, columns[0].kind)
+      // A column keeps the path of its table, so the data editor and the comment action find the table.
+      assertEquals(b.path, columns[1].path)
+      assertEquals(columns, SchemaObjects.columns(session, b))
+      val keys = session.children(folders[1])
+      assertEquals(listOf(NodeKind.OTHER), keys.map { it.kind })
+      assertEquals("primary key (id)", keys.single().detail)
+      assertEquals(listOf("(a_id) \u2192 a(id)"), session.children(folders[2]).map { it.detail })
+      assertEquals(listOf("b_a"), session.children(folders[3]).map { it.name })
+      assertEquals(listOf("b_touch"), session.children(folders[4]).map { it.name })
+      // The unique index of the other table is a key of that table.
+      val a = tables.single { it.name == "a" }
+      val aKeys = session.children(session.children(a)[1])
+      assertEquals(listOf("primary key (id)", "unique (code)"), aKeys.map { it.detail })
+      val ddl = SchemaDdl(session.jdbc()!!)
+      assertTrue(ddl.ddl(keys.single()), ddl.ddl(keys.single()).startsWith("CREATE TABLE b"))
+      assertNull(ddl.dropSql(keys.single()))
+      assertEquals("DROP INDEX \"a_code\"", ddl.dropSql(aKeys[1]))
+      // A view has only its columns.
+      session.execute("CREATE VIEW v AS SELECT id FROM a")
+      val view = session.children(session.children(null).single { it.name == "views" }).single()
+      assertEquals(listOf("columns"), session.children(view).map { it.name })
     }
   }
 

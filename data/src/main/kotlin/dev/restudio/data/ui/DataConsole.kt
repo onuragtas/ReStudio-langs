@@ -466,6 +466,12 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
       Transactions.getInstance(project).afterStatements(id, extension, outcomes.filter { it.error == null }.map { it.text })
       val now = System.currentTimeMillis()
       outcomes.forEach { QueryHistory.add(id, QueryHistory.Entry(it.text, now - it.millis, it.millis, it.error)) }
+      // The query log gets the statements in the order of the script, with their start times.
+      var start = now - outcomes.sumOf { it.millis }
+      for (outcome in outcomes) {
+        dev.restudio.data.log.QueryLog.getInstance(project).statement(id, file.name, outcome.text, start, outcome.millis, outcome.result, outcome.error)
+        start += outcome.millis
+      }
       val done = outcomes.filter { it.error == null }.map { it.text }
       if (done.any(SchemaChange::changesNames)) DataCompletionCache.getInstance(project).invalidate(id)
       withContext(Dispatchers.EDT) {

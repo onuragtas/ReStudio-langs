@@ -16,6 +16,8 @@
   <extensions defaultExtensionNs="com.intellij">
     <toolWindow id="Databases" anchor="right" icon="AllIcons.Nodes.DataTables"
                 factoryClass="dev.restudio.data.ui.DataToolWindowFactory"/>
+    <toolWindow id="Query Log" anchor="bottom" icon="AllIcons.Vcs.History" doNotActivateOnStart="true"
+                factoryClass="dev.restudio.data.log.QueryLogToolWindowFactory"/>
     <fileEditorProvider implementation="dev.restudio.data.ui.DataConsoleEditorProvider"/>
     <fileEditorProvider implementation="dev.restudio.data.ui.RedisKeyEditorProvider"/>
     <fileEditorProvider implementation="dev.restudio.data.ui.RedisServerEditorProvider"/>

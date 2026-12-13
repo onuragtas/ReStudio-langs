@@ -10,6 +10,7 @@ import dev.restudio.data.ai.effectiveAiAccess
 import dev.restudio.data.api.DataNode
 import dev.restudio.data.api.DataSession
 import dev.restudio.data.api.NodeKind
+import dev.restudio.data.schema.SchemaObjects
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataConnector
@@ -98,12 +99,13 @@ class McpTools(
       var parent: DataNode? = null
       for (name in path) {
         parent = session.children(parent).firstOrNull { it.name == name } ?: throw McpToolError("No object \"$name\" in the path ${path.joinToString("/")}")
-        if (parent.kind == NodeKind.COLUMN && !columns) throw McpToolError("The access level of the connection does not show columns.")
+        if ((parent.kind == NodeKind.COLUMN || SchemaObjects.isTableFolder(parent)) && !columns) throw McpToolError("The access level of the connection does not show columns.")
       }
       session.children(parent)
     }
     return JsonArray().apply {
-      for (node in nodes.filter { columns || it.kind != NodeKind.COLUMN }) {
+      // The folders below a table name the columns, so they need the column access too.
+      for (node in nodes.filter { columns || it.kind != NodeKind.COLUMN && !SchemaObjects.isTableFolder(it) }) {
         add(JsonObject().apply {
           addProperty("name", node.name)
           addProperty("kind", node.kind.name.lowercase())

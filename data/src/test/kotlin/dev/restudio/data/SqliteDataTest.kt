@@ -74,7 +74,7 @@ class SqliteDataTest : BasePlatformTestCase() {
       val tables = session.children(folders[0])
       assertEquals(listOf("orders"), tables.map { it.name })
       assertEquals(listOf("big_orders"), session.children(folders[1]).map { it.name })
-      val columns = session.children(tables.single())
+      val columns = session.children(session.children(tables.single()).first())
       assertEquals(listOf("id", "customer", "total"), columns.map { it.name })
       assertEquals(NodeKind.KEY, columns[0].kind)
       assertEquals("varchar(40) not null", columns[1].detail)
@@ -196,6 +196,13 @@ class SqliteDataTest : BasePlatformTestCase() {
     val editor = TableDataEditor(project, file).also { Disposer.register(testRootDisposable, it) }
     waitFor({ editor.pageText }) { editor.loadedRows == 100 && editor.pageText.endsWith("600") }
     assertEquals("1–100 of 600", editor.pageText)
+    // The query log has the connect, the page query and its result with the row count.
+    val log = dev.restudio.data.log.QueryLog.getInstance(project)
+    assertTrue(log.entries(config.id, "").any { it.kind == dev.restudio.data.log.QueryLog.Kind.INFO })
+    val page = log.entries(config.id, "orders")
+    assertTrue(page.toString(), page.any { it.kind == dev.restudio.data.log.QueryLog.Kind.QUERY && it.text.contains("\"orders\"") })
+    assertTrue(page.toString(), page.any { it.kind == dev.restudio.data.log.QueryLog.Kind.RESULT && it.text.startsWith("100 rows retrieved starting from 1 in ") })
+    assertEquals("orders", log.sources().getValue(config.id).single().name)
 
     // Open Console still opens the console of the connection.
     explorer.openSelected(preview = false)
@@ -213,7 +220,7 @@ class SqliteDataTest : BasePlatformTestCase() {
     val connection = group.children().toList().map { it as DefaultMutableTreeNode }.single { (it.userObject as ConnectionItem).config.id == config.id }
     assertTrue(tree.isExpanded(TreePath(group.path)))
 
-    // The filter hides the views folder and the columns, so a table has no rows below it.
+    // The filter hides the views folder and the columns folder. A table still shows its other folders.
     explorer.filter.hidden = setOf(ObjectFilter.VIEWS, ObjectFilter.COLUMNS)
     tree.expandPath(TreePath(connection.path))
     // The folders: tables, indexes and triggers.
@@ -224,8 +231,42 @@ class SqliteDataTest : BasePlatformTestCase() {
     waitFor { (tables.firstChild as DefaultMutableTreeNode).userObject is NodeItem }
     val orders = tables.firstChild as DefaultMutableTreeNode
     assertEquals("orders", (orders.userObject as NodeItem).node.name)
-    assertEquals(0, orders.childCount)
+    tree.expandPath(TreePath(orders.path))
+    waitFor { orders.childCount > 0 && (orders.firstChild as DefaultMutableTreeNode).userObject is NodeItem }
+    assertEquals(listOf("keys", "foreign keys", "indexes", "triggers"),
+                 orders.children().toList().map { ((it as DefaultMutableTreeNode).userObject as NodeItem).node.name })
     explorer.filter.hidden = emptySet()
+  }
+
+  fun `test the filter text shows the found objects with their parents and restores the tree`() {
+    val (folder, orders) = config.kind.adapter().connect(config, null).use { session ->
+      val folder = session.children(null).first()
+      folder to session.children(folder).single()
+    }
+    dev.restudio.data.search.DataSearchIndex.getInstance().put(dev.restudio.data.search.ConnectionIndex(
+      config.id, System.currentTimeMillis(), listOf(dev.restudio.data.search.IndexedObject(orders, listOf(folder))), false))
+    val explorer = DataExplorer(project)
+    Disposer.register(testRootDisposable, explorer)
+    val tree = explorer.tree
+    fun rows(): List<String> = (0 until tree.rowCount).map { tree.getPathForRow(it).lastPathComponent.toString() }
+    fun names(): List<String> = (0 until tree.rowCount).mapNotNull {
+      when (val item = (tree.getPathForRow(it).lastPathComponent as DefaultMutableTreeNode).userObject) {
+        is ConnectionItem -> item.config.name
+        is NodeItem -> item.node.name
+        is StateItem -> item.text
+        else -> null
+      }
+    }
+    explorer.applyTextFilter("ORD")
+    waitFor({ names() }) { names().takeLast(3) == listOf("shop", "tables", "orders") }
+    // The found table loads its own rows on expand.
+    tree.expandRow(tree.rowCount - 1)
+    waitFor({ rows() }) { names().contains("columns") }
+    explorer.applyTextFilter("no such object")
+    waitFor({ names() }) { names().any { it.contains("no such object") } }
+    explorer.applyTextFilter("")
+    waitFor({ names() }) { "shop" in names() && "orders" !in names() }
+    assertEquals("", explorer.textFilter)
   }
 
   fun `test a protected connection asks before a change in the console`() {

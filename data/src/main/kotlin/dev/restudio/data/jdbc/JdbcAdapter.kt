@@ -161,8 +161,13 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
   override fun children(parent: DataNode?): List<DataNode> = when (parent?.kind) {
     null -> topLevel()
     NodeKind.DATABASE, NodeKind.SCHEMA -> folders(parent.path)
-    NodeKind.FOLDER -> if (SchemaObjects.isObjectFolder(parent)) SchemaObjects.list(this, parent) else tables(parent)
-    NodeKind.TABLE, NodeKind.VIEW -> columns(parent) + SchemaObjects.tableExtras(this, parent)
+    NodeKind.FOLDER -> when {
+      SchemaObjects.isTableFolder(parent) -> SchemaObjects.tableFolderChildren(this, parent)
+      SchemaObjects.isObjectFolder(parent) -> SchemaObjects.list(this, parent)
+      else -> tables(parent)
+    }
+    // The columns, the keys, the indexes and the triggers of a table are in folders below it, like DataGrip.
+    NodeKind.TABLE, NodeKind.VIEW -> SchemaObjects.tableFolders(this, parent)
     else -> emptyList()
   }
 
@@ -225,7 +230,8 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
     }
   }
 
-  private fun columns(table: DataNode): List<DataNode> {
+  /** The columns of [table]. A column of the primary key has the kind [NodeKind.KEY]. */
+  internal fun columns(table: DataNode): List<DataNode> {
     val path = table.path
     val keys = runCatching {
       meta.getPrimaryKeys(path[CATALOG], path[SCHEMA], path.getValue(TABLE)).use { it.strings("COLUMN_NAME").toSet() }

@@ -5,6 +5,8 @@ import dev.restudio.data.api.NodeKind
 import dev.restudio.data.jdbc.JdbcSession
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataKind
+import dev.restudio.data.schema.SchemaObjects
+import dev.restudio.data.search.IndexedObject
 
 /** The kinds of objects that the tree filter can hide. */
 enum class ObjectFilter(val messageKey: String) {
@@ -32,25 +34,53 @@ class TreeFilter(
     else -> classify(kind, node)?.let { it !in hidden } ?: true
   }
 
-  /** True when [node] can have rows below it. A table has no rows when the filter hides the columns. */
+  /**
+   * True when [node] can have rows below it. A SQL table has folders below it, so it keeps its rows when the filter
+   * hides the columns. A table of another source, for example Cassandra, has only the columns.
+   */
   fun canExpand(kind: DataKind, node: DataNode): Boolean =
-    !node.leaf && !(ObjectFilter.COLUMNS in hidden && kind != DataKind.REDIS && (node.kind == NodeKind.TABLE || node.kind == NodeKind.VIEW))
+    !node.leaf && !(ObjectFilter.COLUMNS in hidden && kind !in SQL_KINDS && kind != DataKind.REDIS && (node.kind == NodeKind.TABLE || node.kind == NodeKind.VIEW))
 
   private fun classify(kind: DataKind, node: DataNode): ObjectFilter? = when (node.kind) {
     NodeKind.TABLE -> ObjectFilter.TABLES
     NodeKind.VIEW -> ObjectFilter.VIEWS
     NodeKind.COLUMN, NodeKind.KEY -> ObjectFilter.COLUMNS
     NodeKind.COLLECTION -> ObjectFilter.COLLECTIONS
-    // The "tables" and "views" folders of a SQL schema.
-    NodeKind.FOLDER -> when (node.path[JdbcSession.TYPE]?.takeIf { kind != DataKind.KAFKA }) {
-      "TABLE" -> ObjectFilter.TABLES
-      "VIEW" -> ObjectFilter.VIEWS
+    NodeKind.FOLDER -> when {
+      // The columns folder of a SQL table. The other folders of a table show also without the columns.
+      SchemaObjects.TABLE_FOLDER in node.path -> ObjectFilter.COLUMNS.takeIf { node.path[SchemaObjects.TABLE_FOLDER] == SchemaObjects.COLUMNS }
+      // The "tables" and "views" folders of a SQL schema.
+      kind == DataKind.KAFKA -> null
+      node.path[JdbcSession.TYPE] == "TABLE" -> ObjectFilter.TABLES
+      node.path[JdbcSession.TYPE] == "VIEW" -> ObjectFilter.VIEWS
       else -> null
     }
     else -> null
   }
 
+  /** One connection in the tree of the filter text, with the objects that the text found. */
+  data class FilteredConnection(val config: ConnectionConfig, val objects: List<IndexedObject>)
+
   companion object {
+    /**
+     * The connections that the filter [text] keeps: a connection with found [objects], or with the text in its name or
+     * its group name. The connections keep the order of [configs].
+     */
+    fun filtered(text: String, configs: List<ConnectionConfig>, objects: Map<String, List<IndexedObject>>): List<FilteredConnection> =
+      configs.mapNotNull { config ->
+        val found = objects[config.id].orEmpty()
+        val named = config.name.contains(text, ignoreCase = true) || config.group.contains(text, ignoreCase = true)
+        if (found.isEmpty() && !named) null else FilteredConnection(config, found)
+      }
+
+    /** The Redis glob that finds the keys with [text] in their names. The glob characters of [text] match themselves. */
+    fun redisGlob(text: String): String = "*" + text.replace(GLOB_CHARACTERS, """\\$1""") + "*"
+
+    private val GLOB_CHARACTERS = Regex("""([*?\[\]\\])""")
+
+    /** The kinds whose tables have the columns folder of [SchemaObjects]. */
+    private val SQL_KINDS = setOf(DataKind.POSTGRESQL, DataKind.MYSQL, DataKind.SQLITE, DataKind.ORACLE, DataKind.SQLSERVER)
+
     /**
      * The connections in the order of the tree. The first entry has the group name "" and holds the connections
      * without a group. Then each group follows in the order of its name. The connections in each entry are in the order
