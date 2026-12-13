@@ -145,6 +145,9 @@ class DockerSourcesTest : BasePlatformTestCase() {
     openssl("x509", "-req", "-in", "$d/server.csr", "-CA", "$d/ca.crt", "-CAkey", "$d/ca.key", "-CAcreateserial", "-days", "2",
             "-extfile", "$d/san.ext", "-out", "$d/server.crt")
     dir.toFile().listFiles()!!.forEach { it.setReadable(true, false) }
+    // A temporary folder is open only to its owner. On Linux, the user of the Redis container must also read it.
+    dir.toFile().setReadable(true, false)
+    dir.toFile().setExecutable(true, false)
   }
 
   fun `test TLS for PostgreSQL and Redis`() {
