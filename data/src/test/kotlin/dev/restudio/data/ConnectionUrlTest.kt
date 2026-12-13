@@ -63,4 +63,15 @@ class ConnectionUrlTest : BasePlatformTestCase() {
     assertTrue(config.usesUrl)
     assertEquals("postgresql://olr:***@h/olr", config.location())
   }
+
+  fun `test the tree hides the password of each URL form`() {
+    fun hidden(url: String) = ConnectionConfig.hidePassword(url)
+    assertEquals("jdbc:sqlserver://h:1433;user=sa;password=***;encrypt=false", hidden("jdbc:sqlserver://h:1433;user=sa;password=p@ss;encrypt=false"))
+    assertEquals("jdbc:sqlserver://h;Password=***;user=sa", hidden("jdbc:sqlserver://h;Password={a;b}}c};user=sa"))
+    assertEquals("jdbc:sqlserver://h;password=***", hidden("jdbc:sqlserver://h;password=a&b"))
+    assertEquals("jdbc:postgresql://h/shop?user=app&password=***", hidden("jdbc:postgresql://h/shop?user=app&password=secret"))
+    assertEquals("jdbc:oracle:thin:shop/***@//h:1521/XE", hidden("jdbc:oracle:thin:shop/secret@//h:1521/XE"))
+    assertEquals("jdbc:oracle:thin:@//h:1521/XE", hidden("jdbc:oracle:thin:@//h:1521/XE"))
+    assertEquals("jdbc:mysql://h/shop?sslMode=trust", hidden("jdbc:mysql://h/shop?sslMode=trust"))
+  }
 }

@@ -396,7 +396,10 @@ class SqliteGridTest : BasePlatformTestCase() {
   }
 
   fun `test the column types of SQLite`() {
-    config.kind.adapter().connect(config, null).use { TypesScenario.check(it, TypesScenario.SQLITE, "DATETIME") }
+    config.kind.adapter().connect(config, null).use {
+      TypesScenario.check(it, TypesScenario.SQLITE, "DATETIME")
+      TypesScenario.checkLimits(it, TypesScenario.SQLITE_LIMITS)
+    }
   }
 
   fun `test imports a CSV file into the table`() {

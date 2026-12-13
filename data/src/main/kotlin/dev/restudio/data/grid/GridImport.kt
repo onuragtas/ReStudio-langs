@@ -98,8 +98,15 @@ object GridImport {
     buildMap { mapping.forEachIndexed { i, column -> if (column != null) put(column, row.getOrNull(i)) } }
   }
 
-  /** The messages for the values that do not fit the [types] of their columns. The first row of the data has the number 1. */
-  fun errors(rows: List<Map<String, String?>>, types: Map<String, ColumnType>): List<String> = rows.flatMapIndexed { i, row ->
-    row.mapNotNull { (column, value) -> ValueCheck.error(types[column], value)?.let { DataBundle.message("type.error.cell", column, i + 1, it) } }
+  /**
+   * The messages for the columns that the import must set and does not, and for the values that do not fit the [types] of
+   * their columns. All the rows have the same columns. The first row of the data has the number 1.
+   */
+  fun errors(rows: List<Map<String, String?>>, types: Map<String, ColumnType>): List<String> {
+    val mapped = rows.firstOrNull()?.keys ?: return emptyList()
+    val missing = types.filterKeys { it !in mapped }.mapNotNull { (column, type) -> ValueCheck.missing(type)?.let { DataBundle.message("type.error.column", column, it) } }
+    return missing + rows.flatMapIndexed { i, row ->
+      row.mapNotNull { (column, value) -> ValueCheck.error(types[column], value)?.let { DataBundle.message("type.error.cell", column, i + 1, it) } }
+    }
   }
 }

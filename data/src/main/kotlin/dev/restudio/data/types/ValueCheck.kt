@@ -15,13 +15,15 @@ object ValueCheck {
   private val TRUE = setOf("true", "t", "yes", "y", "on", "1")
   private val FALSE = setOf("false", "f", "no", "n", "off", "0")
 
-  /** The message for a [value] that does not fit [type], or null for a good value. A null value is always good. */
+  /** The message for a [value] that does not fit [type], or null for a good value. */
   fun error(type: ColumnType?, value: String?): String? {
-    if (type == null || value == null) return null
+    if (type == null) return null
+    if (value == null || value.isEmpty() && type.emptyIsNull) return if (type.required) DataBundle.message("type.error.required") else null
     val text = value.trim()
     if (text.lowercase() in type.words) return null
     return when (type.kind) {
-      ColumnKind.TEXT, ColumnKind.OTHER -> null
+      ColumnKind.TEXT -> length(type, value)
+      ColumnKind.OTHER -> null
       ColumnKind.INTEGER -> integer(type, text)
       ColumnKind.DECIMAL -> decimal(type, text)
       ColumnKind.FLOAT -> if (NUMBER.matches(text)) null else message("number", type, value)
@@ -31,11 +33,23 @@ object ValueCheck {
     }
   }
 
+  /** The message for a column that a new row does not set, or null when the database can fill it. */
+  fun missing(type: ColumnType?): String? = if (type?.needsValue == true) DataBundle.message("type.error.missing") else null
+
   /** The truth value of [text], or null. */
   fun boolean(text: String): Boolean? = when (text.trim().lowercase()) {
     in TRUE -> true
     in FALSE -> false
     else -> null
+  }
+
+  private fun length(type: ColumnType, value: String): String? {
+    val limit = type.length ?: return null
+    val text = if (limit.cutsSpaces) value.trimEnd(' ') else value
+    val length = if (limit.unit == TextLength.Unit.UTF16) text.length else text.codePointCount(0, text.length)
+    if (length > limit.max) return DataBundle.message("type.error.length", length, type.name, limit.max)
+    val bytes = if (limit.maxBytes == null) 0 else text.encodeToByteArray().size
+    return if (bytes > (limit.maxBytes ?: 0)) DataBundle.message("type.error.bytes", bytes, type.name, limit.maxBytes ?: 0) else null
   }
 
   private fun message(key: String, type: ColumnType, value: String): String =

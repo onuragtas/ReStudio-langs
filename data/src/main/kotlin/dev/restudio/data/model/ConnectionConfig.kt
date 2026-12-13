@@ -160,8 +160,18 @@ class ConnectionConfig {
         if (port != null) node.substring(0, colon).removeSurrounding("[", "]") to port else node.removeSurrounding("[", "]") to defaultPort
       }
 
-    /** Replaces the password in `scheme://user:password@host` with `***`. */
-    fun hidePassword(url: String): String = url.replace(Regex("""(://[^/@:]*):[^/@]*@""")) { it.groupValues[1] + ":***@" }
+    /** Replaces the password in a connection URL with `***`. Each driver has its own form. */
+    fun hidePassword(url: String): String = when {
+      // ";password=…". Braces can hold a ";" in the password.
+      url.startsWith("jdbc:sqlserver:", ignoreCase = true) ->
+        url.replace(Regex("""(;\s*(?:password|pwd)\s*=)(?:\s*\{(?:[^}]|\}\})*\}|[^;]*)""", RegexOption.IGNORE_CASE)) { it.groupValues[1] + "***" }
+      // "jdbc:oracle:thin:user/password@host"
+      url.startsWith("jdbc:oracle:", ignoreCase = true) ->
+        url.replace(Regex("""(jdbc:oracle:\w+:[^/@]+)/.*@""", RegexOption.IGNORE_CASE)) { it.groupValues[1] + "/***@" }
+      // "scheme://user:password@host" and "?password=…"
+      else -> url.replace(Regex("""(://[^/@:]*):[^/@]*@""")) { it.groupValues[1] + ":***@" }
+        .replace(Regex("""([?&]password=)[^&]*""", RegexOption.IGNORE_CASE)) { it.groupValues[1] + "***" }
+    }
   }
 }
 

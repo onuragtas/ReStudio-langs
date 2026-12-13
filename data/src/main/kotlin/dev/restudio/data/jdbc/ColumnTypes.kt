@@ -2,6 +2,7 @@ package dev.restudio.data.jdbc
 
 import dev.restudio.data.types.ColumnKind
 import dev.restudio.data.types.ColumnType
+import dev.restudio.data.types.TextLength
 import java.math.BigInteger
 
 /** Finds the [ColumnType] of a column from the metadata of the driver. The name decides, because the drivers give different type codes. */
@@ -38,7 +39,8 @@ internal object ColumnTypes {
     "timestamp" -> ColumnType(ColumnKind.TIMESTAMP, name, words = INFINITY)
     "timestamptz" -> ColumnType(ColumnKind.TIMESTAMP, name, zone = true, words = INFINITY)
     "json", "jsonb" -> ColumnType(ColumnKind.JSON, name)
-    "text", "varchar", "bpchar", "name" -> ColumnType(ColumnKind.TEXT, name)
+    "varchar", "bpchar" -> text(name.replace("bpchar", "char"), size, MAX_POSTGRES_LENGTH)
+    "text", "name" -> ColumnType(ColumnKind.TEXT, name)
     else -> ColumnType(ColumnKind.OTHER, name)
   }
 
@@ -62,7 +64,8 @@ internal object ColumnTypes {
       "time" -> ColumnType(ColumnKind.OTHER, name)
       "datetime", "timestamp" -> ColumnType(ColumnKind.TIMESTAMP, name, zone = true, words = ZERO_DATES)
       "json" -> ColumnType(ColumnKind.JSON, name)
-      "char", "varchar", "tinytext", "text", "mediumtext", "longtext" -> ColumnType(ColumnKind.TEXT, name)
+      "char", "varchar" -> text(name, size, MAX_MYSQL_LENGTH)
+      "tinytext", "text", "mediumtext", "longtext" -> ColumnType(ColumnKind.TEXT, name)
       else -> ColumnType(ColumnKind.OTHER, name)
     }
   }
@@ -97,6 +100,9 @@ internal object ColumnTypes {
     name == "date" -> ColumnType(ColumnKind.TIMESTAMP, name)
     name.startsWith("timestamp") -> ColumnType(ColumnKind.TIMESTAMP, name, zone = "zone" in name)
     name == "json" -> ColumnType(ColumnKind.JSON, name)
+    // The limit is in bytes or in characters. [withBytes] adds the limit in bytes.
+    name == "nchar" || name == "nvarchar2" -> text(name, size, MAX_ORACLE_LENGTH, TextLength.Unit.UTF16, cutsSpaces = false).copy(emptyIsNull = true)
+    name == "char" || name == "varchar2" || name == "varchar" -> text(name, size, MAX_ORACLE_LENGTH, cutsSpaces = false).copy(emptyIsNull = true)
     "char" in name || "clob" in name -> ColumnType(ColumnKind.TEXT, name)
     else -> ColumnType(ColumnKind.OTHER, name)
   }
@@ -115,9 +121,19 @@ internal object ColumnTypes {
     "datetime", "datetime2", "smalldatetime" -> ColumnType(ColumnKind.TIMESTAMP, name)
     "datetimeoffset" -> ColumnType(ColumnKind.TIMESTAMP, name, zone = true)
     "json" -> ColumnType(ColumnKind.JSON, name)
-    "char", "varchar", "text", "nchar", "nvarchar", "ntext" -> ColumnType(ColumnKind.TEXT, name)
+    // A VARCHAR has a limit in bytes of its code page. No text has fewer bytes than UTF-16 units, so this check is never too strict.
+    "char", "varchar", "nchar", "nvarchar" -> text(name, size, MAX_SQLSERVER_LENGTH, TextLength.Unit.UTF16)
+    "text", "ntext" -> ColumnType(ColumnKind.TEXT, name)
     else -> ColumnType(ColumnKind.OTHER, name)
   }
+
+  /** Adds the limit in bytes of an Oracle text. [bytes] is `CHAR_OCTET_LENGTH`. It is right only for a database with UTF-8. */
+  fun withBytes(type: ColumnType, bytes: Int): ColumnType =
+    if (type.length == null || type.length.unit != TextLength.Unit.CHARACTERS || bytes <= 0) type else type.copy(length = type.length.copy(maxBytes = bytes))
+
+  /** A [size] above [max] means that the column has no limit. */
+  private fun text(name: String, size: Int, max: Int, unit: TextLength.Unit = TextLength.Unit.CHARACTERS, cutsSpaces: Boolean = true): ColumnType =
+    if (size in 1..max) ColumnType(ColumnKind.TEXT, "$name($size)", length = TextLength(size, unit, cutsSpaces = cutsSpaces)) else ColumnType(ColumnKind.TEXT, name)
 
   private fun decimal(name: String, size: Int, scale: Int) = ColumnType(ColumnKind.DECIMAL, "$name($size,$scale)", integerDigits = size - scale, scale = scale)
 
@@ -130,6 +146,10 @@ internal object ColumnTypes {
     if (unsigned) ColumnType(ColumnKind.INTEGER, name, min = BigInteger.ZERO, max = BigInteger.ONE.shiftLeft(bits) - BigInteger.ONE) else signed(name, bits)
 
   private const val MAX_POSTGRES_PRECISION = 1000
+  private const val MAX_POSTGRES_LENGTH = 10_485_760
+  private const val MAX_MYSQL_LENGTH = 65_535
+  private const val MAX_ORACLE_LENGTH = 32_767
+  private const val MAX_SQLSERVER_LENGTH = 8_000
   private const val MAX_ORACLE_PRECISION = 38
   private const val ORACLE_NO_SCALE = -127
 }

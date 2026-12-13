@@ -131,6 +131,9 @@ class JdbcAdapter(private val dialect: JdbcDialect) : DataAdapter {
     if (config.usesUrl && dialect == JdbcDialect.MYSQL && !config.url.contains("allowPublicKeyRetrieval")) {
       properties["allowPublicKeyRetrieval"] = "true"
     }
+    // Without a name for the client, the driver of SQL Server asks the DNS for the name of this computer. In the IDE on macOS,
+    // the answer can take longer than the login timeout, and then the connection always fails.
+    if (dialect == JdbcDialect.SQLSERVER && !url.contains("workstationID", ignoreCase = true)) properties["workstationID"] = "ReStudio"
     val connection = dialect.driver().connect(url, properties)
                      ?: error(DataBundle.message("url.error.scheme", dialect.name.lowercase()))
     if (dialect == JdbcDialect.ORACLE) {
@@ -595,13 +598,7 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
 
   private fun editTarget(catalog: String?, schema: String?, table: String, columns: List<String>, keys: List<String>): EditTarget? {
     if (keys.isEmpty() || !columns.containsAll(keys) || columns.size != columns.toSet().size) return null
-    val types = meta.getColumns(catalog, schema, table, "%").use { rows ->
-      buildMap {
-        while (rows.next()) {
-          put(rows.getString("COLUMN_NAME"), ColumnTypes.of(dialect, rows.getString("TYPE_NAME").orEmpty(), rows.getInt("COLUMN_SIZE"), rows.getInt("DECIMAL_DIGITS")))
-        }
-      }
-    }
+    val types = TableTypes(connection, dialect).read(catalog, schema, table, keys)
     val qualified = listOfNotNull(catalog.takeIf { dialect == JdbcDialect.MYSQL }, schema, table).joinToString(".") { quoted(it) }
     val handle = buildMap {
       put(QUALIFIED, qualified)

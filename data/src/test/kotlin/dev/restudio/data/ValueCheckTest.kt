@@ -109,6 +109,49 @@ class ValueCheckTest : BasePlatformTestCase() {
     assertTrue(model.errors().isEmpty())
   }
 
+  fun `test the length of a text`() {
+    val varchar = postgres("varchar", 3)
+    assertGood(varchar, "abc", "", "abc  ", "\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00")
+    assertEquals("The text has 4 characters, and the type varchar(3) can have at most 3.", ValueCheck.error(varchar, "abcd"))
+    // A VARCHAR without a length and an NVARCHAR(MAX) have no limit.
+    assertGood(postgres("varchar", Int.MAX_VALUE), "a".repeat(10_000))
+    assertGood(ColumnTypes.of(JdbcDialect.SQLSERVER, "nvarchar", 1_073_741_823, 0), "a".repeat(10_000))
+    assertBad(ColumnTypes.of(JdbcDialect.SQLSERVER, "nvarchar", 3, 0), "\uD83D\uDE00\uD83D\uDE00")
+    val oracle = ColumnTypes.withBytes(ColumnTypes.of(JdbcDialect.ORACLE, "VARCHAR2", 3, 0), 3)
+    assertBad(oracle, "abc ", "\u015f\u015f")
+    assertEquals("The text has 4 bytes, and the type varchar2(3) can have at most 3 bytes.", ValueCheck.error(oracle, "\u015f\u015f"))
+    assertGood(ColumnTypes.of(JdbcDialect.SQLITE, "VARCHAR(3)", 3, 0), "abcdef")
+  }
+
+  fun `test the columns that need a value`() {
+    val required = postgres("text").copy(required = true, needsValue = true)
+    val withDefault = postgres("text").copy(required = true)
+    assertNotNull(ValueCheck.error(required, null))
+    assertGood(required, "")
+    assertBad(required.copy(emptyIsNull = true), "")
+    assertNotNull(ValueCheck.missing(required))
+    assertNull(ValueCheck.missing(withDefault))
+
+    val model = ResultTableModel()
+    model.set(QueryResult.Table(listOf("id", "name", "kind"), listOf(listOf("1", "ada", "x")), false, 0,
+                                EditTarget(listOf("id"), setOf("name", "kind"), emptyMap(), canInsert = true, types = mapOf("name" to required, "kind" to withDefault))))
+    model.setValueAt(ResultTableModel.NULL, 0, 1)
+    assertNotNull(model.error(0, 1))
+    model.revert()
+    val row = model.addRow()
+    // A new row starts empty, so it is red only after a submit.
+    assertNull(model.error(row, 1))
+    assertEquals(listOf(row to 1), model.errors().map { it.row to it.column })
+    model.showMissing = true
+    assertNotNull(model.error(row, 1))
+    model.setValueAt("bob", row, 1)
+    assertTrue(model.errors().isEmpty())
+
+    // The file has no column for the name, so there is one message and not one for each row.
+    val errors = GridImport.errors(listOf(mapOf("id" to "1"), mapOf("id" to "2")), mapOf("id" to postgres("int4"), "name" to required, "kind" to withDefault))
+    assertEquals(listOf("name: The column is NOT NULL and has no default, so it needs a value."), errors)
+  }
+
   fun `test the import checks the values`() {
     val data = GridImport.csv("id,price,active\n1,2.5,true\n2,12.345,x\n3,,\n")
     val rows = GridImport.inserts(data, GridImport.mapping(data.columns, types.keys.toList()))

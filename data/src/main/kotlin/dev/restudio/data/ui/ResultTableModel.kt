@@ -26,7 +26,15 @@ class ResultTableModel : AbstractTableModel() {
   /** The new rows. They come after the rows of [table]. A missing column gets its default in the database. */
   private val inserted = ArrayList<MutableMap<Int, String?>>()
 
+  /** True after a submit found errors. Only then a new row shows its missing values in red, because it starts without values. */
+  var showMissing: Boolean = false
+    set(value) {
+      field = value
+      if (rowCount > 0) fireTableRowsUpdated(0, rowCount - 1)
+    }
+
   fun set(table: QueryResult.Table?) {
+    showMissing = false
     this.table = table
     changes.clear()
     deleted.clear()
@@ -127,6 +135,7 @@ class ResultTableModel : AbstractTableModel() {
     changes.clear()
     deleted.clear()
     inserted.clear()
+    showMissing = false
     fireTableDataChanged()
   }
 
@@ -134,15 +143,21 @@ class ResultTableModel : AbstractTableModel() {
   fun type(column: Int): ColumnType? = table?.editTarget?.types?.get(getColumnName(column))
 
   /** The message for a changed cell that does not fit its column, or null. The other cells come from the database, so they are good. */
-  fun error(row: Int, column: Int): String? =
-    if (isDeleted(row) || !isChanged(row, column)) null else ValueCheck.error(type(column), value(row, column))
+  fun error(row: Int, column: Int): String? = error(row, column, showMissing)
+
+  private fun error(row: Int, column: Int, missing: Boolean): String? = when {
+    isDeleted(row) -> null
+    isChanged(row, column) -> ValueCheck.error(type(column), value(row, column))
+    isInserted(row) && missing -> ValueCheck.missing(type(column))
+    else -> null
+  }
 
   data class CellError(val row: Int, val column: Int, val message: String)
 
   /** All the changed cells that do not fit their columns. */
   fun errors(): List<CellError> {
     val rows = changes.keys.sorted() + (baseRows until rowCount)
-    return rows.flatMap { row -> (0 until columnCount).mapNotNull { column -> error(row, column)?.let { CellError(row, column, it) } } }
+    return rows.flatMap { row -> (0 until columnCount).mapNotNull { column -> error(row, column, missing = true)?.let { CellError(row, column, it) } } }
   }
 
   /** The changes as row edits. A deleted row gives only its delete. */

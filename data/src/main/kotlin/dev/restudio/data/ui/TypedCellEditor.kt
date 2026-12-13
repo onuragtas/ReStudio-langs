@@ -89,7 +89,8 @@ class TypedCellEditor(private val project: Project, private val model: ResultTab
 
   private fun fillList(text: String, inserted: Boolean) {
     filling = true
-    list.model = DefaultComboBoxModel(listOfNotNull(TRUE, FALSE, ResultTableModel.NULL, ResultTableModel.DEFAULT.takeIf { inserted }).toTypedArray())
+    list.model = DefaultComboBoxModel(listOfNotNull(
+      TRUE, FALSE, ResultTableModel.NULL.takeIf { type?.required != true || marker == it }, ResultTableModel.DEFAULT.takeIf { inserted }).toTypedArray())
     list.selectedItem = marker ?: ValueCheck.boolean(text).toString()
     filling = false
   }
@@ -175,6 +176,7 @@ object CellErrors {
   fun check(project: Project, table: JTable, model: ResultTableModel): Boolean {
     val errors = model.errors()
     val first = errors.firstOrNull() ?: return true
+    model.showMissing = true
     val row = table.convertRowIndexToView(first.row)
     val column = table.convertColumnIndexToView(first.column)
     if (row >= 0 && column >= 0) {

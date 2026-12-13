@@ -37,4 +37,24 @@ data class ColumnType(
   val loose: Boolean = false,
   val trueText: String = "1",
   val falseText: String = "0",
+  /** The length of a [ColumnKind.TEXT]. */
+  val length: TextLength? = null,
+  /** True when the database does not accept a null. */
+  val required: Boolean = false,
+  /** True when a new row must give a value, because the column is [required] and the database cannot fill it. */
+  val needsValue: Boolean = false,
+  /** True when an empty text is a null, as in Oracle. */
+  val emptyIsNull: Boolean = false,
 )
+
+/** The greatest length of a text. */
+data class TextLength(
+  val max: Int,
+  val unit: Unit = Unit.CHARACTERS,
+  /** The limit in UTF-8 bytes, when the column has one too. */
+  val maxBytes: Int? = null,
+  /** True when the database removes the spaces at the end that are too many. */
+  val cutsSpaces: Boolean = true,
+) {
+  enum class Unit { CHARACTERS, UTF16 }
+}

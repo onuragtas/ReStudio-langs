@@ -33,6 +33,12 @@ class DockerEnterpriseTest : BasePlatformTestCase() {
         // The session format of the dates must not matter.
         session.execute("ALTER SESSION SET NLS_DATE_FORMAT = 'DD-MON-RR'")
         TypesScenario.check(session, TypesScenario.ORACLE, "DATE")
+        TypesScenario.checkLimits(session, TypesScenario.ORACLE_LIMITS)
+        TypesScenario.checkLimits(session, TypesScenario.Limits("NVARCHAR2", TypesScenario.ORACLE_LIMITS.autoKey))
+        session.execute("CREATE TABLE on_null (id NUMBER PRIMARY KEY, a VARCHAR2(5) DEFAULT ON NULL 'x' NOT NULL, b VARCHAR2(5) DEFAULT 'x' NOT NULL)")
+        val onNull = (session.execute("SELECT * FROM on_null") as QueryResult.Table).editTarget!!
+        assertEquals(listOf(false, true), listOf("A", "B").map { onNull.types.getValue(it).required })
+        session.applyEdits(onNull, listOf(RowEdit.Insert(mapOf("ID" to "1", "A" to null))))
         // A ";" at the end of a SQL statement is removed; a PL/SQL block keeps it.
         assertEquals(listOf(listOf("ada")), (session.execute("SELECT customer FROM orders WHERE id = 1;") as QueryResult.Table).rows)
         assertTrue(session.execute("BEGIN NULL; END;") is QueryResult.Message)
@@ -78,6 +84,8 @@ class DockerEnterpriseTest : BasePlatformTestCase() {
         // The language of the login must not change the order of the day and the month.
         session.execute("SET LANGUAGE British")
         TypesScenario.check(session, TypesScenario.SQLSERVER, "DATETIME")
+        TypesScenario.checkLimits(session, TypesScenario.SQLSERVER_LIMITS)
+        TypesScenario.checkLimits(session, TypesScenario.Limits("VARCHAR", TypesScenario.SQLSERVER_LIMITS.autoKey))
         val schema = session.children(null).first()
         assertEquals("dbo", schema.name)
         assertTrue(session.children(null).none { it.name == "sys" || it.name.startsWith("db_") })
