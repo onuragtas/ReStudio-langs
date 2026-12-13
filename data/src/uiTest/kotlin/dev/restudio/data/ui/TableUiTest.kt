@@ -18,7 +18,7 @@ class TableUiTest {
     val db = ShopDatabase(project)
     UiTestIde.run("addConnectionThroughDialog", project) {
       val tree = openDatabases()
-      ideFrame { action("New Connection…").click() }
+      openConnectionDialog()
       ui.dialog(title = "New Connection") {
         textComponent("//div[@class='JBTextField' and @accessiblename='Name:']").text = "shop"
         comboBox("//div[@class='ComboBox' and @accessiblename='Type:']").selectItem("SQLite")
@@ -45,7 +45,7 @@ class TableUiTest {
       waitRows(table, 2)
       where.enterText("")
       waitRows(table, 3)
-      ideFrame { action("Add Row").click() }
+      addRow(table)
       waitRows(table, 4)
       ideFrame { action("Submit Changes").click() }
       waitFor("The new row is in the file", 30.seconds) { db.count() == 4 }

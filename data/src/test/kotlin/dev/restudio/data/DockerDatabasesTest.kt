@@ -52,6 +52,7 @@ class DockerDatabasesTest : BasePlatformTestCase() {
         IndexScenario.check(session, mapOf("orders" to NodeKind.TABLE, "sales" to NodeKind.SCHEMA, "pg_class" to NodeKind.TABLE))
         SqlScenario.check(session, SqlScenario.Dialect(SqlScenario.ANSI, "TEXT", "NUMERIC(10,2)", "DATE", tablesFolder = listOf("public", "tables")))
         GridScenario.check(session, listOf("public", "tables"))
+        TypesScenario.check(session, TypesScenario.POSTGRESQL, "timestamp")
         val json = session.execute("SELECT data #> '{a}' AS a FROM sales.orders ORDER BY id") as QueryResult.Table
         assertEquals(listOf(listOf("1"), listOf(null)), json.rows)
         ConsoleScenario.check(session, "SELECT pg_sleep(30)")
@@ -72,6 +73,7 @@ class DockerDatabasesTest : BasePlatformTestCase() {
         IndexScenario.check(session, mapOf("orders" to NodeKind.TABLE, "sales" to NodeKind.DATABASE))
         SqlScenario.check(session, SqlScenario.Dialect(SqlScenario.BACKTICK, "TEXT", "DECIMAL(10,2)", "DATE", tablesFolder = listOf("sales", "tables")))
         GridScenario.check(session, listOf("sales", "tables"))
+        TypesScenario.check(session, TypesScenario.MYSQL, "DATETIME")
         ConsoleScenario.check(session, "SELECT SLEEP(30)")
         check(session, schemaOrDatabase = "sales", schemaKind = NodeKind.DATABASE, preview = "SELECT * FROM `sales`.`orders` LIMIT 100;")
       }

@@ -32,8 +32,21 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@25
 - Test report: `build/reports/tests/uiTest/index.html`.
 - IDE log, UI hierarchy (`ui-hierarchy/ui.html`) and the screenshots of each test:
   `build/ui-test/out/ide-tests/tests/IC-locally-installed-ide/<test>/.../log/`.
-- A failure also saves a screenshot under `build/ui-test/screenshots/<test>/`.
-  On macOS the screenshot shows the IDE only when the Java process has the "Screen Recording" permission.
+- A failure also saves pictures under `build/ui-test/screenshots/<test>/`. The IDE paints `window.png` itself.
+  On macOS `full_screen.png` shows the IDE only when the Java process has the "Screen Recording" permission.
+
+## Reference pictures
+
+`LayoutUiTest` compares three screens with `src/uiTest/resources/reference/<mac|linux|windows>/<name>.png`.
+The IDE paints the component into a picture, so other windows do not change the result.
+The test ignores the parts that change: a duration, the border with the project color, and the parts that show the
+window focus (the editor tab and the OK button).
+
+- A test fails when more than 0.05 % of the pixels differ. It saves `<name>.png` and `<name>-diff.png` under
+  `build/ui-test/screenshots/reference-<os>/`. The different pixels are red.
+- When the screen changed on purpose, check the new picture and copy it over the reference.
+- Without a reference for the operating system, the test only saves the picture. There are no references for Linux and
+  Windows yet. To add them, check the pictures of a run and copy them.
 
 ## Scenarios
 
@@ -45,4 +58,6 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@25
 | `SafetyUiTest` | A PROD connection shows the banner. A write asks for confirmation; "No" keeps the data. |
 | `SchemaUiTest` | New Table dialog creates a table. Show DDL opens the DDL. |
 | `RedisUiTest` | Docker only. The key editor of a hash: add a field, set the TTL. |
+| `LayoutUiTest` | In an 800 px window, the filter fields, the page controls, the Redis key actions and "Test Connection" stay visible. It compares the data editor, the connection dialog and the Redis key editor with the reference pictures. |
+| `TypesUiTest` | The cell editors by type: the list of a boolean, the calendar of a date, and a number that does not fit. The bad number stops the submit. |
 | `SourcesUiTest` | Docker only. Kafka shows its topics, and the legacy MongoDB driver opens a collection of MongoDB 3.6. |

@@ -44,7 +44,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
-import java.awt.FlowLayout
 import java.beans.PropertyChangeListener
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JComponent
@@ -93,7 +92,7 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
   private val table = JBTable(model).apply {
     autoResizeMode = JBTable.AUTO_RESIZE_OFF
     setDefaultRenderer(Any::class.java, ResultCellRenderer(this@TableDataEditor.model))
-    setDefaultEditor(Any::class.java, ResultCellEditor())
+    setDefaultEditor(Any::class.java, TypedCellEditor(project, this@TableDataEditor.model))
     putClientProperty("terminateEditOnFocusLost", true)
     emptyText.text = DataBundle.message("data.editor.loading")
   }
@@ -185,28 +184,12 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
     val toolbar = ActionManager.getInstance().createActionToolbar("ReStudioTableData", actions, true)
     toolbar.targetComponent = table
     // Row 1: the actions on the left, the pages on the right. Row 2: WHERE and ORDER BY share the width.
-    val paging = JPanel(FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0)).apply {
-      add(grid.search)
-      add(previous)
-      add(pageLabel)
-      add(next)
-      add(pageSize)
-    }
-    val firstRow = JPanel(BorderLayout()).apply {
-      add(toolbar.component, BorderLayout.WEST)
-      add(paging, BorderLayout.EAST)
-    }
-    val filters = JPanel(java.awt.GridBagLayout()).apply {
-      border = JBUI.Borders.empty(0, 6, 4, 6)
-      val c = java.awt.GridBagConstraints().apply { fill = java.awt.GridBagConstraints.HORIZONTAL; insets = JBUI.insetsRight(6) }
-      add(JBLabel("WHERE"), c.apply { gridx = 0; weightx = 0.0 })
-      add(where, c.apply { gridx = 1; weightx = 0.6 })
-      add(JBLabel("ORDER BY"), c.apply { gridx = 2; weightx = 0.0; insets = JBUI.insets(0, 6, 0, 6) })
-      add(orderBy, c.apply { gridx = 3; weightx = 0.4; insets = JBUI.emptyInsets() })
-    }
-    val top = JPanel(java.awt.GridLayout(2, 1)).apply {
-      add(firstRow)
-      add(filters)
+    // In a narrow editor, the pages get their own row.
+    val firstRow = WrapRow(toolbar.component, WrapRow.paging(grid.search, emptyList(), listOf(previous, pageLabel, next, pageSize)))
+    val filters = WrapRow(WrapRow.labeled("WHERE", where), WrapRow.labeled("ORDER BY", orderBy), share = 0.6, wrapBelow = JBUI.scale(420))
+    val top = JPanel(BorderLayout()).apply {
+      add(firstRow, BorderLayout.NORTH)
+      add(filters, BorderLayout.CENTER)
     }
     val north = JPanel(BorderLayout()).apply {
       add(top, BorderLayout.NORTH)
@@ -328,6 +311,7 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
   internal fun submit() {
     if (table.isEditing) table.cellEditor.stopCellEditing()
     val target = model.table?.editTarget ?: return
+    if (!CellErrors.check(project, table, model)) return
     val edits = model.edits()
     if (!ConnectionDecor.allowWrite(project, file.connectionId)) return
     sessions.scope.launch {

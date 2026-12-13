@@ -365,8 +365,8 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
   }
 
   /** An INSERT of [columns]. Without columns, the row gets the default of each column. */
-  private fun insertSql(table: String, columns: List<String>): String = when {
-    columns.isNotEmpty() -> "INSERT INTO $table (${columns.joinToString(", ") { quoted(it) }}) VALUES (${columns.joinToString(", ") { "?" }})"
+  private fun insertSql(table: String, values: Map<String, SqlValues.Value>): String = when {
+    values.isNotEmpty() -> "INSERT INTO $table (${values.keys.joinToString(", ") { quoted(it) }}) VALUES (${values.values.joinToString(", ") { it.placeholder }})"
     dialect == JdbcDialect.MYSQL -> "INSERT INTO $table () VALUES ()"
     else -> "INSERT INTO $table DEFAULT VALUES"
   }
@@ -553,7 +553,8 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
       val columns = (1..rows.metaData.columnCount).map { rows.metaData.getColumnLabel(it) }
       val data = mutableListOf<List<String?>>()
       while (data.size < MAX_ROWS && rows.next()) {
-        data += columns.indices.map { rows.getString(it + 1) }
+        // For a BOOLEAN of Oracle, getString gives "false" also for a null.
+        data += columns.indices.map { rows.getString(it + 1).takeUnless { rows.wasNull() } }
       }
       val more = rows.next()
       val target = runCatching { editTarget(text, columns) }.getOrNull()
@@ -594,7 +595,13 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
 
   private fun editTarget(catalog: String?, schema: String?, table: String, columns: List<String>, keys: List<String>): EditTarget? {
     if (keys.isEmpty() || !columns.containsAll(keys) || columns.size != columns.toSet().size) return null
-    val tableColumns = meta.getColumns(catalog, schema, table, "%").use { it.strings("COLUMN_NAME").toSet() }
+    val types = meta.getColumns(catalog, schema, table, "%").use { rows ->
+      buildMap {
+        while (rows.next()) {
+          put(rows.getString("COLUMN_NAME"), ColumnTypes.of(dialect, rows.getString("TYPE_NAME").orEmpty(), rows.getInt("COLUMN_SIZE"), rows.getInt("DECIMAL_DIGITS")))
+        }
+      }
+    }
     val qualified = listOfNotNull(catalog.takeIf { dialect == JdbcDialect.MYSQL }, schema, table).joinToString(".") { quoted(it) }
     val handle = buildMap {
       put(QUALIFIED, qualified)
@@ -602,12 +609,13 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
       catalog?.let { put(CATALOG, it) }
       schema?.let { put(SCHEMA, it) }
     }
-    return EditTarget(keys, columns.filter { it in tableColumns && it !in keys }.toSet(), handle, canInsert = true)
+    return EditTarget(keys, columns.filter { it in types && it !in keys }.toSet(), handle, canInsert = true, types = types)
   }
 
   /**
    * Writes the edits in one transaction. The PostgreSQL values go as untyped parameters, so the server converts the text to
-   * the column type. MySQL and SQLite convert a text parameter themselves.
+   * the column type. The other databases convert a text parameter themselves. [SqlValues] changes the texts that a database
+   * reads in another way, for example a date of Oracle.
    *
    * In the manual commit mode, the edits join the open transaction and do not commit. An error then rolls back only
    * the edits, to a savepoint.
@@ -639,13 +647,18 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
   private fun writeEdits(target: EditTarget, edits: List<RowEdit>): Int {
     val table = target.handle.getValue(QUALIFIED)
     var changed = 0
+    fun values(row: Map<String, String?>) = row.mapValues { (column, value) -> SqlValues.of(dialect, target.types[column], value) }
+    fun equal(row: Map<String, SqlValues.Value>) = row.entries.map { "${quoted(it.key)} = ${it.value.placeholder}" }
     for (edit in edits) {
-      val where = edit.key.keys.joinToString(" AND ") { "${quoted(it)} = ?" }
+      val key = values(edit.key)
+      val where = equal(key).joinToString(" AND ")
       val (sql, values) = when (edit) {
-        is RowEdit.Update -> "UPDATE $table SET ${edit.changes.keys.joinToString(", ") { "${quoted(it)} = ?" }} WHERE $where" to
-          edit.changes.values + edit.key.values
-        is RowEdit.Delete -> "DELETE FROM $table WHERE $where" to edit.key.values.toList()
-        is RowEdit.Insert -> insertSql(table, edit.values.keys.toList()) to edit.values.values.toList()
+        is RowEdit.Update -> {
+          val changes = values(edit.changes)
+          "UPDATE $table SET ${equal(changes).joinToString(", ")} WHERE $where" to changes.values + key.values
+        }
+        is RowEdit.Delete -> "DELETE FROM $table WHERE $where" to key.values.toList()
+        is RowEdit.Insert -> values(edit.values).let { insertSql(table, it) to it.values.toList() }
       }
       connection.prepareStatement(sql).use { statement ->
         values.forEachIndexed { i, value -> bind(statement, i + 1, value) }
@@ -657,10 +670,11 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
     return changed
   }
 
-  private fun bind(statement: java.sql.PreparedStatement, index: Int, value: String?) = when {
-    value == null -> statement.setNull(index, Types.NULL)
-    dialect == JdbcDialect.POSTGRESQL -> statement.setObject(index, value, Types.OTHER)
-    else -> statement.setString(index, value)
+  private fun bind(statement: java.sql.PreparedStatement, index: Int, value: SqlValues.Value) = when {
+    value.text == null -> statement.setNull(index, value.nullType)
+    value.bit != null -> statement.setBoolean(index, value.bit)
+    dialect == JdbcDialect.POSTGRESQL -> statement.setObject(index, value.text, Types.OTHER)
+    else -> statement.setString(index, value.text)
   }
 
   /** Removes the quotes of a name. A doubled quote in the name stands for one quote. */

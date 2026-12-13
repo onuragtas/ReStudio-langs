@@ -1,6 +1,7 @@
 package dev.restudio.data.api
 
 import dev.restudio.data.model.ConnectionConfig
+import dev.restudio.data.types.ColumnType
 
 /**
  * Connects to one kind of data source, for example a SQL database, Redis or MongoDB.
@@ -186,6 +187,8 @@ data class EditTarget(
   val handle: Map<String, String>,
   /** True when the session can add rows ([RowEdit.Insert]). The new row can set the key columns too. */
   val canInsert: Boolean = false,
+  /** The types of the columns by name. A source without column types gives none, and then nothing checks the values. */
+  val types: Map<String, ColumnType> = emptyMap(),
 )
 
 /** One change of a result row. [key] has the values of [EditTarget.keyColumns] as the database gave them. */

@@ -3,6 +3,8 @@ package dev.restudio.data.ui
 import com.intellij.ui.JBColor
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.api.RowEdit
+import dev.restudio.data.types.ColumnType
+import dev.restudio.data.types.ValueCheck
 import java.awt.Color
 import java.awt.Component
 import javax.swing.JTable
@@ -128,6 +130,21 @@ class ResultTableModel : AbstractTableModel() {
     fireTableDataChanged()
   }
 
+  /** The type of a column, or null when the source does not give one. */
+  fun type(column: Int): ColumnType? = table?.editTarget?.types?.get(getColumnName(column))
+
+  /** The message for a changed cell that does not fit its column, or null. The other cells come from the database, so they are good. */
+  fun error(row: Int, column: Int): String? =
+    if (isDeleted(row) || !isChanged(row, column)) null else ValueCheck.error(type(column), value(row, column))
+
+  data class CellError(val row: Int, val column: Int, val message: String)
+
+  /** All the changed cells that do not fit their columns. */
+  fun errors(): List<CellError> {
+    val rows = changes.keys.sorted() + (baseRows until rowCount)
+    return rows.flatMap { row -> (0 until columnCount).mapNotNull { column -> error(row, column)?.let { CellError(row, column, it) } } }
+  }
+
   /** The changes as row edits. A deleted row gives only its delete. */
   fun edits(): List<RowEdit> {
     val table = table ?: return emptyList()
@@ -166,9 +183,16 @@ class ResultCellRenderer(private val model: ResultTableModel) : DefaultTableCell
     val shown = if (text != null && text != ResultTableModel.NULL && text != ResultTableModel.DEFAULT) display?.invoke(modelRow, modelColumn, text) ?: text else value
     val component = super.getTableCellRendererComponent(table, shown, isSelected, hasFocus, row, column)
     // A long value shows whole in the tooltip, because the column cuts it.
-    toolTipText = (value as? String)?.takeIf { it.length > TOOLTIP_LENGTH }?.take(TOOLTIP_MAX)
-    if (!isSelected) {
+    val error = model.error(modelRow, modelColumn)
+    toolTipText = error ?: (value as? String)?.takeIf { it.length > TOOLTIP_LENGTH }?.take(TOOLTIP_MAX)
+    // A selected cell keeps the color of its error, so the user sees it after a failed submit.
+    if (isSelected && error != null) {
+      background = ERROR
+      foreground = table.foreground
+    }
+    else if (!isSelected) {
       background = when {
+        error != null -> ERROR
         model.isDeleted(modelRow) -> DELETED
         model.isInserted(modelRow) -> INSERTED
         model.isChanged(modelRow, modelColumn) -> CHANGED
@@ -182,6 +206,7 @@ class ResultCellRenderer(private val model: ResultTableModel) : DefaultTableCell
   companion object {
     private val CHANGED = JBColor(Color(0xD8E9FF), Color(0x2D4058))
     private val DELETED = JBColor(Color(0xF5DADA), Color(0x4A2E2E))
+    private val ERROR = JBColor(Color(0xF7A6A6), Color(0x8C2F2F))
     private const val TOOLTIP_LENGTH = 30
     private const val TOOLTIP_MAX = 2000
     private val INSERTED = JBColor(Color(0xDDF4DD), Color(0x2E4A33))
