@@ -8,8 +8,12 @@ import dev.restudio.data.api.SqlStyle
 import dev.restudio.data.grid.Aggregates
 import dev.restudio.data.grid.ChartDialog
 import dev.restudio.data.grid.FakeData
+import dev.restudio.data.grid.GridFiles
 import dev.restudio.data.grid.TableDiff
 import dev.restudio.data.grid.ValueTransform
+import java.nio.file.Files
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlin.random.Random
 import dev.restudio.data.grid.ColorRule
 import dev.restudio.data.grid.Comparison
@@ -131,6 +135,43 @@ class GridLogicTest : BasePlatformTestCase() {
     assertFalse(ColorRule("missing", Comparison.IS_NULL, null, 0xFF0000).matches(columns, listOf("1", null)))
   }
 
+  fun `test reads an Excel workbook`() {
+    val exported = Files.createTempFile("export", ".xlsx")
+    val table = QueryResult.Table(listOf("id", "name"), listOf(listOf("1", "a & b"), listOf(null, "007")), false, 0)
+    Files.write(exported, GridExport.xlsx(table))
+    assertEquals(GridImport.Data(table.columns, table.rows), GridFiles.read(exported))
+
+    // A workbook as Excel writes it: shared and rich strings, date styles, a gap, a formula and an error cell.
+    val main = "xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\""
+    val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    val file = Files.createTempFile("excel", ".xlsx")
+    ZipOutputStream(Files.newOutputStream(file)).use { zip ->
+      fun part(name: String, text: String) {
+        zip.putNextEntry(ZipEntry(name))
+        zip.write(text.toByteArray())
+        zip.closeEntry()
+      }
+      part("xl/workbook.xml", """<workbook $main xmlns:r="$rel"><sheets><sheet name="Data" sheetId="7" r:id="rId3"/><sheet name="Other" sheetId="1" r:id="rId1"/></sheets></workbook>""")
+      part("xl/_rels/workbook.xml.rels", """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId3" Target="/xl/worksheets/sheet2.xml"/></Relationships>""")
+      part("xl/styles.xml", """<styleSheet $main><numFmts count="2"><numFmt numFmtId="164" formatCode="dd\.mm\.yyyy\ hh:mm"/><numFmt numFmtId="165" formatCode="0.00&quot; days&quot;"/></numFmts><cellStyleXfs><xf numFmtId="14"/></cellStyleXfs><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="20"/></cellXfs></styleSheet>""")
+      part("xl/sharedStrings.xml", """<sst $main><si><t>name</t></si><si><t>day</t></si><si><r><t xml:space="preserve">Ada </t></r><r><t>L.</t></r><rPh sb="0" eb="1"><t>x</t></rPh></si></sst>""")
+      part("xl/worksheets/sheet1.xml", "<worksheet $main><sheetData/></worksheet>")
+      part("xl/worksheets/sheet2.xml", """<worksheet $main><sheetData><row r="1"/><row r="2"><c r="A2" t="s"><v>0</v></c><c r="B2" t="s"><v>1</v></c><c r="D2" t="inlineStr"><is><t>n</t></is></c><c r="E2" t="str"><v>f</v></c></row>""" +
+        """<row r="3"><c r="A3" t="s"><v>2</v></c><c r="B3" s="1"><v>46000</v></c><c r="C3"><v>9</v></c><c r="D3"><v>0.30000000000000004</v></c><c r="E3" t="b"><f>1=1</f><v>1</v></c></row>""" +
+        """<row r="4"><c r="B4" s="2"><v>46001.75</v></c><c r="D4" s="3"><v>1.5E3</v></c><c r="E4" t="e"><v>#N/A</v></c></row>""" +
+        """<row r="5"><c r="A5" s="4"><v>0.5</v></c><c r="B5" s="1"><v>1</v></c></row></sheetData></worksheet>""")
+    }
+    assertEquals(GridImport.Data(listOf("name", "day", "n", "f"), listOf(
+      listOf("Ada L.", "2025-12-09", "0.3", "true"),
+      listOf(null, "2025-12-10 18:00:00", "1500", null),
+      listOf("12:00:00", "1900-01-01", null, null),
+    )), GridFiles.read(file))
+
+    val other = Files.createTempFile("other", ".xlsx")
+    ZipOutputStream(Files.newOutputStream(other)).use { it.putNextEntry(ZipEntry("a.txt")) }
+    assertEquals("The file is not an Excel workbook (.xlsx).", runCatching { GridFiles.read(other) }.exceptionOrNull()?.message)
+  }
+
   fun `test reads CSV, tab-separated text and JSON`() {
     val csv = GridImport.csv("id;name;note\r\n1;\"a;b\";\n2;\"say \"\"hi\"\"\";\"\"\n\n")
     assertEquals(listOf("id", "name", "note"), csv.columns)
@@ -211,6 +252,39 @@ class GridLogicTest : BasePlatformTestCase() {
       assertNotNull(java.time.LocalDate.parse(row["born"]))
       assertTrue(row["active"] in setOf("true", "false"))
       assertNotNull(java.util.UUID.fromString(row["code"]))
+    }
+  }
+
+  fun `test the fake data fits the size of the types and the foreign keys`() {
+    val rows = FakeData(Random(1)).rows(listOf(
+      FakeData.Column("order_id", "int4", key = true),
+      FakeData.Column("product_id", "int4", key = true),
+      FakeData.Column("score", "numeric(5,2)"),
+      FakeData.Column("rate", "decimal(3,3)"),
+      FakeData.Column("code", "number(2)"),
+      FakeData.Column("level", "tinyint"),
+      FakeData.Column("name", "varchar(8)"),
+      FakeData.Column("attrs", "jsonb"),
+      FakeData.Column("at", "time"),
+      FakeData.Column("tags", "_text"),
+      FakeData.Column("place", "point"),
+      FakeData.Column("owner", "int4"),
+    ), 50, listOf(
+      FakeData.Reference(listOf("order_id"), listOf(listOf("7"), listOf("8"))),
+      FakeData.Reference(listOf("product_id"), listOf(listOf("1"), listOf("2"))),
+      FakeData.Reference(listOf("owner"), emptyList()),
+    ), setOf(listOf("7", "1")))
+    // Two orders and two products give four keys, and the table has one of them.
+    assertEquals(setOf("7" to "2", "8" to "1", "8" to "2"), rows.map { it["order_id"] to it["product_id"] }.toSet())
+    assertEquals(3, rows.size)
+    for (row in rows) {
+      assertTrue(row.toString(), row["score"]!!.matches(Regex("\\d{1,3}\\.\\d\\d")))
+      assertTrue(row.toString(), row["rate"]!!.matches(Regex("0\\.\\d\\d")))
+      assertTrue(row.toString(), row["code"]!!.toInt() in 1..99 && row["level"]!!.toInt() in 1..99)
+      assertTrue(row.toString(), row["name"]!!.length <= 8)
+      assertTrue(row.toString(), com.google.gson.JsonParser.parseString(row["attrs"]).isJsonObject)
+      assertNotNull(java.time.LocalTime.parse(row["at"]))
+      assertFalse(row.toString(), "tags" in row || "place" in row || "owner" in row)
     }
   }
 

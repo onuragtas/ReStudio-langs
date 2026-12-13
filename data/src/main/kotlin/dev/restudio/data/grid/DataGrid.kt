@@ -491,7 +491,7 @@ class DataGrid(
     get() = (0 until table.columnModel.columnCount).map { model.getColumnName(table.columnModel.getColumn(it).modelIndex) }
 
   fun showStatistics(column: Int) {
-    val values = (0 until model.rowCount).map { model.valueOrNull(it, column) }
+    val values = shownRows().map { it[column] }
     val stats = Aggregates.of(values)
     val text = DataBundle.message("grid.statistics.text", stats.count, stats.nulls, stats.distinct, stats.min ?: "-", stats.max ?: "-",
                                   stats.sum ?: "-", stats.avg ?: "-")
@@ -528,14 +528,21 @@ class DataGrid(
     return rows.also(::selectModelRows)
   }
 
-  /** Adds the tab-separated rows of the clipboard as new rows, from the focused column on. A header line is skipped. */
+  /**
+   * Adds the tab-separated rows of the clipboard as new rows, from the focused column on. The cells go to the shown
+   * columns in their order, as the grid copies them. A header line is skipped.
+   */
   fun pasteRows(text: String? = CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor)): List<Int> {
     if (!model.canInsert || text.isNullOrEmpty()) return emptyList()
     val names = columnNames()
-    val first = focusCell()?.second ?: 0
+    val first = table.selectedColumn.coerceAtLeast(0)
+    val columns = (first until table.columnCount).map(table::convertColumnIndexToModel)
     val lines = GridImport.tabbed(text).let { rows -> if (rows.firstOrNull()?.map { it.orEmpty() }?.all { it in names } == true) rows.drop(1) else rows }
     val rows = history.batch {
-      lines.map { cells -> model.addRow(cells.withIndex().filter { first + it.index < names.size }.associate { first + it.index to it.value }) }
+      lines.map { cells ->
+        // The grid copies a null and a default as their marker texts.
+        model.addRow(columns.zip(cells).filter { it.second != ResultTableModel.DEFAULT }.associate { (column, cell) -> column to cell.takeIf { it != ResultTableModel.NULL } })
+      }
     }
     return rows.also(::selectModelRows)
   }
@@ -694,6 +701,35 @@ class DataGrid(
     relations = relations.filterNot { it.virtual && it.from.path == node.path }
   }
 
+  /** The table can get a virtual key: the data editor shows it, and it has no key of its own. */
+  private fun canSetKey(): Boolean =
+    host.node != null && style != null && model.columnCount > 0 && (model.table?.editTarget == null || virtualKey().isNotEmpty())
+
+  private fun virtualKey(): List<String> = host.node?.let { VirtualKeys.get(connectionId, it) }.orEmpty()
+
+  /** Makes the columns of [text], separated by commas, the key of a table without a primary key, and reads the rows again. */
+  fun setVirtualKey(text: String? = null) {
+    val node = host.node ?: return
+    val selected = virtualKey().ifEmpty { table.selectedColumns.map { model.getColumnName(table.convertColumnIndexToModel(it)) } }
+    val input = text ?: Messages.showInputDialog(project, DataBundle.message("grid.key.virtual.prompt", node.name), DataBundle.message("grid.key.virtual"),
+                                                 null, selected.joinToString(", "), null) ?: return
+    val names = columnNames()
+    val typed = input.split(',').map(String::trim).filter(String::isNotEmpty)
+    val columns = typed.map { name -> names.firstOrNull { it == name } ?: names.firstOrNull { it.equals(name, ignoreCase = true) } }
+    val unknown = typed.filterIndexed { i, _ -> columns[i] == null }
+    if (unknown.isNotEmpty()) {
+      return Messages.showErrorDialog(project, DataBundle.message("grid.key.virtual.unknown", unknown.joinToString(", ")), DataBundle.message("grid.key.virtual"))
+    }
+    if (columns.isEmpty()) return
+    VirtualKeys.set(connectionId, node, columns.filterNotNull().distinct())
+    host.reload()
+  }
+
+  fun removeVirtualKey() {
+    VirtualKeys.set(connectionId, host.node ?: return, emptyList())
+    host.reload()
+  }
+
   // The tools.
 
   /** The shown rows in the order of the table, with the cells of all columns. */
@@ -744,16 +780,29 @@ class DataGrid(
     if (!model.canInsert) return
     val number = count ?: Messages.showInputDialog(project, DataBundle.message("grid.fake.prompt"), DataBundle.message("grid.fake"), null, "10", null)
       ?.trim()?.toIntOrNull()?.takeIf { it in 1..MAX_FAKE_ROWS } ?: return
+    val keys = relations.filter { it.from.path == node.path }
+    val keyIndexes = model.table?.editTarget?.keyColumns.orEmpty().toSet().let { names -> columnNames().indices.filter { model.getColumnName(it) in names } }
+    val taken = (0 until model.rowCount).map { row -> keyIndexes.map { model.valueOrNull(row, it) } }.toSet()
     sessions.scope.launch {
-      val columns = runCatching {
+      val result = runCatching {
         sessions.use(connectionId) { session ->
-          session.children(node).map { FakeData.Column(it.name, it.detail.orEmpty().substringBefore(" not null").lowercase(), it.kind == dev.restudio.data.api.NodeKind.KEY) }
+          val columns = session.children(node).map {
+            FakeData.Column(it.name, it.detail.orEmpty().substringBefore(" not null").lowercase(), it.kind == dev.restudio.data.api.NodeKind.KEY)
+          }
+          // A foreign key needs values that the referenced table has.
+          val references = keys.mapNotNull { key ->
+            val query = session.pageQuery(key.to, "", "", MAX_VALUES, 0) ?: return@mapNotNull null
+            val table = session.execute(query) as? QueryResult.Table ?: return@mapNotNull null
+            val indexes = key.toColumns.map(table.columns::indexOf)
+            if (-1 in indexes) null else FakeData.Reference(key.fromColumns, table.rows.map { row -> indexes.map(row::get) })
+          }
+          FakeData().rows(columns, number, references, taken)
         }
       }
       withContext(Dispatchers.EDT) {
-        columns.exceptionOrNull()?.let { return@withContext Messages.showErrorDialog(project, it.message, DataBundle.message("grid.fake")) }
+        result.exceptionOrNull()?.let { return@withContext Messages.showErrorDialog(project, it.message, DataBundle.message("grid.fake")) }
+        val rows = result.getOrDefault(emptyList())
         val names = columnNames()
-        val rows = FakeData().rows(columns.getOrDefault(emptyList()), number)
         val added = history.batch { rows.map { row -> model.addRow(row.filterKeys { it in names }.mapKeys { names.indexOf(it.key) }) } }
         selectModelRows(added)
       }
@@ -892,6 +941,8 @@ class DataGrid(
       action("grid.fk.pick", null, { editable() && focusCell()?.let { outgoing(model.getColumnName(it.second)) } != null }) { pickReferenced() },
       action("grid.fk.virtual", null, { node != null && focusCell() != null }) { addVirtualKey() },
       action("grid.fk.virtual.remove", null, { relations.any { it.virtual && it.from.path == node?.path } }) { removeVirtualKeys() },
+      action("grid.key.virtual", null, ::canSetKey) { setVirtualKey() },
+      action("grid.key.virtual.remove", null, { virtualKey().isNotEmpty() }) { removeVirtualKey() },
       Separator.getInstance(),
       filter,
       Separator.getInstance(),

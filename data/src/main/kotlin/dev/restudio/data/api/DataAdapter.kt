@@ -83,6 +83,12 @@ interface DataSession : AutoCloseable {
   /** The table node of [target], or null. The data grid finds the relations of a console result with it. */
   fun tableNode(target: EditTarget): DataNode? = null
 
+  /**
+   * The edit target of the rows of [node] with the columns [keys] as the key, for a table without a primary key. Null
+   * when the session cannot change the rows, or when a key column is not in [columns].
+   */
+  fun editTarget(node: DataNode, columns: List<String>, keys: List<String>): EditTarget? = null
+
   /** The foreign keys from the table [node] to other tables, and from other tables to it. */
   fun relations(node: DataNode): List<Relation> = emptyList()
 
