@@ -4,7 +4,6 @@ import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ToggleAction
@@ -62,6 +61,7 @@ import dev.restudio.data.grid.GridFiles
 import dev.restudio.data.grid.TransactionActions
 import dev.restudio.data.model.DataSessions
 import dev.restudio.data.model.Transactions
+import dev.restudio.data.model.WriteGuard
 import dev.restudio.data.model.ResultExport
 import dev.restudio.data.model.StatementSplitter
 import kotlinx.coroutines.Dispatchers
@@ -178,6 +178,10 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
 
     /** True for a result tab that a script opened. The next script closes it, when it is not pinned. */
     var fromScript = false
+
+    /** True when the tab shows a plan. Its text is a title, not a statement. */
+    var plan = false
+
     private val title = JBLabel()
     val header = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(4), 0)).apply {
       isOpaque = false
@@ -221,11 +225,15 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
     editor.settings.isLineNumbersShown = true
     DataCompletionCache.getInstance(project).request(file.connectionId)
     val run = RunAction()
-    run.registerCustomShortcutSet(CustomShortcutSet.fromString("meta ENTER", "control ENTER"), editor.contentComponent)
+    run.withShortcut(DataShortcut.RUN_STATEMENT, editor.contentComponent)
     val toolbar = ActionManager.getInstance().createActionToolbar("ReStudioDataConsole", ConsoleActions.group(this, run), true)
     toolbar.targetComponent = editor.contentComponent
 
-    val resultActions = DefaultActionGroup(PinAction(), Separator.getInstance(), DeleteRowsAction(), RevertAction(), SubmitAction(), Separator.getInstance())
+    val resultPanel = JPanel(BorderLayout())
+    tabs.filterShortcut { current.grid.search.textEditor }
+    val resultActions = DefaultActionGroup(PinAction(), RerunAction().withShortcut(DataShortcut.REFRESH, resultPanel), Separator.getInstance(),
+                                           DeleteRowsAction().withShortcut(DataShortcut.DELETE, tabs), RevertAction().withShortcut(DataShortcut.REVERT, resultPanel),
+                                           SubmitAction().withShortcut(DataShortcut.SUBMIT, resultPanel), Separator.getInstance())
     DataGrid.toolbarActions(project, file.connectionId, { results.firstOrNull { it.scroll === tabs.selectedComponent }?.grid }) {
       current.text?.let { run(it, current) }
     }.forEach(resultActions::add)
@@ -247,7 +255,7 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
     showGridParts()
     viewer.onSave = { bytes -> saveCell(String(bytes, Charsets.UTF_8)) }
     resultSplitter.firstComponent = tabs
-    val resultPanel = JPanel(BorderLayout()).apply {
+    resultPanel.apply {
       add(header, BorderLayout.NORTH)
       add(resultSplitter, BorderLayout.CENTER)
       add(aggregateHolder, BorderLayout.SOUTH)
@@ -435,6 +443,7 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
     stop(tab, null)
     saveText()
     tab.text = title
+    tab.plan = false
     tab.updateTitle()
     tab.showStatus(DataBundle.message("console.running"))
     val policy = if (script) ConsoleSettings.errorPolicy else ErrorPolicy.CONTINUE
@@ -573,6 +582,7 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
     tabs.selectedComponent = tab.scroll
     stop(tab, null)
     tab.text = DataBundle.message(if (analyze) "explain.tab.analyze" else "explain.tab", text)
+    tab.plan = true
     tab.updateTitle()
     tab.showStatus(DataBundle.message("console.running"))
     val sessions = DataSessions.getInstance(project)
@@ -784,9 +794,28 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
   }
 
+  /** Runs the statement of the selected result again. It is off for a statement that can change data. */
+  private inner class RerunAction : DumbAwareAction(DataBundle.message("action.rerun.result"), null, AllIcons.Actions.Refresh) {
+    override fun update(e: AnActionEvent) {
+      val text = current.text
+      e.presentation.isEnabled = text != null && !current.plan && !WriteGuard.isWrite(extension, text)
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val tab = current
+      val text = tab.text ?: return
+      tab.table.finishEditing()
+      if (!viewer.mayDiscard(DataBundle.message("console.result"))) return
+      if (tab.model.hasChanges && Messages.showYesNoDialog(project, DataBundle.message("data.editor.discard"), DataBundle.message("console.result"), null) != Messages.YES) return
+      run(text, tab)
+    }
+
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+  }
+
   private inner class DeleteRowsAction : DumbAwareAction(DataBundle.message("action.delete.rows"), null, AllIcons.General.Remove) {
     override fun update(e: AnActionEvent) {
-      e.presentation.isEnabled = tableModel.isEditable && table.selectedRows.isNotEmpty()
+      e.presentation.isEnabled = tableModel.isEditable && table.selectedRows.isNotEmpty() && !table.isEditing
     }
 
     override fun actionPerformed(e: AnActionEvent) {
@@ -811,11 +840,11 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
 
   private inner class SubmitAction : DumbAwareAction(DataBundle.message("action.submit"), null, AllIcons.Actions.Commit) {
     override fun update(e: AnActionEvent) {
-      e.presentation.isEnabled = tableModel.hasChanges || table.isEditing
+      e.presentation.isEnabled = tableModel.hasChanges || table.isEditing || viewer.hasChanges
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-      submit()
+      if (viewer.saveChanges()) submit()
     }
 
     override fun getActionUpdateThread() = ActionUpdateThread.EDT

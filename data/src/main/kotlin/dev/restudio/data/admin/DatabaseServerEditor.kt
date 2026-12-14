@@ -32,6 +32,8 @@ import com.intellij.ui.components.JBTextArea
 import com.intellij.ui.table.JBTable
 import com.intellij.util.ui.JBUI
 import dev.restudio.data.DataBundle
+import dev.restudio.data.ui.withShortcut
+import dev.restudio.data.ui.DataShortcut
 import dev.restudio.data.jdbc.JdbcDialect
 import dev.restudio.data.model.DataConnections
 import dev.restudio.data.model.DataSessions
@@ -228,7 +230,7 @@ class DatabaseServerEditor(private val project: Project, private val file: Datab
       sessionQuery.text = sessionTable.selectedRow.takeIf { it >= 0 }?.let { sessionModel.value(sessionTable.convertRowIndexToModel(it), 8) }.orEmpty()
     }
     return JPanel(BorderLayout()).apply {
-      add(toolbar(action("admin.refresh", AllIcons.Actions.Refresh) { loadSessions() }, cancel, kill, target = sessionTable), BorderLayout.NORTH)
+      add(toolbar(action("admin.refresh", AllIcons.Actions.Refresh) { loadSessions() }.withShortcut(DataShortcut.REFRESH, sessionTable), cancel, kill, target = sessionTable), BorderLayout.NORTH)
       add(JBSplitter(true, 0.75f).apply {
         firstComponent = JBScrollPane(sessionTable)
         secondComponent = JBScrollPane(sessionQuery)
@@ -266,7 +268,7 @@ class DatabaseServerEditor(private val project: Project, private val file: Datab
     }
     return JPanel(BorderLayout()).apply {
       add(JPanel(BorderLayout()).apply {
-        add(toolbar(action("admin.refresh", AllIcons.Actions.Refresh) { loadLocks() }, kill, target = lockTable), BorderLayout.WEST)
+        add(toolbar(action("admin.refresh", AllIcons.Actions.Refresh) { loadLocks() }.withShortcut(DataShortcut.REFRESH, lockTable), kill, target = lockTable), BorderLayout.WEST)
         add(lockStatus, BorderLayout.CENTER)
       }, BorderLayout.NORTH)
       add(JBScrollPane(lockTable), BorderLayout.CENTER)
@@ -287,7 +289,7 @@ class DatabaseServerEditor(private val project: Project, private val file: Datab
     val writable = { !readOnly }
     userTable.selectionModel.addListSelectionListener { if (!it.valueIsAdjusting) loadPrivileges() }
     val actions = arrayOf(
-      action("admin.refresh", AllIcons.Actions.Refresh) { loadUsers() },
+      action("admin.refresh", AllIcons.Actions.Refresh) { loadUsers() }.withShortcut(DataShortcut.REFRESH, userTable),
       action("admin.user.create", AllIcons.General.Add, writable) { createUser() },
       action("admin.grant", AllIcons.Actions.Checked, { writable() && selected() }) { grant(revoke = false) },
       action("admin.revoke", AllIcons.Actions.Rollback, { writable() && selected() }) { grant(revoke = true) },

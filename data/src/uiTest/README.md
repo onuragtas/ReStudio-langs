@@ -24,7 +24,7 @@ export JAVA_HOME=/opt/homebrew/opt/openjdk@25
   It also sets the password safe to "in memory", so the IDE does not open the macOS keychain.
 - The robot posts input events into the IDE event queue (`-Ddriver.robot.use.input.events=true`).
   The real mouse does not move, so the tests can run while the IDE window is in the background.
-- The keyboard needs a focused window. Thus the tests set the text of the fields through the driver and do not type.
+- The keyboard needs a focused window. Thus the tests set the text of the fields through the driver and do not type. Only `ShortcutUiTest` presses keys: unlock the screen, and do not use the computer while it runs.
 - The SQLite file is made by the test. The test reads the file to check the writes of the IDE.
 
 ## Output

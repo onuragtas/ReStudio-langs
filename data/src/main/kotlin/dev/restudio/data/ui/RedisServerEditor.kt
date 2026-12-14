@@ -185,7 +185,7 @@ class RedisServerEditor(private val project: Project, private val file: RedisSer
     }
 
   private fun tablePanel(table: JBTable, refresh: () -> Unit): JComponent = JPanel(BorderLayout()).apply {
-    add(toolbar("ReStudioRedisServer", action("redis.editor.refresh", AllIcons.Actions.Refresh, run = refresh), target = table), BorderLayout.NORTH)
+    add(toolbar("ReStudioRedisServer", action("redis.editor.refresh", AllIcons.Actions.Refresh, run = refresh).withShortcut(DataShortcut.REFRESH, table), target = table), BorderLayout.NORTH)
     add(JBScrollPane(table), BorderLayout.CENTER)
   }
 
@@ -203,7 +203,7 @@ class RedisServerEditor(private val project: Project, private val file: RedisSer
       }
     })
     val top = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0)).apply {
-      add(toolbar("ReStudioRedisServer", action("redis.editor.refresh", AllIcons.Actions.Refresh) { loadInfo() }, target = infoTable))
+      add(toolbar("ReStudioRedisServer", action("redis.editor.refresh", AllIcons.Actions.Refresh) { loadInfo() }.withShortcut(DataShortcut.REFRESH, infoTable), target = infoTable))
       add(infoFilter)
     }
     val all = JPanel(BorderLayout()).apply {
@@ -236,7 +236,7 @@ class RedisServerEditor(private val project: Project, private val file: RedisSer
 
   private fun clientsPanel(): JComponent = JPanel(BorderLayout()).apply {
     val kill = action("redis.server.kill", AllIcons.Actions.Cancel, { !readOnly && clientTable.selectedRowCount > 0 }) { killClients() }
-    add(toolbar("ReStudioRedisServer", action("redis.editor.refresh", AllIcons.Actions.Refresh) { loadClients() }, kill, target = clientTable), BorderLayout.NORTH)
+    add(toolbar("ReStudioRedisServer", action("redis.editor.refresh", AllIcons.Actions.Refresh) { loadClients() }.withShortcut(DataShortcut.REFRESH, clientTable), kill, target = clientTable), BorderLayout.NORTH)
     add(JBScrollPane(clientTable), BorderLayout.CENTER)
   }
 

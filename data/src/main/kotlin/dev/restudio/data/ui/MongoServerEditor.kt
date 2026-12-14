@@ -22,12 +22,12 @@ class MongoServerEditor(project: Project, file: SourceFile) : SourceEditor(proje
 
   init {
     tabs.addTab(DataBundle.message("mongo.server.users"), JPanel(BorderLayout()).apply {
-      add(toolbar("ReStudioMongoUsers", listOf(action("data.editor.refresh", AllIcons.Actions.Refresh) { loadUsers() }), users.table), BorderLayout.NORTH)
+      add(toolbar("ReStudioMongoUsers", listOf(action("data.editor.refresh", AllIcons.Actions.Refresh) { loadUsers() }.withShortcut(DataShortcut.REFRESH, users.table)), users.table), BorderLayout.NORTH)
       add(JBScrollPane(users.table), BorderLayout.CENTER)
     })
     val opsBar = JPanel(BorderLayout()).apply {
       add(toolbar("ReStudioMongoOps", listOf(
-        action("data.editor.refresh", AllIcons.Actions.Refresh) { loadOperations() },
+        action("data.editor.refresh", AllIcons.Actions.Refresh) { loadOperations() }.withShortcut(DataShortcut.REFRESH, operations.table),
         action("mongo.server.kill", AllIcons.Actions.Suspend, { operations.table.selectedRowCount > 0 }) { kill() },
       ), operations.table), BorderLayout.WEST)
       add(JPanel(FlowLayout(FlowLayout.LEFT)).apply { add(showAll) }, BorderLayout.CENTER)

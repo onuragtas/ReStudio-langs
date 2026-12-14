@@ -9,6 +9,7 @@ import com.intellij.openapi.fileTypes.FileTypeManager
 import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.Messages
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.JBUI
@@ -40,6 +41,13 @@ class ValueViewer(private val project: Project, parent: Disposable) : JPanel(Bor
 
   /** Shows that the format cannot change the value, in place of the Save button. */
   private val readOnly = JBLabel(DataBundle.message("value.readonly")).apply { foreground = JBColor.GRAY }
+
+  /** True when the panel shows a text that is not saved. */
+  val hasChanges: Boolean get() = parent != null && save.isVisible && save.isEnabled
+
+  /** Asks before an action that replaces a text that is not saved. */
+  fun mayDiscard(title: String): Boolean =
+    !hasChanges || Messages.showYesNoDialog(project, DataBundle.message("value.discard"), title, null) == Messages.YES
 
   /** Called with the new bytes on Save. It runs on the EDT; a long write starts its own background job. */
   var onSave: ((ByteArray) -> Unit)? = null
@@ -110,6 +118,12 @@ class ValueViewer(private val project: Project, parent: Disposable) : JPanel(Bor
     save.isEnabled = false
     readOnly.isVisible = editable && !format.editable
     if (readOnly.isVisible) readOnly.toolTipText = DataBundle.message("value.readonly.format")
+  }
+
+  /** Saves the changed text, as the Save button does. Gives false when the text does not fit the format. */
+  fun saveChanges(): Boolean {
+    if (hasChanges) saveText()
+    return !hasChanges
   }
 
   private fun saveText() {

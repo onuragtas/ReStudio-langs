@@ -1,11 +1,17 @@
 package dev.restudio.data
 
 import com.intellij.icons.AllIcons
+import com.intellij.ide.IdeEventQueue
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.keymap.KeymapManager
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TestDialog
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.restudio.data.api.DataNode
 import dev.restudio.data.api.DataSession
@@ -29,11 +35,14 @@ import dev.restudio.data.model.DataSessions
 import dev.restudio.data.model.Transactions
 import dev.restudio.data.ui.DataConsoleEditor
 import dev.restudio.data.ui.DataConsoleFile
+import dev.restudio.data.ui.DataShortcut
 import dev.restudio.data.ui.ResultTableModel
 import dev.restudio.data.ui.TableDataEditor
 import dev.restudio.data.ui.TableDataFile
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
+import javax.swing.JComponent
+import javax.swing.JTextField
 
 /**
  * The data grid against a SQLite file: clone, paste, undo and submit in the data editor, the foreign keys, the manual
@@ -127,6 +136,79 @@ class SqliteGridTest : BasePlatformTestCase() {
     grid.table.changeSelection(4, 0, false, false)
     val delete = grid.generatedText(GridSql.Kind.DELETE)!!
     assertEquals("DELETE FROM \"orders\" WHERE \"id\" = '5';", delete)
+  }
+
+  /** Presses the keys of [shortcut] with the focus in [focus]. The IDE finds the action, as for a real key. */
+  private fun press(focus: JComponent, shortcut: DataShortcut): Boolean {
+    val dispatcher = IdeEventQueue.getInstance().keyEventDispatcher
+    val key = KeymapManager.getInstance().activeKeymap.getShortcuts(shortcut.actionId).first()
+    dispatcher.updateCurrentContext(focus, key)
+    val actions = dispatcher.context.javaClass.getDeclaredMethod("getActions").apply { isAccessible = true }.invoke(dispatcher.context) as List<*>
+    for (action in actions.filterIsInstance<AnAction>()) {
+      // The other actions of the same keys, such as "Save All", come after the action of the editor.
+      val event = TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project))
+      action.update(event)
+      if (!event.presentation.isEnabled) return false
+      action.actionPerformed(event)
+      return true
+    }
+    return false
+  }
+
+  fun `test keys of the data editor`() {
+    val editor = editor(orders)
+    val table = editor.grid.table
+    val model = editor.grid.model
+    waitFor({ editor.pageText }) { editor.loadedRows == 3 && editor.grid.style != null }
+    // Nothing to submit or to delete.
+    assertFalse(press(table, DataShortcut.SUBMIT))
+    table.clearSelection()
+    assertFalse(press(table, DataShortcut.DELETE))
+
+    assertTrue(press(table, DataShortcut.ADD))
+    assertEquals(4, model.rowCount)
+    assertTrue(press(table, DataShortcut.REVERT))
+    assertEquals(3, model.rowCount)
+    table.changeSelection(2, 2, false, false)
+    assertTrue(press(table, DataShortcut.CLONE))
+    assertEquals(4, model.rowCount)
+
+    // The text in an open cell is a change. The delete keys then belong to the text field.
+    table.editCellAt(0, 2)
+    val field = table.editorComponent as JTextField
+    field.text = "typed"
+    assertFalse(press(field, DataShortcut.DELETE))
+    assertFalse(press(field, DataShortcut.CLONE))
+    assertTrue(press(field, DataShortcut.SUBMIT))
+    waitFor({ editor.pageText }) { count() == 4 && committedNote(1) == "typed" && editor.loadedRows == 4 && !model.hasChanges }
+
+    // Refresh asks before it loses a change.
+    config.kind.adapter().connect(config, null).use { it.execute("INSERT INTO orders VALUES (9, 1, 'other program')") }
+    table.editCellAt(0, 2)
+    (table.editorComponent as JTextField).text = "not saved"
+    var questions = 0
+    TestDialogManager.setTestDialog { questions++; Messages.NO }
+    assertTrue(press(table, DataShortcut.REFRESH))
+    assertEquals(1, questions)
+    assertEquals("not saved", model.getValueAt(0, 2))
+    assertTrue(press(table, DataShortcut.REVERT))
+    assertTrue(press(table, DataShortcut.REFRESH))
+    waitFor({ editor.pageText }) { editor.loadedRows == 5 }
+    assertEquals(1, questions)
+  }
+
+  fun `test keys of a console result`() {
+    val console = console()
+    console.append("SELECT id, note FROM orders")
+    waitFor({ console.statusText }) { console.resultModel.rowCount == 3 }
+    val table = console.resultGrid.table
+    config.kind.adapter().connect(config, null).use { it.execute("INSERT INTO orders VALUES (9, 1, 'x')") }
+    assertTrue(press(table, DataShortcut.REFRESH))
+    waitFor({ console.statusText }) { console.resultModel.rowCount == 4 }
+    // The statement does not run a second time when it changes data.
+    console.append("UPDATE orders SET note = 'y' WHERE id = 9")
+    waitFor({ console.statusText }) { committedNote(9) == "y" && console.resultModel.rowCount == 0 }
+    assertFalse(press(console.resultGrid.table, DataShortcut.REFRESH))
   }
 
   fun `test the foreign keys open the referenced and the referencing rows`() {

@@ -149,14 +149,15 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
 
   init {
     val actions = DefaultActionGroup(
-      action("data.editor.refresh", AllIcons.Actions.Refresh) { load() },
-      action("data.editor.add.row", AllIcons.General.Add, { model.canInsert }) { addRow() },
-      action("data.editor.delete.rows", AllIcons.General.Remove, { model.isEditable && table.selectedRowCount > 0 }) {
+      action("data.editor.refresh", AllIcons.Actions.Refresh) { refresh() }.withShortcut(DataShortcut.REFRESH, content),
+      action("data.editor.add.row", AllIcons.General.Add, { model.canInsert }) { addRow() }.withShortcut(DataShortcut.ADD, content),
+      action("data.editor.delete.rows", AllIcons.General.Remove, { model.isEditable && table.selectedRowCount > 0 && !table.isEditing }) {
         model.toggleDelete(table.selectedRows.map(table::convertRowIndexToModel).toIntArray())
-      },
-      action("action.revert", AllIcons.Actions.Rollback, { model.hasChanges }) { model.revert() },
-      action("action.submit", AllIcons.Actions.Commit, { model.hasChanges }) { submit() },
+      }.withShortcut(DataShortcut.DELETE, table),
+      action("action.revert", AllIcons.Actions.Rollback, { model.hasChanges }) { model.revert() }.withShortcut(DataShortcut.REVERT, content),
+      action("action.submit", AllIcons.Actions.Commit, { model.hasChanges || table.isEditing || viewer.hasChanges }) { if (viewer.saveChanges()) submit() }.withShortcut(DataShortcut.SUBMIT, content),
     )
+    table.filterShortcut { where }
     actions.addSeparator()
     grid.toolbarActions().forEach(actions::add)
     actions.add(object : com.intellij.openapi.actionSystem.ToggleAction(DataBundle.message("grid.detail"), null, AllIcons.Actions.SplitHorizontally),
@@ -300,6 +301,12 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
     }
   }
 
+  /** The user asks for the rows again. A text in an open cell is a change too. */
+  private fun refresh() {
+    table.finishEditing()
+    if (viewer.mayDiscard(file.node.name)) load()
+  }
+
   private fun showPage(size: Int) {
     val from = if (size == 0) 0 else offset + 1
     val to = offset + size
@@ -314,6 +321,7 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
   }
 
   private fun addRow() {
+    table.finishEditing()
     val row = table.convertRowIndexToView(model.addRow())
     // A filter of the grid can hide the new row.
     if (row < 0) return
@@ -323,7 +331,8 @@ class TableDataEditor(private val project: Project, private val file: TableDataF
   }
 
   internal fun submit() {
-    if (table.isEditing) table.cellEditor.stopCellEditing()
+    table.finishEditing()
+    if (!model.hasChanges) return
     val target = model.table?.editTarget ?: return
     if (!CellErrors.check(project, table, model)) return
     val edits = model.edits()

@@ -136,9 +136,9 @@ class RedisKeyEditor(private val project: Project, private val file: RedisKeyFil
   init {
     val writable = { !readOnly }
     val actions = DefaultActionGroup(
-      action("redis.editor.refresh", AllIcons.Actions.Refresh) { reload() },
-      action("redis.editor.add", AllIcons.General.Add, writable, visible = { info != null && !valueType }) { addItem() },
-      action("redis.editor.delete.items", AllIcons.General.Remove, { !readOnly && table.selectedRowCount > 0 }, visible = { info != null && !valueType }) { deleteItems() },
+      action("redis.editor.refresh", AllIcons.Actions.Refresh) { if (viewer.mayDiscard(file.key)) reload() }.withShortcut(DataShortcut.REFRESH, component),
+      action("redis.editor.add", AllIcons.General.Add, writable, visible = { info != null && !valueType }) { addItem() }.withShortcut(DataShortcut.ADD, component),
+      action("redis.editor.delete.items", AllIcons.General.Remove, { !readOnly && table.selectedRowCount > 0 && !table.isEditing }, visible = { info != null && !valueType }) { deleteItems() }.withShortcut(DataShortcut.DELETE, table),
       action("redis.key.rename", AllIcons.Actions.Edit, writable) { renameKey() },
       action("redis.key.ttl.action", AllIcons.Vcs.History, writable) { setTtl() },
       action("redis.editor.console", AllIcons.Debugger.Console) { openConsole() },
@@ -171,6 +171,8 @@ class RedisKeyEditor(private val project: Project, private val file: RedisKeyFil
     filter.addDocumentListener(object : DocumentAdapter() {
       override fun textChanged(e: DocumentEvent) = loadPage(append = false)
     })
+    component.onShortcut(DataShortcut.SUBMIT, { viewer.hasChanges }) { viewer.saveChanges() }
+    table.filterShortcut { filter.textEditor }
     reload()
   }
 
@@ -180,7 +182,8 @@ class RedisKeyEditor(private val project: Project, private val file: RedisKeyFil
       override fun getActionUpdateThread() = ActionUpdateThread.EDT
       override fun update(e: AnActionEvent) {
         e.presentation.isVisible = visible()
-        e.presentation.isEnabled = info != null && enabled()
+        // A shortcut also runs an action that is not visible.
+        e.presentation.isEnabled = info != null && visible() && enabled()
       }
       override fun actionPerformed(e: AnActionEvent) = run()
     }

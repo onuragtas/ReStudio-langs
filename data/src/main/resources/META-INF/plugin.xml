@@ -43,5 +43,59 @@
       <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
     </action>
+    <!-- The keys of the data editors. The actions are empty: each editor uses the keys inside its component (DataShortcut). -->
+    <action id="ReStudio.Data.Refresh" class="com.intellij.openapi.actionSystem.EmptyAction">
+      <keyboard-shortcut keymap="$default" first-keystroke="control F5"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta R" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta R" replace-all="true"/>
+    </action>
+    <action id="ReStudio.Data.Submit" class="com.intellij.openapi.actionSystem.EmptyAction">
+      <keyboard-shortcut keymap="$default" first-keystroke="control S"/>
+      <keyboard-shortcut keymap="$default" first-keystroke="control ENTER"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta S" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta ENTER"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta S" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta ENTER"/>
+    </action>
+    <action id="ReStudio.Data.Revert" class="com.intellij.openapi.actionSystem.EmptyAction">
+      <keyboard-shortcut keymap="$default" first-keystroke="control alt Z"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt Z" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt Z" replace-all="true"/>
+    </action>
+    <action id="ReStudio.Data.Add" class="com.intellij.openapi.actionSystem.EmptyAction">
+      <keyboard-shortcut keymap="$default" first-keystroke="alt INSERT"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta N" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta N" replace-all="true"/>
+    </action>
+    <action id="ReStudio.Data.Delete" class="com.intellij.openapi.actionSystem.EmptyAction">
+      <keyboard-shortcut keymap="$default" first-keystroke="control Y"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta BACK_SPACE" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta BACK_SPACE" replace-all="true"/>
+    </action>
+    <action id="ReStudio.Data.Clone" class="com.intellij.openapi.actionSystem.EmptyAction">
+      <keyboard-shortcut keymap="$default" first-keystroke="control D"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta D" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta D" replace-all="true"/>
+    </action>
+    <action id="ReStudio.Data.Filter" class="com.intellij.openapi.actionSystem.EmptyAction">
+      <keyboard-shortcut keymap="$default" first-keystroke="control F"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta F" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta F" replace-all="true"/>
+    </action>
+    <action id="ReStudio.Data.RunStatement" class="com.intellij.openapi.actionSystem.EmptyAction">
+      <keyboard-shortcut keymap="$default" first-keystroke="control ENTER"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta ENTER" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta ENTER" replace-all="true"/>
+    </action>
+    <action id="ReStudio.Data.RunScript" class="com.intellij.openapi.actionSystem.EmptyAction">
+      <keyboard-shortcut keymap="$default" first-keystroke="control shift ENTER"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta shift ENTER" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta shift ENTER" replace-all="true"/>
+    </action>
+    <action id="ReStudio.Data.GenerateQuery" class="com.intellij.openapi.actionSystem.EmptyAction">
+      <keyboard-shortcut keymap="$default" first-keystroke="control alt G"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt G" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt G" replace-all="true"/>
+    </action>
   </actions>
 </idea-plugin>

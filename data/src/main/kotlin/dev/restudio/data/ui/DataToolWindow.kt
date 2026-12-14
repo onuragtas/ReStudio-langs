@@ -148,7 +148,7 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
         if (e.keyCode == java.awt.event.KeyEvent.VK_ENTER && e.modifiersEx == 0) openSelected(preview = true)
       }
     })
-    val base = listOf(AddAction(), ImportAction(), EditAction(), RemoveAction(), RefreshAction(), ConsoleAction(), DisconnectAction())
+    val base = listOf(AddAction().withShortcut(DataShortcut.ADD, tree), ImportAction(), EditAction(), RemoveAction(), RefreshAction().withShortcut(DataShortcut.REFRESH, tree), ConsoleAction(), DisconnectAction())
     val filterGroup = DefaultActionGroup(DataBundle.message("tree.filter"), true).apply {
       templatePresentation.icon = AllIcons.General.Filter
       templatePresentation.description = DataBundle.message("tree.filter.description")
@@ -188,6 +188,7 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
   }
 
   private fun installTextFilter() {
+    tree.filterShortcut { filterField.textEditor }
     filterField.addDocumentListener(object : com.intellij.ui.DocumentAdapter() {
       // A paste over the selected text first removes the old text. The tree must not see this empty text: it would load
       // the whole tree and forget its open rows.

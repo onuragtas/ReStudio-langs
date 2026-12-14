@@ -5,7 +5,6 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.Separator
@@ -15,13 +14,15 @@ import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.ui.Messages
 import dev.restudio.data.DataBundle
 import dev.restudio.data.ui.DataConsoleEditor
+import dev.restudio.data.ui.DataShortcut
+import dev.restudio.data.ui.withShortcut
 import javax.swing.Icon
 
 /** The toolbar actions of a console, after its Run action. */
 object ConsoleActions {
   fun group(console: DataConsoleEditor, run: AnAction): DefaultActionGroup {
     val script = ConsoleAction(DataBundle.message("action.run.script"), AllIcons.Actions.RunAll) { console.runScript() }
-    script.registerCustomShortcutSet(CustomShortcutSet.fromString("meta shift ENTER", "control shift ENTER"), console.editor.contentComponent)
+    script.withShortcut(DataShortcut.RUN_SCRIPT, console.editor.contentComponent)
     val format = ConsoleAction(DataBundle.message("action.format"), AllIcons.Actions.ReformatCode, sqlOnly = console) { console.format() }
     // The console has no SQL language, so the IDE reformat does nothing. Its shortcut formats the SQL instead.
     ActionManager.getInstance().getAction(IdeActions.ACTION_EDITOR_REFORMAT)?.shortcutSet

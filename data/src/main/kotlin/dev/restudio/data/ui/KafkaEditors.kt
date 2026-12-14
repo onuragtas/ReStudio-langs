@@ -55,7 +55,7 @@ class KafkaTopicEditor(project: Project, file: SourceFile) : SourceEditor(projec
 
   init {
     val bar = toolbar("ReStudioKafkaTopic", listOf(
-      action("kafka.browse.read", AllIcons.Actions.Refresh) { read() },
+      action("kafka.browse.read", AllIcons.Actions.Refresh) { read() }.withShortcut(DataShortcut.REFRESH, content),
       action("kafka.produce.action", AllIcons.Actions.Upload) { produce() },
     ), messages.table)
     val options = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
@@ -171,7 +171,7 @@ class KafkaGroupEditor(project: Project, file: SourceFile) : SourceEditor(projec
 
   init {
     val bar = toolbar("ReStudioKafkaGroup", listOf(
-      action("data.editor.refresh", AllIcons.Actions.Refresh) { load() },
+      action("data.editor.refresh", AllIcons.Actions.Refresh) { load() }.withShortcut(DataShortcut.REFRESH, content),
       action("kafka.reset.action", AllIcons.Actions.Rollback) { reset() },
     ), lag.table)
     content.add(JPanel(BorderLayout()).apply {

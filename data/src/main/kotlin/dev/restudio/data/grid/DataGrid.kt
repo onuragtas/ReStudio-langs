@@ -6,7 +6,6 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.actionSystem.Separator
@@ -35,6 +34,8 @@ import dev.restudio.data.api.RowEdit
 import dev.restudio.data.api.SqlStyle
 import dev.restudio.data.model.DataConnections
 import dev.restudio.data.model.DataSessions
+import dev.restudio.data.ui.DataShortcut
+import dev.restudio.data.ui.withShortcut
 import dev.restudio.data.ui.ResultCellRenderer
 import dev.restudio.data.ui.ResultTableModel
 import dev.restudio.data.ui.TableDataFile
@@ -906,10 +907,10 @@ class DataGrid(
     manager.getAction(IdeActions.ACTION_UNDO)?.shortcutSet?.let { undoAction.registerCustomShortcutSet(it, table) }
     manager.getAction(IdeActions.ACTION_REDO)?.shortcutSet?.let { redoAction.registerCustomShortcutSet(it, table) }
     manager.getAction(IdeActions.ACTION_GOTO_DECLARATION)?.shortcutSet?.let { gotoAction.registerCustomShortcutSet(it, table) }
-    cloneAction.registerCustomShortcutSet(CustomShortcutSet.fromString("meta D", "control D"), table)
+    cloneAction.withShortcut(DataShortcut.CLONE, table)
   }
 
-  private val cloneAction = action("grid.clone", AllIcons.Actions.Copy, { model.canInsert && table.selectedRowCount > 0 }) { cloneRows() }
+  private val cloneAction = action("grid.clone", AllIcons.Actions.Copy, { model.canInsert && table.selectedRowCount > 0 && !table.isEditing }) { cloneRows() }
 
   /** The actions for the toolbar of the host. */
   fun toolbarActions(): List<AnAction> = toolbarActions(project, connectionId, { this }) { host.reload() }

@@ -87,13 +87,14 @@ class MongoCollectionEditor(project: Project, file: SourceFile) : SourceEditor(p
 
   init {
     val actions = mutableListOf(
-      action("data.editor.refresh", AllIcons.Actions.Refresh) { load() },
-      action("mongo.editor.insert", AllIcons.General.Add, { !readOnlyView }) { insertDocument() },
-      action("mongo.editor.delete", AllIcons.General.Remove, { !readOnlyView && selectedIds().isNotEmpty() }) { deleteDocuments() },
-      action("action.revert", AllIcons.Actions.Rollback, { model.hasChanges }) { model.revert() },
-      action("action.submit", AllIcons.Actions.Commit, { model.hasChanges }) { submit() },
+      action("data.editor.refresh", AllIcons.Actions.Refresh) { refresh() }.withShortcut(DataShortcut.REFRESH, content),
+      action("mongo.editor.insert", AllIcons.General.Add, { !readOnlyView }) { insertDocument() }.withShortcut(DataShortcut.ADD, content),
+      action("mongo.editor.delete", AllIcons.General.Remove, { !readOnlyView && selectedIds().isNotEmpty() && !table.isEditing }) { deleteDocuments() }.withShortcut(DataShortcut.DELETE, table),
+      action("action.revert", AllIcons.Actions.Rollback, { model.hasChanges }) { model.revert() }.withShortcut(DataShortcut.REVERT, content),
+      action("action.submit", AllIcons.Actions.Commit, { model.hasChanges || table.isEditing || viewer.hasChanges }) { save() }.withShortcut(DataShortcut.SUBMIT, content),
       Separator.getInstance(),
     )
+    table.filterShortcut { filter }
     actions += grid.toolbarActions()
     actions += Separator.getInstance()
     actions += action("mongo.builder.action", AllIcons.General.Filter) { openBuilder() }
@@ -189,6 +190,12 @@ class MongoCollectionEditor(project: Project, file: SourceFile) : SourceEditor(p
     }
   }
 
+  /** The user asks for the documents again. A text in an open cell is a change too. */
+  private fun refresh() {
+    table.finishEditing()
+    if (viewer.mayDiscard(node.name)) load()
+  }
+
   private fun page(direction: Int) {
     offset = (offset + direction * limit).coerceAtLeast(0)
     load()
@@ -244,9 +251,15 @@ class MongoCollectionEditor(project: Project, file: SourceFile) : SourceEditor(p
     }
   }
 
+  /** The value panel writes its document at once. Without a change there, the changes of the table go to the server. */
+  private fun save() {
+    if (viewer.hasChanges) viewer.saveChanges() else submit()
+  }
+
   /** Writes the cell changes, the new rows and the deleted rows of the table, like the data editor. */
   private fun submit() {
-    if (table.isEditing) table.cellEditor.stopCellEditing()
+    table.finishEditing()
+    if (!model.hasChanges) return
     if (!CellErrors.check(project, table, model)) return
     val target = model.table?.editTarget ?: return
     val edits = model.edits()

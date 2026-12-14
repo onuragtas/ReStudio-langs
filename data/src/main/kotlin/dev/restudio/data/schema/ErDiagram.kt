@@ -28,6 +28,8 @@ import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.restudio.data.DataBundle
+import dev.restudio.data.ui.withShortcut
+import dev.restudio.data.ui.DataShortcut
 import dev.restudio.data.model.DataSessions
 import dev.restudio.data.ui.ConnectionDecor
 import kotlinx.coroutines.Dispatchers
@@ -224,7 +226,7 @@ class ErDiagramEditor(private val project: Project, private val file: ErDiagramF
 
   init {
     val actions = DefaultActionGroup(
-      action("action.refresh", AllIcons.Actions.Refresh) { load() },
+      action("action.refresh", AllIcons.Actions.Refresh) { load() }.withShortcut(DataShortcut.REFRESH, panel),
       action("schema.diagram.export.png", AllIcons.ToolbarDecorator.Export) { export("png") },
       action("schema.diagram.export.svg", AllIcons.FileTypes.Image) { export("svg") },
       action("schema.diagram.export.dbml", AllIcons.FileTypes.Text) { export("dbml") },

@@ -3,7 +3,6 @@ package dev.restudio.data.ai
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
-import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
@@ -21,6 +20,8 @@ import dev.restudio.data.model.DataConnections
 import dev.restudio.data.model.DataPasswords
 import dev.restudio.data.model.DataSessions
 import dev.restudio.data.ui.DataConsoleEditor
+import dev.restudio.data.ui.DataShortcut
+import dev.restudio.data.ui.withShortcut
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,7 +39,7 @@ object AiActions {
   /** The AI group of the console toolbar. Its actions are hidden while the AI is off. */
   fun group(console: DataConsoleEditor): DefaultActionGroup {
     val generate = GenerateQuery(console)
-    generate.registerCustomShortcutSet(CustomShortcutSet.fromString("meta alt G", "control alt G"), console.editor.contentComponent)
+    generate.withShortcut(DataShortcut.GENERATE_QUERY, console.editor.contentComponent)
     return DefaultActionGroup(DataBundle.message("ai.group"), true).apply {
       templatePresentation.icon = AllIcons.Actions.Lightning
       add(generate)

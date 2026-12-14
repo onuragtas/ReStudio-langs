@@ -72,18 +72,24 @@ class ElasticIndexEditor(project: Project, file: SourceFile) : SourceEditor(proj
     tabs.addTab(DataBundle.message("elastic.editor.aliases"), aliasesPanel())
     tabs.addChangeListener { loadTab() }
     content.add(tabs, BorderLayout.CENTER)
+    // Refresh keeps the page. The Search button starts at the first page.
+    content.onShortcut(DataShortcut.REFRESH) {
+      table.finishEditing()
+      if (tabs.selectedIndex != 0 || viewer.mayDiscard(index)) loadTab()
+    }
     search()
   }
 
   private fun documentsPanel(): JComponent {
     val actions = mutableListOf(
       action("elastic.editor.search", AllIcons.Actions.Find) { from = 0; search() },
-      action("elastic.editor.add", AllIcons.General.Add) { addDocument() },
-      action("elastic.editor.delete", AllIcons.General.Remove, { selectedIds().isNotEmpty() }) { deleteDocuments() },
-      action("action.revert", AllIcons.Actions.Rollback, { model.hasChanges }) { model.revert() },
-      action("action.submit", AllIcons.Actions.Commit, { model.hasChanges }) { submit() },
+      action("elastic.editor.add", AllIcons.General.Add) { addDocument() }.withShortcut(DataShortcut.ADD, table),
+      action("elastic.editor.delete", AllIcons.General.Remove, { selectedIds().isNotEmpty() && !table.isEditing }) { deleteDocuments() }.withShortcut(DataShortcut.DELETE, table),
+      action("action.revert", AllIcons.Actions.Rollback, { model.hasChanges }) { model.revert() }.withShortcut(DataShortcut.REVERT, content),
+      action("action.submit", AllIcons.Actions.Commit, { model.hasChanges || table.isEditing || viewer.hasChanges }) { save() }.withShortcut(DataShortcut.SUBMIT, content),
       Separator.getInstance(),
     )
+    table.filterShortcut { query }
     actions += grid.toolbarActions()
     val order = listOf(JBLabel(DataBundle.message("elastic.editor.sort")), sort)
     val firstRow = WrapRow(toolbar("ReStudioElasticIndex", actions, table),
@@ -118,7 +124,7 @@ class ElasticIndexEditor(project: Project, file: SourceFile) : SourceEditor(proj
 
   private fun textPanel(view: TextView, key: String, change: () -> Unit) = JPanel(BorderLayout()).apply {
     add(toolbar("ReStudioElasticIndexText", listOf(
-      action("data.editor.refresh", AllIcons.Actions.Refresh) { loadTab() },
+      action("data.editor.refresh", AllIcons.Actions.Refresh) { loadTab() }.withShortcut(DataShortcut.REFRESH, view),
       action(key, AllIcons.Actions.Edit, run = change),
     ), view), BorderLayout.NORTH)
     add(view, BorderLayout.CENTER)
@@ -126,8 +132,8 @@ class ElasticIndexEditor(project: Project, file: SourceFile) : SourceEditor(proj
 
   private fun aliasesPanel() = JPanel(BorderLayout()).apply {
     add(toolbar("ReStudioElasticAliases", listOf(
-      action("data.editor.refresh", AllIcons.Actions.Refresh) { loadTab() },
-      action("elastic.alias.add", AllIcons.General.Add) { addAlias() },
+      action("data.editor.refresh", AllIcons.Actions.Refresh) { loadTab() }.withShortcut(DataShortcut.REFRESH, aliases.table),
+      action("elastic.alias.add", AllIcons.General.Add) { addAlias() }.withShortcut(DataShortcut.ADD, aliases.table),
       action("elastic.alias.remove", AllIcons.General.Remove, { aliases.table.selectedRowCount > 0 }) { removeAlias() },
     ), aliases.table), BorderLayout.NORTH)
     add(JBScrollPane(aliases.table), BorderLayout.CENTER)
@@ -218,8 +224,14 @@ class ElasticIndexEditor(project: Project, file: SourceFile) : SourceEditor(proj
     background({ ElasticIndexData(it, index).delete(list) }) { search() }
   }
 
+  /** The value panel writes its document at once. Without a change there, the changes of the table go to the server. */
+  private fun save() {
+    if (viewer.hasChanges) viewer.saveChanges() else submit()
+  }
+
   private fun submit() {
-    if (table.isEditing) table.cellEditor.stopCellEditing()
+    table.finishEditing()
+    if (!model.hasChanges) return
     if (!CellErrors.check(project, table, model)) return
     val target = model.table?.editTarget ?: return
     val edits = model.edits()
