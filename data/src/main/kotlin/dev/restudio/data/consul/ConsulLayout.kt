@@ -1,6 +1,12 @@
 package dev.restudio.data.consul
 
 import dev.restudio.data.discover.EnvironmentWords
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 
 /**
  * The place of a configuration file in Consul, usually `team/project/environment/path/to/file`. The part after the
@@ -51,6 +57,30 @@ object ConsulLayout {
     val best = votes.filterValues { it == most }.keys
     return if (base in best) base else best.singleOrNull() ?: base
   }
+
+  /** The files below [base] with the names of [paths]. The search skips the hidden folders and [BUILD_FOLDERS], and it has a limit for a very large project. */
+  fun findFiles(base: Path, paths: Collection<String>): List<String> {
+    val names = paths.mapTo(HashSet()) { it.substringAfterLast('/') }
+    val found = mutableListOf<String>()
+    var visited = 0
+    Files.walkFileTree(base, object : SimpleFileVisitor<Path>() {
+      override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
+        val name = dir.fileName?.toString().orEmpty()
+        return if (dir != base && (name.startsWith(".") || name in BUILD_FOLDERS)) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+      }
+
+      override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+        if (file.fileName.toString() in names) found += file.toString().replace('\\', '/')
+        return if (++visited < MAX_FILES) FileVisitResult.CONTINUE else FileVisitResult.TERMINATE
+      }
+
+      override fun visitFileFailed(file: Path, error: IOException): FileVisitResult = FileVisitResult.CONTINUE
+      override fun postVisitDirectory(dir: Path, error: IOException?): FileVisitResult = FileVisitResult.CONTINUE
+    })
+    return found
+  }
+
+  private const val MAX_FILES = 200_000
 
   /** These folders can have copies of the configuration files. */
   private val BUILD_FOLDERS = setOf("bin", "obj", "build", "dist", "out", "target", "node_modules", "vendor")

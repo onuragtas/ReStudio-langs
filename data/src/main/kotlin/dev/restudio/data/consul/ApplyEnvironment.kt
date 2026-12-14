@@ -12,7 +12,6 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
-import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.command.UndoConfirmationPolicy
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
@@ -30,8 +29,6 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.wm.StatusBar
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
-import com.intellij.psi.search.FilenameIndex
-import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.ui.BooleanTableCellRenderer
 import com.intellij.ui.ComboboxSpeedSearch
 import com.intellij.ui.DocumentAdapter
@@ -193,6 +190,9 @@ class ApplyEnvironmentDialog(
   private val model = FilesModel()
   private val table = JBTable(model)
 
+  /** The first load starts before the dialog is on the screen, so the dialog has no modality state of its own yet. */
+  private val modality = ModalityState.any().asContextElement()
+
   /** The content of the environment in the box, by the path in the project. */
   private var content: Map<String, ByteArray>? = null
   private var job: Job? = null
@@ -279,8 +279,11 @@ class ApplyEnvironmentDialog(
         val values = sessions.use(environment.connectionId) { it.consul()!!.values(prefix) }
         values.mapNotNull { (key, value) -> ConsulLayout.parse(key)?.let { it.path to value } }.toMap()
       }
-      val folder = result.getOrNull()?.takeIf { !folderIsSet }?.let { findFolder(it.keys) }
-      withContext(Dispatchers.EDT + ModalityState.stateForComponent(table).asContextElement()) {
+      val folder = result.getOrNull()?.takeIf { !folderIsSet }?.let { files ->
+        // The search does not use the index: the IDE cannot always finish its index while a modal dialog is open.
+        withContext(Dispatchers.IO) { ConsulLayout.targetFolder(base, files.keys, ConsulLayout.findFiles(Path.of(base), files.keys)) }
+      }
+      withContext(Dispatchers.EDT + modality) {
         if (isDisposed || environmentBox.selectedItem != environment) return@withContext
         table.setPaintBusy(false)
         result.onFailure { if (it !is kotlinx.coroutines.CancellationException) setErrorText(it.message ?: it.javaClass.simpleName) }
@@ -298,14 +301,6 @@ class ApplyEnvironmentDialog(
     }
   }
 
-  private suspend fun findFolder(paths: Set<String>): String {
-    val names = paths.map { it.substringAfterLast('/') }.toSet()
-    val existing = smartReadAction(project) {
-      names.flatMap { FilenameIndex.getVirtualFilesByName(it, GlobalSearchScope.projectScope(project)) }.map { it.path }
-    }
-    return ConsulLayout.targetFolder(base, paths, existing)
-  }
-
   private fun folder(): Path? = runCatching { Path.of(folderField.text.trim()) }.getOrNull()?.takeIf { it.isAbsolute }
 
   private fun showFiles() {
@@ -319,7 +314,7 @@ class ApplyEnvironmentDialog(
     if (folder == null || changed.isEmpty()) return
     gitJob = DataSessions.getInstance(project).scope.launch(Dispatchers.IO) {
       val open = GitIgnore.notIgnored(folder, changed)
-      withContext(Dispatchers.EDT + ModalityState.stateForComponent(table).asContextElement()) {
+      withContext(Dispatchers.EDT + modality) {
         if (!isDisposed && model.files === files) showWarning(open)
       }
     }

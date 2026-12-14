@@ -61,6 +61,15 @@ class ConsulTest : HeavyPlatformTestCase() {
     assertEquals("/p", ConsulLayout.targetFolder("/p", listOf("new.json"), emptyList()))
   }
 
+  fun `test the search for the files skips the build folders`() {
+    val base = Files.createDirectories(tempDir.newPath("search"))
+    for (folder in listOf("src/Api", "src/Api/bin/Debug", "node_modules/x", ".cache")) {
+      Files.createDirectories(base.resolve(folder)).resolve("appsettings.json").writeText("{}")
+    }
+    base.resolve("src/Api/other.json").writeText("{}")
+    assertEquals(listOf("$base/src/Api/appsettings.json"), ConsulLayout.findFiles(base, listOf("config/appsettings.json")))
+  }
+
   fun `test the session reads the tree and the values with the token`() {
     val value = Base64.getEncoder().encodeToString("""{"a": "ş"}""".toByteArray())
     val requests = mutableListOf<String>()
