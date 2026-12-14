@@ -3,12 +3,15 @@ package dev.restudio.data
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.restudio.data.api.DataSession
 import dev.restudio.data.api.NodeKind
+import dev.restudio.data.jdbc.JdbcDialect
 import dev.restudio.data.jdbc.JdbcSession
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataKind
+import dev.restudio.data.schema.DdlGenerator
 import dev.restudio.data.schema.SchemaDdl
 import dev.restudio.data.schema.SchemaObjects
 import dev.restudio.data.schema.jdbc
+import dev.restudio.data.ui.TreeBulk
 
 /**
  * The schema tools against real PostgreSQL and MySQL servers in Docker. It runs only with `-Prestudio.data.docker=true`.
@@ -23,8 +26,21 @@ class DockerSchemaTest : BasePlatformTestCase() {
         session.execute("CREATE SCHEMA other")
         SchemaScenario.check(session, mapOf(JdbcSession.SCHEMA to "public"), mapOf(JdbcSession.SCHEMA to "other"), "integer", "varchar")
         objects(session)
+        linkedTables(session)
       }
     }
+  }
+
+  /** The bulk drop and truncate of tables with foreign keys, in the order that PostgreSQL refuses. */
+  private fun linkedTables(session: DataSession) {
+    session.execute("CREATE TABLE bulk_a (id int PRIMARY KEY)")
+    session.execute("CREATE TABLE bulk_b (id int REFERENCES bulk_a (id))")
+    session.execute("INSERT INTO bulk_a VALUES (1)")
+    session.execute("INSERT INTO bulk_b VALUES (1)")
+    DdlGenerator(JdbcDialect.POSTGRESQL).truncate(listOf("public" to "bulk_a", "public" to "bulk_b")).forEach(session::execute)
+    assertEquals("0", SchemaObjects.rows(session.jdbc()!!, "SELECT count(*)::text FROM bulk_a").single().single())
+    val result = TreeBulk.run(listOf("DROP TABLE public.bulk_a", "DROP TABLE public.bulk_b")) { session.execute(it) }
+    assertEquals(2, result.done)
   }
 
   fun `test MySQL schema tools`() {

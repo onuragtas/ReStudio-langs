@@ -176,6 +176,7 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
     popup.addAll(SourceActions.create(this))
     popup.addSeparator()
     popup.add(RefreshIndexAction())
+    installDeleteKey(popup)
     PopupHandler.installPopupMenu(tree, popup, "ReStudioDataPopup")
     installDragAndDrop()
     installTextFilter()
@@ -185,6 +186,15 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
     })
     DataConnections.getInstance().addListener({ if (textFilter.isEmpty()) reloadConnections() else applyTextFilter(textFilter) }, this)
     reloadConnections()
+  }
+
+  /** The delete key of the data editors and the delete key of the IDE remove the selected rows. */
+  private fun installDeleteKey(popup: DefaultActionGroup) {
+    val manager = com.intellij.openapi.actionSystem.ActionManager.getInstance()
+    val actions = popup.getChildren(manager).filter { it.templatePresentation.text in DELETE_TEXTS }
+    val keys = listOf(DataShortcut.DELETE.actionId, com.intellij.openapi.actionSystem.IdeActions.ACTION_DELETE)
+      .mapNotNull { manager.getAction(it)?.shortcutSet }.toTypedArray()
+    DeleteRowsAction(tree, actions).registerCustomShortcutSet(com.intellij.openapi.actionSystem.CompositeShortcutSet(*keys), tree)
   }
 
   private fun installTextFilter() {
@@ -496,6 +506,35 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
     connectionRow(connectionId)?.let(::refresh)
   }
 
+  /** The selected rows, without the rows below another selected row. */
+  internal fun selectedRows(): List<DefaultMutableTreeNode> = TreeBulk.topRows(tree)
+
+  /** The selected connections, or an empty list when another kind of row is selected too. */
+  private fun selectedConnectionRows(): List<ConnectionConfig> {
+    val items = selectedRows().map { (it.userObject as? ConnectionItem)?.config }
+    return items.filterNotNull().takeIf { it.size == items.size }.orEmpty()
+  }
+
+  /** The connections of all the selected rows. */
+  private fun connectionsOfSelection(): List<ConnectionConfig> =
+    selectedRows().mapNotNull { (connectionNode(it).userObject as? ConnectionItem)?.config }.distinctBy { it.id }
+
+  /**
+   * The connection and the rows of the selection, when they are all below one connection and [accepts] takes each node.
+   * An action on objects then never works on two databases at a time.
+   */
+  internal fun selectedObjects(accepts: (ConnectionConfig, DataNode) -> Boolean): Pair<ConnectionConfig, List<DefaultMutableTreeNode>>? {
+    val rows = selectedRows()
+    val config = connectionsOfSelection().singleOrNull() ?: return null
+    return (config to rows).takeIf { rows.all { row -> (row.userObject as? NodeItem)?.node?.let { accepts(config, it) } == true } }
+  }
+
+  /** Reads the rows around [rows] again after a delete. The open rows stay open. */
+  internal fun refreshAround(rows: List<DefaultMutableTreeNode>) {
+    val parents = rows.mapNotNull { it.parent as? DefaultMutableTreeNode }.distinct()
+    parents.filter { row -> parents.none { it !== row && row.isNodeAncestor(it) } }.forEach(::refresh)
+  }
+
   /** The selected connection, the selected node below it (null for the connection row) and the selected row. */
   internal fun selection(): Triple<ConnectionConfig, DataNode?, DefaultMutableTreeNode>? {
     val row = selectedNode() ?: return null
@@ -616,7 +655,7 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
 
   private inner class EditAction : Action(DataBundle.message("action.edit"), AllIcons.Actions.Edit) {
     override fun update(e: AnActionEvent) {
-      e.presentation.isEnabled = selectedConnection() != null
+      e.presentation.isEnabled = connectionsOfSelection().size == 1
     }
 
     override fun actionPerformed(e: AnActionEvent) {
@@ -639,18 +678,18 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
 
   private inner class RemoveAction : Action(DataBundle.message("action.remove"), AllIcons.General.Remove) {
     override fun update(e: AnActionEvent) {
-      e.presentation.isEnabled = selectedNode()?.userObject is ConnectionItem
+      e.presentation.isEnabled = selectedConnectionRows().isNotEmpty()
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-      val config = (selectedNode()?.userObject as? ConnectionItem)?.config ?: return
-      val answer = Messages.showYesNoDialog(project, DataBundle.message("action.remove.confirm", config.name),
-                                            DataBundle.message("action.remove"), null)
-      if (answer != Messages.YES) return
+      val configs = selectedConnectionRows().ifEmpty { return }
+      val question = configs.singleOrNull()?.let { DataBundle.message("action.remove.confirm", it.name) }
+                     ?: DataBundle.message("action.remove.confirm.many", configs.size, TreeBulk.list(configs.map { it.name }))
+      if (Messages.showYesNoDialog(project, question, DataBundle.message("action.remove"), null) != Messages.YES) return
       val sessions = DataSessions.getInstance(project)
       sessions.scope.launch {
-        sessions.disconnect(config.id)
-        withContext(Dispatchers.EDT) { DataConnections.getInstance().remove(config.id) }
+        configs.forEach { sessions.disconnect(it.id) }
+        withContext(Dispatchers.EDT) { configs.forEach { DataConnections.getInstance().remove(it.id) } }
       }
     }
   }
@@ -688,11 +727,13 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
 
   private inner class RefreshAction : Action(DataBundle.message("action.refresh"), AllIcons.Actions.Refresh) {
     override fun update(e: AnActionEvent) {
-      e.presentation.isEnabled = selectedNode()?.userObject.let { it is ConnectionItem || it is NodeItem }
+      e.presentation.isEnabled = refreshable().isNotEmpty()
     }
 
+    private fun refreshable() = selectedRows().filter { it.userObject is ConnectionItem || it.userObject is NodeItem }
+
     override fun actionPerformed(e: AnActionEvent) {
-      selectedNode()?.let(::refresh)
+      refreshable().forEach(::refresh)
     }
   }
 
@@ -747,13 +788,16 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
 
   private inner class DisconnectAction : Action(DataBundle.message("action.disconnect"), AllIcons.Actions.Suspend) {
     override fun update(e: AnActionEvent) {
-      e.presentation.isEnabled = selectedConnection()?.let { DataSessions.getInstance(project).isConnected(it.id) } == true
+      e.presentation.isEnabled = connected().isNotEmpty()
     }
 
+    private fun connected() = connectionsOfSelection().filter { DataSessions.getInstance(project).isConnected(it.id) }
+
     override fun actionPerformed(e: AnActionEvent) {
-      val config = selectedConnection() ?: return
-      // A pending transaction ends first with the choice of the user.
-      dev.restudio.data.grid.TransactionActions.resolveBeforeDisconnect(project, config.id) { disconnect(config) }
+      for (config in connected()) {
+        // A pending transaction ends first with the choice of the user.
+        dev.restudio.data.grid.TransactionActions.resolveBeforeDisconnect(project, config.id) { disconnect(config) }
+      }
     }
 
     private fun disconnect(config: ConnectionConfig) {
@@ -826,8 +870,8 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
       override fun getSourceActions(c: JComponent) = MOVE
 
       override fun createTransferable(c: JComponent): Transferable? {
-        val config = (selectedNode()?.userObject as? ConnectionItem)?.config ?: return null
-        return StringSelection(DRAG_PREFIX + config.id)
+        val configs = selectedConnectionRows().ifEmpty { return null }
+        return StringSelection(DRAG_PREFIX + configs.joinToString("\n") { it.id })
       }
 
       override fun canImport(support: TransferSupport): Boolean =
@@ -837,7 +881,8 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
         if (!canImport(support)) return false
         val text = runCatching { support.transferable.getTransferData(DataFlavor.stringFlavor) as String }.getOrNull() ?: return false
         if (!text.startsWith(DRAG_PREFIX)) return false
-        moveToGroup(text.removePrefix(DRAG_PREFIX), dropGroup(support) ?: return false)
+        val group = dropGroup(support) ?: return false
+        text.removePrefix(DRAG_PREFIX).lines().forEach { moveToGroup(it, group) }
         return true
       }
 
@@ -855,15 +900,17 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
 
   private inner class MoveToGroupAction : Action(DataBundle.message("action.move.group"), AllIcons.Nodes.Folder) {
     override fun update(e: AnActionEvent) {
-      e.presentation.isEnabled = selectedNode()?.userObject is ConnectionItem
+      e.presentation.isEnabled = selectedConnectionRows().isNotEmpty()
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-      val config = (selectedNode()?.userObject as? ConnectionItem)?.config ?: return
+      val configs = selectedConnectionRows().ifEmpty { return }
+      val prompt = configs.singleOrNull()?.let { DataBundle.message("action.move.group.prompt", it.name) }
+                   ?: DataBundle.message("action.move.group.prompt.many", configs.size)
       val groups = (listOf("") + DataConnections.getInstance().all.map { it.group.trim() }.filter { it.isNotEmpty() }.distinct().sorted()).toTypedArray()
-      val group = Messages.showEditableChooseDialog(DataBundle.message("action.move.group.prompt", config.name), DataBundle.message("action.move.group.title"),
-                                                    null, groups, config.group, null) ?: return
-      moveToGroup(config.id, group)
+      val group = Messages.showEditableChooseDialog(prompt, DataBundle.message("action.move.group.title"),
+                                                    null, groups, configs.first().group, null) ?: return
+      configs.forEach { moveToGroup(it.id, group) }
     }
   }
 
@@ -905,7 +952,33 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
   }
 
   private fun selectedRedisKey(): DataNode? =
-    (selectedRedis()?.second?.userObject as? NodeItem)?.node?.takeIf { it.kind == NodeKind.KEY }
+    (selectedRedis()?.second?.userObject as? NodeItem)?.node?.takeIf { it.kind == NodeKind.KEY && tree.selectionCount == 1 }
+
+  /** The selected rows of one Redis connection, when they are all of [kinds]. */
+  private fun selectedRedisRows(vararg kinds: NodeKind): Pair<ConnectionConfig, List<DefaultMutableTreeNode>>? =
+    selectedObjects { config, node -> config.kind == DataKind.REDIS && node.kind in kinds }
+
+  /** Runs [command] on [keys], each in its database, then refreshes the rows around [rows]. The caller asked the user already. */
+  private fun runOnKeys(config: ConnectionConfig, rows: List<DefaultMutableTreeNode>, keys: List<Pair<Int?, String>>, confirmed: Boolean,
+                        command: (String) -> String) {
+    if (!ConnectionDecor.allowWrite(project, config.id, confirmed)) return
+    val sessions = DataSessions.getInstance(project)
+    sessions.scope.launch {
+      val result = runCatching {
+        sessions.use(config.id) { session ->
+          for ((db, inDb) in keys.groupBy({ it.first }, { it.second })) {
+            val target = session.inDatabase(db)
+            inDb.forEach { target.execute(command(it)) }
+          }
+        }
+      }
+      withContext(Dispatchers.EDT) {
+        result.onFailure { e -> Messages.showErrorDialog(project, e.message ?: e.javaClass.simpleName, DataBundle.message("redis.key.error.title")) }
+        // The rows above show the key counts, so the connection loads again. The open rows stay open.
+        rows.firstOrNull()?.let { refresh(connectionNode(it)) }
+      }
+    }
+  }
 
   /** The Redis database of [node], or null for the database of the connection. */
   private fun redisDb(node: DefaultMutableTreeNode): Int? = (node.userObject as? NodeItem)?.node?.path?.get(RedisSession.DB)?.toIntOrNull()
@@ -995,50 +1068,54 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
 
   private inner class RedisTtlAction : Action(DataBundle.message("redis.key.ttl.action"), AllIcons.Vcs.History) {
     override fun update(e: AnActionEvent) {
-      e.presentation.isVisible = selectedRedisKey() != null
+      e.presentation.isVisible = selectedRedisRows(NodeKind.KEY) != null
       e.presentation.isEnabled = redisWritable()
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-      val (config, node) = selectedRedis() ?: return
-      val key = selectedRedisKey()?.path?.get(RedisSession.KEY) ?: return
-      val text = Messages.showInputDialog(project, DataBundle.message("redis.key.ttl.prompt", key), DataBundle.message("redis.key.ttl.title"), null, "", null)
+      val (config, rows) = selectedRedisRows(NodeKind.KEY) ?: return
+      val keys = rows.mapNotNull { row -> (row.userObject as? NodeItem)?.node?.path?.get(RedisSession.KEY)?.let { redisDb(row) to it } }
+      val prompt = keys.singleOrNull()?.let { DataBundle.message("redis.key.ttl.prompt", it.second) } ?: DataBundle.message("redis.key.ttl.prompt.many", keys.size)
+      val text = Messages.showInputDialog(project, prompt, DataBundle.message("redis.key.ttl.title"), null, "", null)
         ?.trim() ?: return
       val ttl = if (text.isEmpty()) null else text.toLongOrNull()?.takeIf { it > 0 }
       if (text.isNotEmpty() && ttl == null) {
         Messages.showErrorDialog(project, DataBundle.message("redis.key.error.ttl"), DataBundle.message("redis.key.error.title"))
         return
       }
-      runRedis(config, groupOf(node), redisDb(node)) { listOf(RedisKeyCommands.ttl(key, ttl)) }
+      runOnKeys(config, rows, keys, confirmed = false) { RedisKeyCommands.ttl(it, ttl) }
     }
   }
 
   private inner class DeleteRedisKeysAction : Action(DataBundle.message("redis.key.delete"), AllIcons.General.Remove) {
     override fun update(e: AnActionEvent) {
-      val node = (selectedRedis()?.second?.userObject as? NodeItem)?.node
-      e.presentation.isVisible = node != null && (node.kind == NodeKind.KEY || node.kind == NodeKind.FOLDER)
+      e.presentation.isVisible = selectedRedisRows(NodeKind.KEY, NodeKind.FOLDER) != null
       e.presentation.isEnabled = redisWritable()
     }
 
     override fun actionPerformed(e: AnActionEvent) {
-      val (config, node) = selectedRedis() ?: return
-      val item = (node.userObject as? NodeItem)?.node ?: return
+      val (config, rows) = selectedRedisRows(NodeKind.KEY, NodeKind.FOLDER) ?: return
+      val items = rows.mapNotNull { row -> (row.userObject as? NodeItem)?.node?.let { redisDb(row) to it } }
       val sessions = DataSessions.getInstance(project)
       sessions.scope.launch {
         // A group deletes all the keys below it. The tree reads them with SCAN, so a group has at most SCAN_LIMIT keys at a time.
-        val db = redisDb(node)
-        val keys = runCatching { sessions.use(config.id) { session -> keysBelow(session, item) } }
+        val keys = runCatching {
+          sessions.use(config.id) { session -> items.flatMap { (db, item) -> keysBelow(session, item).map { db to it } }.distinct() }
+        }
         withContext(Dispatchers.EDT) {
           val list = keys.getOrElse { e ->
             Messages.showErrorDialog(project, e.message ?: e.javaClass.simpleName, DataBundle.message("redis.key.error.title"))
             return@withContext
           }
           if (list.isEmpty()) return@withContext
-          val question = if (item.kind == NodeKind.KEY) DataBundle.message("redis.key.delete.one", list.single())
-                         else DataBundle.message("redis.key.delete.group", list.size, item.path[RedisSession.PREFIX].orEmpty())
+          val item = items.singleOrNull()?.second
+          val question = when (item?.kind) {
+            null -> DataBundle.message("redis.key.delete.many", list.size, TreeBulk.list(list.map { it.second }))
+            NodeKind.KEY -> DataBundle.message("redis.key.delete.one", list.single().second)
+            else -> DataBundle.message("redis.key.delete.group", list.size, item.path[RedisSession.PREFIX].orEmpty())
+          }
           if (Messages.showYesNoDialog(project, question, DataBundle.message("redis.key.delete.title"), Messages.getWarningIcon()) != Messages.YES) return@withContext
-          val parent = if (item.kind == NodeKind.KEY) groupOf(node) else node.parent as DefaultMutableTreeNode
-          runRedis(config, parent, db, confirmed = true) { list.map(RedisKeyCommands::delete) }
+          runOnKeys(config, rows, list, confirmed = true, RedisKeyCommands::delete)
         }
       }
     }
@@ -1063,6 +1140,8 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
 
 private const val HIDDEN_KEY = "restudio.data.tree.hidden"
 private const val PATTERNS_KEY = "restudio.data.tree.redis.patterns"
+/** The actions that delete the selected rows. The delete key runs the one that fits. */
+private val DELETE_TEXTS = listOf("action.remove", "schema.drop", "redis.key.delete", "elastic.index.delete").map { DataBundle.message(it) }
 private const val DRAG_PREFIX = "restudio-data-connection:"
 
 /** The kinds whose tables open in the data editor ([TableDataEditor]). */

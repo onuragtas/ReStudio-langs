@@ -21,6 +21,7 @@ import dev.restudio.data.model.DataSessions
 import dev.restudio.data.ui.ConnectionDecor
 import dev.restudio.data.ui.DataConsoleEditor
 import dev.restudio.data.ui.DataExplorer
+import dev.restudio.data.ui.TreeBulk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -78,12 +79,14 @@ object SchemaActions {
     text: String,
     icon: Icon?,
     private val writes: Boolean = false,
+    /** True for an action that works on all the selected rows. The other actions show only for one row. */
+    private val bulk: Boolean = false,
   ) : DumbAwareAction(text, null, icon) {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
       val context = context(explorer)
-      e.presentation.isVisible = context != null && visible(context)
+      e.presentation.isVisible = context != null && (bulk || explorer.tree.selectionCount == 1) && visible(context)
       e.presentation.isEnabled = e.presentation.isVisible && !(writes && context!!.config.readOnly)
     }
 
@@ -160,36 +163,46 @@ object SchemaActions {
     }
   }
 
-  private class TruncateAction(explorer: DataExplorer) : SchemaAction(explorer, DataBundle.message("schema.table.truncate"), AllIcons.Actions.GC, writes = true) {
-    override fun visible(context: Context) = context.node?.kind == NodeKind.TABLE
+  private class TruncateAction(explorer: DataExplorer) : SchemaAction(explorer, DataBundle.message("schema.table.truncate"), AllIcons.Actions.GC, writes = true, bulk = true) {
+    override fun visible(context: Context) = explorer.selectedObjects { _, node -> node.kind == NodeKind.TABLE } != null
 
     override fun perform(context: Context) {
-      val node = context.node ?: return
-      background(context, DataBundle.message("schema.table.truncate"), { SchemaReader(it.requireJdbc()).qualifier(node.path) }) { schema ->
-        val sql = DdlGenerator(context.dialect).truncate(schema, node.path.getValue(JdbcSession.TABLE))
-        if (confirm(context, DataBundle.message("schema.truncate.confirm", node.name, sql), DataBundle.message("schema.table.truncate"))) {
-          run(context, listOf(sql), null, confirmed = true)
-        }
+      val nodes = nodes(explorer.selectedObjects { _, node -> node.kind == NodeKind.TABLE }?.second ?: return)
+      background(context, DataBundle.message("schema.table.truncate"), { session ->
+        val reader = SchemaReader(session.requireJdbc())
+        DdlGenerator(context.dialect).truncate(nodes.map { reader.qualifier(it.path) to it.path.getValue(JdbcSession.TABLE) })
+      }) { statements ->
+        val sql = TreeBulk.list(statements)
+        val question = nodes.singleOrNull()?.let { DataBundle.message("schema.truncate.confirm", it.name, sql) }
+                       ?: DataBundle.message("schema.truncate.confirm.many", nodes.size, TreeBulk.list(nodes.map { it.name }))
+        if (confirm(context, question, DataBundle.message("schema.table.truncate"))) runEach(context, statements, emptyList())
       }
     }
   }
 
-  private class DropAction(explorer: DataExplorer) : SchemaAction(explorer, DataBundle.message("schema.drop"), AllIcons.General.Remove, writes = true) {
-    override fun visible(context: Context): Boolean {
-      val node = context.node ?: return false
-      return node.kind == NodeKind.TABLE || node.kind == NodeKind.VIEW || node.kind == NodeKind.OTHER && node.path.containsKey(SchemaObjects.OBJECT_TYPE)
-    }
+  private class DropAction(explorer: DataExplorer) : SchemaAction(explorer, DataBundle.message("schema.drop"), AllIcons.General.Remove, writes = true, bulk = true) {
+    private fun accepts(node: DataNode): Boolean =
+      node.kind == NodeKind.TABLE || node.kind == NodeKind.VIEW || node.kind == NodeKind.OTHER && node.path.containsKey(SchemaObjects.OBJECT_TYPE)
+
+    override fun visible(context: Context): Boolean = explorer.selectedObjects { _, node -> accepts(node) } != null
 
     override fun perform(context: Context) {
-      val node = context.node ?: return
-      background(context, DataBundle.message("schema.drop"), { SchemaDdl(it.requireJdbc()).dropSql(node) }) { sql ->
-        if (sql == null) {
-          Messages.showInfoMessage(context.project, DataBundle.message("schema.drop.none", node.name), DataBundle.message("schema.drop"))
+      val rows = explorer.selectedObjects { _, node -> accepts(node) }?.second ?: return
+      val nodes = nodes(rows)
+      background(context, DataBundle.message("schema.drop"), { session ->
+        val ddl = SchemaDdl(session.requireJdbc())
+        nodes.map { it to ddl.dropSql(it) }
+      }) { found ->
+        val fixed = found.filter { it.second == null }.map { it.first.name }
+        if (fixed.isNotEmpty()) {
+          Messages.showInfoMessage(context.project, DataBundle.message("schema.drop.none", TreeBulk.list(fixed)), DataBundle.message("schema.drop"))
           return@background
         }
-        if (confirm(context, DataBundle.message("schema.drop.confirm", node.name, sql), DataBundle.message("schema.drop"))) {
-          run(context, listOf(sql), context.row.parent as? DefaultMutableTreeNode, confirmed = true)
-        }
+        // The tables go last, because the other objects can be parts of them.
+        val statements = found.sortedBy { (node, _) -> listOf(NodeKind.OTHER, NodeKind.VIEW, NodeKind.TABLE).indexOf(node.kind) }.map { it.second!! }
+        val question = nodes.singleOrNull()?.let { DataBundle.message("schema.drop.confirm", it.name, statements.single()) }
+                       ?: DataBundle.message("schema.drop.confirm.many", nodes.size, TreeBulk.list(statements))
+        if (confirm(context, question, DataBundle.message("schema.drop"))) runEach(context, statements, rows)
       }
     }
   }
@@ -266,6 +279,17 @@ object SchemaActions {
   private fun folderRow(row: DefaultMutableTreeNode): DefaultMutableTreeNode {
     val node = (row.userObject as? dev.restudio.data.ui.NodeItem)?.node
     return if (node?.kind == NodeKind.TABLE) row.parent as? DefaultMutableTreeNode ?: row else row
+  }
+
+  private fun nodes(rows: List<DefaultMutableTreeNode>): List<DataNode> = rows.mapNotNull { (it.userObject as? dev.restudio.data.ui.NodeItem)?.node }
+
+  /** Runs each of [statements], also after an error, and shows the errors at the end. The user agreed to them already. The tree then reads the rows around [rows] again. */
+  private fun runEach(context: Context, statements: List<String>, rows: List<DefaultMutableTreeNode>) {
+    if (!ConnectionDecor.allowWrite(context.project, context.config.id, confirmed = true)) return
+    background(context, DataBundle.message("schema.error.title"), { session -> TreeBulk.run(statements) { session.execute(it) } }) { result ->
+      context.explorer.refreshAround(rows)
+      TreeBulk.showErrors(context.project, result, DataBundle.message("schema.error.title")) { it }
+    }
   }
 
   private fun confirm(context: Context, text: String, title: String): Boolean =

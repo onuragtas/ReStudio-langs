@@ -95,6 +95,14 @@ class DdlGenerator(val dialect: JdbcDialect) {
     if (dialect == JdbcDialect.SQLITE) "DELETE FROM ${qualified(schema, name)}" else "TRUNCATE TABLE ${qualified(schema, name)}"
 
   /**
+   * The statements that delete all the rows of [tables], pairs of a schema and a name. PostgreSQL gets one statement,
+   * because it refuses a table that a foreign key of another table points to, except when both are in the statement.
+   */
+  fun truncate(tables: List<Pair<String?, String>>): List<String> =
+    if (dialect == JdbcDialect.POSTGRESQL) listOf("TRUNCATE TABLE " + tables.joinToString(", ") { (schema, name) -> qualified(schema, name) })
+    else tables.map { (schema, name) -> truncate(schema, name) }
+
+  /**
    * The statements that change [old] into [new]. [renames] maps a new column name to its old name, for each column that
    * the user renamed. A column of [new] without an old column of its name or its rename is a new column.
    */

@@ -59,7 +59,7 @@ object SourceActions {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
 
     override fun update(e: AnActionEvent) {
-      e.presentation.isEnabledAndVisible = explorer.selection()?.let { (config, node, _) -> accepts(config, node) } == true
+      e.presentation.isEnabledAndVisible = explorer.tree.selectionCount == 1 && explorer.selection()?.let { (config, node, _) -> accepts(config, node) } == true
     }
 
     abstract fun accepts(config: ConnectionConfig, node: DataNode?): Boolean
@@ -140,13 +140,21 @@ object SourceActions {
   private class ElasticDeleteIndexAction(explorer: DataExplorer) : SourceAction(explorer, "elastic.index.delete", AllIcons.General.Remove) {
     override fun accepts(config: ConnectionConfig, node: DataNode?) = config.kind == DataKind.ELASTICSEARCH && node?.kind == NodeKind.COLLECTION
 
+    override fun update(e: AnActionEvent) {
+      e.presentation.isEnabledAndVisible = explorer.selectedObjects(::accepts) != null
+    }
+
     override fun actionPerformed(e: AnActionEvent) {
-      val (config, node, row) = explorer.selection() ?: return
-      val index = node?.path?.get(ElasticSession.INDEX) ?: return
-      val question = DataBundle.message("elastic.index.delete.confirm", index)
+      val (config, rows) = explorer.selectedObjects(::accepts) ?: return
+      val indices = rows.mapNotNull { (it.userObject as? NodeItem)?.node?.path?.get(ElasticSession.INDEX) }.ifEmpty { return }
+      val question = indices.singleOrNull()?.let { DataBundle.message("elastic.index.delete.confirm", it) }
+                     ?: DataBundle.message("elastic.index.delete.confirm.many", indices.size, TreeBulk.list(indices))
       if (Messages.showYesNoDialog(project, question, DataBundle.message("elastic.index.delete"), Messages.getWarningIcon()) != Messages.YES) return
       if (!ConnectionDecor.allowWrite(project, config.id, confirmed = true)) return
-      background(config, { ElasticIndexData.deleteIndex(it, index) }) { explorer.refresh(connectionRow(row)) }
+      background(config, { session -> TreeBulk.run(indices) { ElasticIndexData.deleteIndex(session, it) } }) { result ->
+        explorer.refresh(connectionRow(rows.first()))
+        TreeBulk.showErrors(project, result, DataBundle.message("source.error.title")) { it }
+      }
     }
   }
 
