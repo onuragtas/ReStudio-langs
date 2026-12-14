@@ -26,6 +26,8 @@
   <extensions defaultExtensionNs="com.intellij">
     <platform.backend.documentation.inlineDocumentationProvider
         implementation="dev.restudio.core.doc.CommentInlineDocumentationProvider"/>
+    <!-- The last one, so that a range of the language server wins against an equal step of this handler. -->
+    <extendWordSelectionHandler order="last" implementation="dev.restudio.core.editor.WordAtCaretSelectioner"/>
     <editorNotificationProvider implementation="dev.restudio.core.ide.FilteredLanguageServerSuggestionProvider"/>
     <postStartupActivity implementation="dev.restudio.core.ide.LanguageServerSuggestionFilterActivity"/>
     <applicationConfigurable parentId="tools"
