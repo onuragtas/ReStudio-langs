@@ -14,14 +14,17 @@ import com.intellij.execution.ui.ConsoleViewContentType
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.xdebugger.XDebugSession
 import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager
 import com.redhat.devtools.lsp4ij.dap.DebugMode
+import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointHandlerBase
 import com.redhat.devtools.lsp4ij.dap.client.DAPClient
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor
 import com.redhat.devtools.lsp4ij.settings.ServerTrace
+import dev.restudio.core.dap.FileBreakpointHandler
 import dev.restudio.dotnet.DotnetBundle
 
 /**
@@ -68,6 +71,9 @@ object NetcoredbgAttachState {
       ): DAPClient = super.createClient(debugProcess, dapParameters, isDebug, DebugMode.ATTACH, serverTrace, parentClient)
 
       override fun isDebuggableFile(file: VirtualFile, project: Project): Boolean = file.extension == "cs"
+
+      override fun createBreakpointHandler(session: XDebugSession, project: Project): DAPBreakpointHandlerBase<*> =
+        FileBreakpointHandler(session, this, project)
     }
     return object : DAPCommandLineState(descriptor, options, environment) {
       override fun startProcess(): ProcessHandler {

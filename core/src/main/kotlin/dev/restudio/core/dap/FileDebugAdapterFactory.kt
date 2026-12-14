@@ -5,6 +5,8 @@ import com.intellij.execution.configurations.RunConfigurationOptions
 import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.xdebugger.XDebugSession
+import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointHandlerBase
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory
 import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor
@@ -28,6 +30,9 @@ abstract class FileDebugAdapterFactory(private val extensions: Set<String>) : De
   override fun createDebugAdapterDescriptor(options: RunConfigurationOptions, environment: ExecutionEnvironment): DebugAdapterDescriptor =
     object : DefaultDebugAdapterDescriptor(options, environment, serverDefinition) {
       override fun isDebuggableFile(file: VirtualFile, project: Project): Boolean = accepts(file)
+
+      override fun createBreakpointHandler(session: XDebugSession, project: Project): DAPBreakpointHandlerBase<*> =
+        FileBreakpointHandler(session, this, project)
     }
 
   private fun accepts(file: VirtualFile) = file.extension in extensions
