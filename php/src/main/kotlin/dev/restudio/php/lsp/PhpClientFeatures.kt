@@ -19,6 +19,7 @@ import dev.restudio.php.docker.fileUri
 import dev.restudio.php.settings.IntelephenseLicence
 import dev.restudio.php.settings.PhpLanguageServer
 import dev.restudio.php.settings.PhpSettings
+import dev.restudio.php.stubs.PhpExtraStubs
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.redhat.devtools.lsp4ij.LanguageServerManager
 import com.redhat.devtools.lsp4ij.ServerStatus
@@ -36,6 +37,7 @@ import org.eclipse.lsp4j.jsonrpc.messages.Message
 import org.eclipse.lsp4j.jsonrpc.messages.NotificationMessage
 import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage
 import java.net.URI
+import java.nio.file.Path
 
 /**
  * The client features of the PHP language server.
@@ -92,6 +94,7 @@ class PhpClientFeatures : TracingClientFeatures() {
         !project.isDisposed && ProjectRootManager.getInstance(project).contentRoots.any(LaravelIdeHelper::isLaravelRoot)
       }
       initializeParams.initializationOptions = phpactorOptions(initializeParams.initializationOptions, ignoredCodes(settings.ignoredDiagnosticCodes, laravel))
+      phpactorStubs()?.let { initializeParams.initializationOptions = PhpExtraStubs.phpactorOptions(initializeParams.initializationOptions, it) }
     }
     val target = dockerTarget ?: return
     val rootUri = fileUri(target.containerRoot).toString()
@@ -103,6 +106,16 @@ class PhpClientFeatures : TracingClientFeatures() {
       val hostPath = runCatching { URI(folder.uri).path }.getOrNull()
       WorkspaceFolder(hostPath?.let(target::containerUri)?.toString() ?: folder.uri, folder.name)
     }
+  }
+
+  /** The folder of [PhpExtraStubs] for Phpactor: on this computer, or a copy in the Docker container. */
+  private fun phpactorStubs(): String? {
+    val root = project.basePath?.let { Path.of(it) } ?: return null
+    if (PhpExtraStubs.hasOwnPhpactorStubs(root)) return null
+    val directory = PhpExtraStubs.directory(root) ?: return null
+    val target = dockerTarget ?: return directory.toString()
+    // Docker puts the folder into /tmp. A second copy replaces its files.
+    return if (PhpDocker.copy(target, directory, "/tmp") == null) "/tmp/${PhpExtraStubs.DIRECTORY_NAME}" else null
   }
 
   private fun sendChange(params: DidChangeTextDocumentParams) {
