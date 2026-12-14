@@ -24,6 +24,8 @@
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
+    <platform.backend.documentation.inlineDocumentationProvider
+        implementation="dev.restudio.core.doc.CommentInlineDocumentationProvider"/>
     <editorNotificationProvider implementation="dev.restudio.core.ide.FilteredLanguageServerSuggestionProvider"/>
     <postStartupActivity implementation="dev.restudio.core.ide.LanguageServerSuggestionFilterActivity"/>
     <applicationConfigurable parentId="tools"
