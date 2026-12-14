@@ -44,6 +44,8 @@ class ConnectionDialog(
   password: String?,
   sshSecret: String? = null,
 ) : DialogWrapper(project) {
+  private val databaseLabel = javax.swing.JLabel()
+  private val passwordLabel = javax.swing.JLabel()
   private val passwordField = JBPasswordField().apply { text = password.orEmpty() }
   private val sshSecretField = JBPasswordField().apply { text = sshSecret.orEmpty() }
   private val sshPortField = JBTextField(config.sshPort.toString(), 6)
@@ -111,9 +113,16 @@ class ConnectionDialog(
       cell(portField)
     }.visibleIf(server).enabledIf(noUrl)
     row("") { comment(DataBundle.message("dialog.host.list.comment")) }.visibleIf(multiHost)
-    row(DataBundle.message("dialog.database")) { textField().bindText(config::database).align(AlignX.FILL) }.visibleIf(server).enabledIf(noUrl)
+    val consul = object : ComponentPredicate() {
+      override fun invoke() = kindBox.selectedItem == DataKind.CONSUL
+      override fun addListener(listener: (Boolean) -> Unit) {
+        kindBox.addItemListener { listener(invoke()) }
+      }
+    }
+    row("") { comment(DataBundle.message("dialog.consul.comment")) }.visibleIf(consul)
+    row(databaseLabel) { textField().bindText(config::database).align(AlignX.FILL) }.visibleIf(server).enabledIf(noUrl)
     row(DataBundle.message("dialog.user")) { textField().bindText(config::user).align(AlignX.FILL) }.visibleIf(server)
-    row(DataBundle.message("dialog.password")) { cell(passwordField).align(AlignX.FILL) }.visibleIf(server)
+    row(passwordLabel) { cell(passwordField).align(AlignX.FILL) }.visibleIf(server)
     val mongo = object : ComponentPredicate() {
       override fun invoke() = kindBox.selectedItem == DataKind.MONGODB
       override fun addListener(listener: (Boolean) -> Unit) {
@@ -204,10 +213,12 @@ class ConnectionDialog(
   init {
     title = DataBundle.message(if (config.id.isEmpty()) "dialog.title.add" else "dialog.title.edit")
     updateUrlComment()
+    updateLabels()
     // A new connection gets the default port of the kind that the user selects.
     kindBox.addItemListener {
       val kind = kindBox.selectedItem as DataKind
       updateUrlComment()
+      updateLabels()
       if (DataKind.entries.any { it.defaultPort.toString() == portText } || portText.isEmpty()) {
         portField.text = kind.defaultPort.toString()
       }
@@ -266,6 +277,12 @@ class ConnectionDialog(
   override fun createLeftSideActions(): Array<Action> = arrayOf(object : DialogWrapperAction(DataBundle.message("dialog.test")) {
     override fun doAction(e: ActionEvent) = testConnection()
   })
+
+  private fun updateLabels() {
+    val consul = kindBox.selectedItem == DataKind.CONSUL
+    databaseLabel.text = DataBundle.message(if (consul) "dialog.consul.datacenter" else "dialog.database")
+    passwordLabel.text = DataBundle.message(if (consul) "dialog.consul.token" else "dialog.password")
+  }
 
   private fun updateUrlComment() {
     val examples = when (kindBox.selectedItem as DataKind) {

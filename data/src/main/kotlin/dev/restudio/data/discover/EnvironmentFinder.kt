@@ -17,6 +17,9 @@ internal object EnvironmentWords {
     add(ConnectionType.DEV, "dev", "development", "local")
   }
 
+  /** True when [name] is only the name of an environment, for example `test`, and not a longer name with such a word. */
+  fun isName(name: String): Boolean = name.lowercase() in TYPES || name.lowercase() in setOf("pre-prod", "pre_prod", "non-prod", "non_prod")
+
   /** The type that a file name, a setting name or a host shows: `.env.production`, `STAGING_DB_HOST`, `db-prod-01.lan`. */
   fun of(name: String): ConnectionType {
     val words = KindWords.words(name.replace(Regex("""(?i)(?<![a-z])(pre|non)[-_. ]prod"""), "$1prod"))

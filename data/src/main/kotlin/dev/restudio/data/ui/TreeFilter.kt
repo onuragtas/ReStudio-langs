@@ -30,7 +30,7 @@ class TreeFilter(
 
   /** True when the tree shows [node], a child below a connection of the kind [kind]. */
   fun accepts(kind: DataKind, node: DataNode): Boolean = when (kind) {
-    DataKind.REDIS -> true
+    DataKind.REDIS, DataKind.CONSUL -> true
     else -> classify(kind, node)?.let { it !in hidden } ?: true
   }
 

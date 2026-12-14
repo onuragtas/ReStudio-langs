@@ -27,6 +27,8 @@ import dev.restudio.data.api.DataSession
 import dev.restudio.data.api.DataNode
 import dev.restudio.data.api.NodeKind
 import dev.restudio.data.api.QueryResult
+import dev.restudio.data.consul.ConsulSession
+import dev.restudio.data.consul.openConsulValue
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.ConnectionType
 import dev.restudio.data.model.DataConnections
@@ -165,6 +167,8 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
       .createActionToolbar("ReStudioData", actions, true).also { it.targetComponent = tree }.component
     val popup = DefaultActionGroup(base.flatMap { if (it is ConsoleAction) listOf(it, NewConsoleAction()) else listOf(it) })
     popup.add(MoveToGroupAction())
+    popup.addSeparator()
+    popup.add(dev.restudio.data.consul.ApplyEnvironmentAction(this))
     popup.addSeparator()
     popup.addAll(RedisPatternAction(), NewRedisKeyAction(), RenameRedisKeyAction(), RedisTtlAction(), DeleteRedisKeysAction(), RedisServerAction())
     popup.addSeparator()
@@ -605,7 +609,8 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
             NodeKind.COLUMN -> AllIcons.Nodes.DataColumn
             // A Redis key shows its type as a colored letter; a SQL primary key column keeps the lock.
             // A primary key column is a key too, and the path of a SQL object also has a "type".
-            NodeKind.KEY -> item.node.path.takeIf { RedisSession.KEY in it }?.get(RedisSession.TYPE)?.let(RedisTypeColors::icon) ?: AllIcons.Nodes.Padlock
+            NodeKind.KEY -> item.node.path[ConsulSession.KEY]?.let { com.intellij.openapi.fileTypes.FileTypeManager.getInstance().getFileTypeByFileName(item.node.name).icon }
+                            ?: item.node.path.takeIf { RedisSession.KEY in it }?.get(RedisSession.TYPE)?.let(RedisTypeColors::icon) ?: AllIcons.Nodes.Padlock
             NodeKind.OTHER -> if (item.node.path[dev.restudio.data.schema.SchemaObjects.OBJECT_TYPE] == dev.restudio.data.schema.SchemaObjects.PRIMARY_KEY) AllIcons.Nodes.Padlock
                               else AllIcons.Nodes.Property
           }
@@ -761,7 +766,7 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
 
   private inner class ConsoleAction : Action(DataBundle.message("action.console"), AllIcons.Debugger.Console) {
     override fun update(e: AnActionEvent) {
-      e.presentation.isEnabled = selectedConnection() != null
+      e.presentation.isEnabled = selectedConnection()?.kind?.hasConsole == true
     }
 
     override fun actionPerformed(e: AnActionEvent) = openSelected(preview = false)
@@ -770,7 +775,7 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
   /** Opens one more console of the selected connection. */
   private inner class NewConsoleAction : Action(DataBundle.message("action.console.new"), AllIcons.General.Add) {
     override fun update(e: AnActionEvent) {
-      e.presentation.isEnabled = selectedConnection() != null
+      e.presentation.isEnabled = selectedConnection()?.kind?.hasConsole == true
     }
 
     override fun actionPerformed(e: AnActionEvent) {
@@ -1169,6 +1174,11 @@ internal fun openDataNode(project: Project, config: ConnectionConfig, node: Data
   val redisKey = node?.takeIf { preview && config.kind == DataKind.REDIS && it.kind == NodeKind.KEY }?.path?.get(RedisSession.KEY)
   if (redisKey != null) {
     RedisKeyFile.open(project, config.id, config.name, redisKey, node.path[RedisSession.DB]?.toIntOrNull())
+    return
+  }
+  val consulKey = node?.path?.get(ConsulSession.KEY)
+  if (consulKey != null) {
+    openConsulValue(project, config, consulKey)
     return
   }
   // A MongoDB collection, a Kafka topic and an Elasticsearch index open in their editors.

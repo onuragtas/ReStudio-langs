@@ -3,6 +3,7 @@ package dev.restudio.data.model
 import dev.restudio.data.api.DataAdapter
 import dev.restudio.data.api.DataSession
 import dev.restudio.data.cassandra.CassandraAdapter
+import dev.restudio.data.consul.ConsulAdapter
 import dev.restudio.data.elastic.ElasticAdapter
 import dev.restudio.data.jdbc.JdbcAdapter
 import dev.restudio.data.jdbc.JdbcDialect
@@ -25,6 +26,8 @@ enum class DataKind(
   val urlSchemes: List<String> = emptyList(),
   /** True when the host field takes a comma-separated list of the cluster nodes. */
   val multiHost: Boolean = false,
+  /** False for a source without a query language. It has no console. */
+  val hasConsole: Boolean = true,
 ) {
   POSTGRESQL("PostgreSQL", 5432, urlSchemes = listOf("jdbc:postgresql:", "postgresql://", "postgres://")),
   MYSQL("MySQL / MariaDB", 3306, urlSchemes = listOf("jdbc:mysql:", "jdbc:mariadb:", "mysql://", "mariadb://")),
@@ -35,7 +38,8 @@ enum class DataKind(
   ELASTICSEARCH("Elasticsearch / OpenSearch", 9200, multiHost = true),
   ORACLE("Oracle", 1521, urlSchemes = listOf("jdbc:oracle:")),
   SQLSERVER("SQL Server", 1433, urlSchemes = listOf("jdbc:sqlserver:")),
-  CASSANDRA("Cassandra", 9042, multiHost = true);
+  CASSANDRA("Cassandra", 9042, multiHost = true),
+  CONSUL("Consul", 8500, hasConsole = false);
 
   fun adapter(): DataAdapter = when (this) {
     POSTGRESQL -> JdbcAdapter(JdbcDialect.POSTGRESQL)
@@ -48,6 +52,7 @@ enum class DataKind(
     ORACLE -> JdbcAdapter(JdbcDialect.ORACLE)
     SQLSERVER -> JdbcAdapter(JdbcDialect.SQLSERVER)
     CASSANDRA -> CassandraAdapter()
+    CONSUL -> ConsulAdapter()
   }
 
   override fun toString(): String = displayName
@@ -153,7 +158,7 @@ class ConnectionConfig {
   fun location(): String = when {
     kind.usesFile -> file
     usesUrl -> hidePassword(url.trim())
-    else -> (if (host.contains(',')) host else "$host:$port") + (if (database.isNotEmpty()) "/$database" else "") + (if (usesSsh) " via $sshHost" else "")
+    else -> (if (host.contains(',') || host.contains("://")) host else "$host:$port") + (if (database.isNotEmpty()) "/$database" else "") + (if (usesSsh) " via $sshHost" else "")
   }
 
   companion object {
