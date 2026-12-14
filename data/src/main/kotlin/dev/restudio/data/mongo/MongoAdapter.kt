@@ -65,7 +65,7 @@ class MongoAdapter : DataAdapter {
       }
     }
     if (config.user.isNotEmpty() && connectionString?.credential == null) {
-      builder.credential(MongoCredential.createCredential(config.user, AUTH_DATABASE, password.orEmpty().toCharArray()))
+      builder.credential(MongoCredential.createCredential(config.user, authDatabase(text), password.orEmpty().toCharArray()))
     }
     // The database of the connection string, for example `/shop` in `mongodb://host/shop`, is the default database.
     val database = if (connectionString != null) connectionString.database else config.database.ifEmpty { null }
@@ -82,6 +82,10 @@ class MongoAdapter : DataAdapter {
 
   companion object {
     private const val AUTH_DATABASE = "admin"
+
+    /** The database of the user: `authSource` of the URL, else "admin". The driver reads `authSource` only for a URL with a user. */
+    internal fun authDatabase(url: String?): String =
+      url?.let { Regex("[?&]authSource=([^&]+)").find(it) }?.groupValues?.get(1)?.let { java.net.URLDecoder.decode(it, Charsets.UTF_8) } ?: AUTH_DATABASE
   }
 }
 

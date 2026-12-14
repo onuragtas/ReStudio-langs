@@ -118,6 +118,11 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
     tree.isRootVisible = false
     tree.showsRootHandles = true
     tree.cellRenderer = Renderer()
+    tree.emptyText.text = DataBundle.message("tree.empty")
+    tree.emptyText.appendLine(DataBundle.message("tree.empty.add"), SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { addConnection() }
+    tree.emptyText.appendLine(DataBundle.message("tree.empty.import"), SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) {
+      dev.restudio.data.discover.ConnectionImport.importFromProject(project)
+    }
     // Typed text finds the rows that the tree shows. The up and down keys go to the previous and next match.
     com.intellij.ui.TreeSpeedSearch.installOn(tree, false) { path -> speedSearchText((path.lastPathComponent as? DefaultMutableTreeNode)?.userObject) }
     // The tooltip of a row shows the comment of its object.
@@ -143,7 +148,7 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
         if (e.keyCode == java.awt.event.KeyEvent.VK_ENTER && e.modifiersEx == 0) openSelected(preview = true)
       }
     })
-    val base = listOf(AddAction(), EditAction(), RemoveAction(), RefreshAction(), ConsoleAction(), DisconnectAction())
+    val base = listOf(AddAction(), ImportAction(), EditAction(), RemoveAction(), RefreshAction(), ConsoleAction(), DisconnectAction())
     val filterGroup = DefaultActionGroup(DataBundle.message("tree.filter"), true).apply {
       templatePresentation.icon = AllIcons.General.Filter
       templatePresentation.description = DataBundle.message("tree.filter.description")
@@ -579,13 +584,23 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
   }
 
   private inner class AddAction : Action(DataBundle.message("action.add"), AllIcons.General.Add) {
-    override fun actionPerformed(e: AnActionEvent) {
-      val config = ConnectionConfig()
-      val dialog = ConnectionDialog(project, config, null)
-      if (!dialog.showAndGet()) return
-      DataConnections.getInstance().save(config)
-      saveSecrets(config.id, dialog)
+    override fun actionPerformed(e: AnActionEvent) = addConnection()
+  }
+
+  private fun addConnection() {
+    val config = ConnectionConfig()
+    val dialog = ConnectionDialog(project, config, null)
+    if (!dialog.showAndGet()) return
+    DataConnections.getInstance().save(config)
+    saveSecrets(config.id, dialog)
+  }
+
+  private inner class ImportAction : Action(DataBundle.message("discover.action"), AllIcons.ToolbarDecorator.Import) {
+    init {
+      templatePresentation.description = DataBundle.message("discover.action.description")
     }
+
+    override fun actionPerformed(e: AnActionEvent) = dev.restudio.data.discover.ConnectionImport.importFromProject(project)
   }
 
   /** The password safe can block, so it runs in the background. */

@@ -32,6 +32,8 @@
     <projectCloseHandler implementation="dev.restudio.data.grid.PendingTransactionsCloseHandler"/>
     <applicationConfigurable parentId="tools" instance="dev.restudio.data.ai.AiConfigurable"
                              id="dev.restudio.data.ai" key="ai.settings.title"/>
+    <externalAnnotator language="" implementationClass="dev.restudio.data.discover.ConnectionAnnotator"/>
+    <editorNotificationProvider implementation="dev.restudio.data.discover.ConnectionBanner"/>
     <postStartupActivity implementation="dev.restudio.data.ai.mcp.McpStartup"/>
   </extensions>
 

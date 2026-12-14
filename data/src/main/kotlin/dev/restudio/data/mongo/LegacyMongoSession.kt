@@ -328,7 +328,7 @@ class LegacyMongoSession(private val client: LegacyMongoClient, private val defa
         connectionString = text,
         hosts = if (text == null) config.endpoints() else emptyList(),
         user = user,
-        authDatabase = ADMIN,
+        authDatabase = MongoAdapter.authDatabase(text),
         password = password.orEmpty(),
         sslContext = if (tls) TlsSupport.sslContext(config.tlsMode, config.tlsCaFile) else null,
         invalidHostNameAllowed = config.tlsMode == TlsMode.REQUIRE,
