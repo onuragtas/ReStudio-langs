@@ -7,11 +7,13 @@ import dev.restudio.core.lsp.RenameWarnings
 import dev.restudio.core.lsp.TracingClientFeatures
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.roots.ProjectRootManager
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import dev.restudio.php.docker.ContainerUris
 import dev.restudio.php.docker.PhpDocker
 import dev.restudio.php.docker.PhpDockerTarget
+import dev.restudio.php.include.IncludedVariables
 import dev.restudio.php.laravel.LaravelIdeHelper
 import dev.restudio.php.docker.fileUri
 import dev.restudio.php.settings.IntelephenseLicence
@@ -20,6 +22,7 @@ import dev.restudio.php.settings.PhpSettings
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.redhat.devtools.lsp4ij.LanguageServerManager
 import com.redhat.devtools.lsp4ij.ServerStatus
+import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.DidSaveTextDocumentParams
 import org.eclipse.lsp4j.InitializeParams
 import org.eclipse.lsp4j.RenameParams
@@ -46,6 +49,8 @@ import java.net.URI
  *
  * For Phpactor, [PhpactorRelint] gets the diagnostics again for the open files whose lint Phpactor discarded. In a
  * Laravel project, Phpactor does not report `worse.missing_member` ([PhpSettings.laravelIgnoreMissingMember]).
+ *
+ * An included file gets the variables of the file that includes it ([IncludedVariables]).
  */
 class PhpClientFeatures : TracingClientFeatures() {
   private val dockerTarget: PhpDockerTarget? by lazy { PhpDocker.target(project) }
@@ -55,8 +60,14 @@ class PhpClientFeatures : TracingClientFeatures() {
   private var relint: PhpactorRelint? = null
   private val relintScheduled = AtomicBoolean(false)
 
+  /** Gives the server the variables that the open files get from their includers. */
+  @Volatile
+  private var includedVariables: IncludedVariables? = null
+
   override fun <S : LanguageServer> createLauncherBuilder(): Launcher.Builder<S> {
     relint = if (PhpSettings.getInstance().languageServer == PhpLanguageServer.PHPACTOR) PhpactorRelint() else null
+    includedVariables?.let(Disposer::dispose)
+    includedVariables = IncludedVariables(project, { path -> (dockerTarget?.containerUri(path) ?: fileUri(path)).toString() }, ::sendChange)
     return super.createLauncherBuilder()
   }
 
@@ -94,7 +105,15 @@ class PhpClientFeatures : TracingClientFeatures() {
     }
   }
 
+  private fun sendChange(params: DidChangeTextDocumentParams) {
+    val manager = LanguageServerManager.getInstance(project)
+    if (manager.getServerStatus(PhpServerFactory.SERVER_ID) != ServerStatus.started) return
+    manager.getLanguageServer(PhpServerFactory.SERVER_ID).thenAccept { item -> item?.textDocumentService?.didChange(params) }
+  }
+
   override fun filterMessage(message: Message): Message {
+    // This comes first: it needs the host URIs of the messages to the server.
+    includedVariables?.onMessage(message)
     // The filter sees the messages in both directions. The server sends only container URIs, so the change does nothing there.
     dockerTarget?.let { target ->
       when (message) {
