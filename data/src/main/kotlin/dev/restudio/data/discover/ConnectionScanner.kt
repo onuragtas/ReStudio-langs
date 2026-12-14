@@ -11,12 +11,14 @@ class ScanContext internal constructor(
   internal val services: List<ComposeService> = emptyList(),
   /** Gives the absolute path of an existing SQLite file, or null. */
   internal val sqliteFile: (String) -> String? = { null },
+  /** The names of the folders in the project that contain the file. The nearest folder is the first. */
+  internal val folders: List<String> = emptyList(),
 ) {
   companion object {
     /** Reads the text of the `.env` file and of the Docker Compose files. */
-    fun of(environmentText: String?, composeTexts: List<String>, sqliteFile: (String) -> String? = { null }): ScanContext {
+    fun of(environmentText: String?, composeTexts: List<String>, folders: List<String> = emptyList(), sqliteFile: (String) -> String? = { null }): ScanContext {
       val environment = environmentText?.let(::variables).orEmpty()
-      return ScanContext(environment, composeTexts.flatMap { ComposeFile.services(SettingsFiles.yaml(it), environment) }, sqliteFile)
+      return ScanContext(environment, composeTexts.flatMap { ComposeFile.services(SettingsFiles.yaml(it), environment) }, sqliteFile, folders)
     }
 
     internal fun variables(text: String): Map<String, String> {
@@ -71,24 +73,29 @@ object ConnectionScanner {
     val format = format(fileName)
     if (format == null || text.length > MAX_SIZE || !hasSign(text)) return emptyList()
     val extension = fileName.substringAfterLast('.', "").lowercase()
+    val names = HashMap<Int, String>()
+    fun read(raw: List<RawSetting>): List<FoundTarget> {
+      for (one in raw) names.putIfAbsent(one.start, one.name)
+      return settings(raw, text, context)
+    }
     val targets = when (format) {
       Format.CODE -> CodeScan(text, extension, context.environment).run()
-      Format.ENVIRONMENT -> settings(SettingsFiles.environment(text), text, context)
-      Format.PROPERTIES -> settings(SettingsFiles.properties(text), text, context)
-      Format.SECTIONS -> settings(SettingsFiles.sections(text), text, context)
-      Format.XML -> settings(SettingsFiles.xml(text), text, context)
+      Format.ENVIRONMENT -> read(SettingsFiles.environment(text))
+      Format.PROPERTIES -> read(SettingsFiles.properties(text))
+      Format.SECTIONS -> read(SettingsFiles.sections(text))
+      Format.XML -> read(SettingsFiles.xml(text))
       Format.YAML -> {
         val raw = SettingsFiles.yaml(text)
-        if (!ComposeFile.isCompose(fileName)) settings(raw, text, context)
+        if (!ComposeFile.isCompose(fileName)) read(raw)
         else {
           val services = ComposeFile.services(raw, context.environment)
           val all = services.mapNotNull { service -> ComposeFile.target(service)?.let(ConnectionText::clean)?.let { FoundTarget(it, service.start, service.end) } } +
-                    settings(raw.map(::composeSetting), text, context)
-          return finish(all, fileName, ScanContext(context.environment, services, context.sqliteFile), compose = true)
+                    read(raw.map(::composeSetting))
+          return finish(all, fileName, text, ScanContext(context.environment, services, context.sqliteFile, context.folders), names, compose = true)
         }
       }
     }
-    return finish(targets, fileName, context, compose = false)
+    return finish(targets, fileName, text, context, names, compose = false)
   }
 
   /** `- DATABASE_URL=...` in the `environment` list of a service. */
@@ -134,8 +141,11 @@ object ConnectionScanner {
     return found
   }
 
-  private fun finish(targets: List<FoundTarget>, fileName: String, context: ScanContext, compose: Boolean): List<FoundConnection> {
-    val fileType = environmentOf(fileName)
+  /** [names] has the names of the settings by their offset. */
+  private fun finish(
+    targets: List<FoundTarget>, fileName: String, text: String, context: ScanContext, names: Map<Int, String>, compose: Boolean,
+  ): List<FoundConnection> {
+    val fileType = sequenceOf(fileName).plus(context.folders).map(EnvironmentWords::of).firstOrNull { it != ConnectionType.NONE } ?: ConnectionType.NONE
     val result = ArrayList<FoundConnection>()
     val places = context.services.mapTo(HashSet()) { it.start }
     for (found in targets) {
@@ -150,17 +160,13 @@ object ConnectionScanner {
           if (context.services.any { it.name == service.substringBefore(':') && it.kind == target.kind }) continue
         }
       }
-      // `db-prod-01.lan` in a file without an environment in its name.
-      val type = environmentOf(if (target.url.isEmpty()) target.host else UrlAddress.of(target.url)).takeIf { it == ConnectionType.PROD || fileType == ConnectionType.NONE } ?: fileType
+      val setting = names[found.start] ?: settingBefore(text, found.start)
       val config = target.toConfig().also {
-        it.connectionType = type
-        it.confirmWrites = type.defaultConfirmWrites
-        // A live database that the IDE found in a file opens read-only until the user changes it.
-        it.readOnly = type == ConnectionType.PROD
+        FoundConnection.useType(it, typeOf(if (target.url.isEmpty()) target.host else UrlAddress.of(target.url), setting, fileType))
         it.name = listOf(it.database, it.file.substringAfterLast('/').substringAfterLast('\\')).firstOrNull { name -> name.isNotEmpty() && (it.kind != DataKind.REDIS || name.toIntOrNull() == null) }
                   ?: it.kind.displayName.substringBefore(" /")
       }
-      val connection = FoundConnection(config, target.password, found.start, found.end, note)
+      val connection = FoundConnection(config, target.password, found.start, found.end, note, setting)
       val same = result.indexOfFirst { FoundConnection.sameTarget(it.config, config) }
       // Two places name the same database. The one with more details wins.
       if (same < 0) result += connection
@@ -194,14 +200,22 @@ object ConnectionScanner {
     return note
   }
 
-  /** The environment that a file name or a host shows: `.env.production`, `application-test.yml`, `db-prod-01.lan`. */
-  private fun environmentOf(name: String): ConnectionType {
-    val words = KindWords.words(name)
-    return when {
-      words.any { it in setOf("prod", "production", "live", "prd") } -> ConnectionType.PROD
-      words.any { it in setOf("test", "testing", "staging", "stage", "stg", "qa", "uat", "preprod", "preproduction") } -> ConnectionType.TEST
-      words.any { it in setOf("dev", "development") } || name.endsWith(".local") && name.startsWith(".env") -> ConnectionType.DEV
-      else -> ConnectionType.NONE
-    }
+  /**
+   * The environment from the host, the setting and the file. A name with "prod" always wins, because PROD is the safe
+   * choice. Without a name, a database on this computer is for development.
+   */
+  private fun typeOf(address: String, setting: String, fileType: ConnectionType): ConnectionType {
+    val types = listOf(EnvironmentWords.of(setting), fileType, EnvironmentWords.ofHost(address))
+    return types.firstOrNull { it == ConnectionType.PROD } ?: types.firstOrNull { it != ConnectionType.NONE }
+           ?: if (address.isNotEmpty() && EnvironmentWords.isThisComputer(address)) ConnectionType.DEV else ConnectionType.NONE
   }
+
+  /** The name in the code before a value: `$dsn = "`, `'host' => '`, `define('DB_HOST', '`. */
+  private fun settingBefore(text: String, start: Int): String {
+    val line = text.substring(text.lastIndexOf('\n', (start - 1).coerceAtLeast(0)) + 1, start)
+    return (DEFINE.find(line) ?: ASSIGNMENT.find(line))?.groupValues?.get(1).orEmpty()
+  }
+
+  private val DEFINE = Regex("""define\s*\(\s*['"](\w+)['"]\s*,\s*['"]?$""")
+  private val ASSIGNMENT = Regex("""^\s*(?:\w+\s+){0,4}['"]?\$?([\w.-]+)['"]?\s*(?:=>|:=|[:=])\s*[rfb@]?['"`]?$""")
 }

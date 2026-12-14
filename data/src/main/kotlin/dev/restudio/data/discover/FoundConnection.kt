@@ -1,6 +1,7 @@
 package dev.restudio.data.discover
 
 import dev.restudio.data.model.ConnectionConfig
+import dev.restudio.data.model.ConnectionType
 import dev.restudio.data.model.DataKind
 
 /** Why a found connection can need a check by the user. */
@@ -24,7 +25,13 @@ class FoundConnection(
   val start: Int,
   val end: Int,
   val note: FoundNote = FoundNote.NONE,
+  /** The name of the setting that has the address, for example `production.host` or `DATABASE_URL`. It can be empty. */
+  val setting: String = "",
 ) {
+  /** The same connection with another environment and its write rules. */
+  fun withType(type: ConnectionType): FoundConnection =
+    if (type == config.connectionType) this else FoundConnection(config.copy().also { useType(it, type) }, password, start, end, note, setting)
+
   /** The identity of the connection without the password. It is stable between two scans. */
   val key: String
     get() = with(config) { listOf(kind.name, address(this), database, user).joinToString("|") }
@@ -33,6 +40,13 @@ class FoundConnection(
   override fun toString(): String = "${config.kind} ${config.location()}"
 
   companion object {
+    internal fun useType(config: ConnectionConfig, type: ConnectionType) {
+      config.connectionType = type
+      config.confirmWrites = type.defaultConfirmWrites
+      // A live database that the IDE found in a file opens read-only until the user changes it.
+      config.readOnly = type == ConnectionType.PROD
+    }
+
     private fun address(config: ConnectionConfig): String = when {
       config.kind.usesFile -> config.file
       config.usesUrl -> UrlAddress.of(config.url, config.kind.defaultPort)

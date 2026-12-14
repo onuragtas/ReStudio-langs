@@ -79,7 +79,8 @@ class ProjectConnections(private val project: Project) : Disposable {
       if (environment == null) environment = folder.findChild(".env")?.takeIf { !it.isDirectory && it != file }?.let(::text)
       if (compose.isEmpty()) compose = folder.children.filter { !it.isDirectory && ComposeFile.isCompose(it.name) }.map(::text)
     }
-    return ScanContext.of(environment, compose) { path -> sqliteFile(path, folders) }
+    val inProject = if (folders.lastOrNull() == ProjectFileIndex.getInstance(project).getContentRootForFile(file)) folders.dropLast(1) else folders
+    return ScanContext.of(environment, compose, inProject.map { it.name }) { path -> sqliteFile(path, folders) }
   }
 
   private fun folders(file: VirtualFile): List<VirtualFile> {

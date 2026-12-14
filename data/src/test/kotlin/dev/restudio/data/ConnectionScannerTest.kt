@@ -174,7 +174,7 @@ class ConnectionScannerTest : BasePlatformTestCase() {
     """, "MongoDB :- mongodb://api-preprod-mongo01.shop.local:27017/?replicaSet=rs0", "Redis :- r1.shop.local:6379/",
           "MySQL / MariaDB app:secret1 my.shop.local:3306/crm", "Elasticsearch / OpenSearch :- es.shop.local:9200/")
     fun type(url: String) = ConnectionScanner.scan("a.php", "<?php define('X', '$url');").single().config.connectionType.name
-    assertEquals("TEST", type("mongodb://api-preprod-mongo01.shop.local:27017/?replicaSet=rs0"))
+    assertEquals("STAGING", type("mongodb://api-preprod-mongo01.shop.local:27017/?replicaSet=rs0"))
     assertEquals("PROD", type("mysql://u@db-prod-01.shop.local/crm"))
     assertEquals("NONE", type("mysql://u@products.shop.local/crm"))
   }

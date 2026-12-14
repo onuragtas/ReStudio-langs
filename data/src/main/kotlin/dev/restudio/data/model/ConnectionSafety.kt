@@ -13,6 +13,7 @@ enum class ConnectionType(
   NONE("", false),
   DEV("#3E9B4F", false),
   TEST("#D9A400", false),
+  STAGING("#E0752D", false),
   PROD("#D9443F", true);
 }
 
