@@ -188,7 +188,7 @@ class ConnectionDialog(
         label(DataBundle.message("dialog.ai.sample.rows"))
         intTextField(1..50).bindIntText(config::aiSampleRows).columns(4)
           .enabledIf(object : ComponentPredicate() {
-            override fun invoke() = access.selectedItem == dev.restudio.data.ai.AiAccess.SAMPLE_ROWS
+            override fun invoke() = access.selectedItem.let { it == dev.restudio.data.ai.AiAccess.SAMPLE_ROWS || it == dev.restudio.data.ai.AiAccess.DEFAULT }
             override fun addListener(listener: (Boolean) -> Unit) = access.addItemListener { listener(invoke()) }
           })
       }.rowComment(DataBundle.message("dialog.ai.access.comment"))

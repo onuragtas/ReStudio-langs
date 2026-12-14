@@ -1,14 +1,13 @@
 package dev.restudio.data.ai
 
 import dev.restudio.data.model.ConnectionConfig
-import dev.restudio.data.model.ConnectionType
 
 /**
  * What the AI can see of one connection: in a prompt, and through the MCP server. Each level includes the levels
  * before it. The AI never sees the host, the user, the password or the file of a connection.
  */
 enum class AiAccess {
-  /** The level of the connection type: [NONE] for a production connection, else [COLUMNS]. */
+  /** The user made no choice. The level is [SAMPLE_ROWS] in all environments. */
   DEFAULT,
 
   /** Nothing of the connection. */
@@ -27,9 +26,6 @@ enum class AiAccess {
   fun allows(level: AiAccess): Boolean = ordinal >= level.ordinal
 }
 
-/** The AI access of the connection, with [AiAccess.DEFAULT] replaced by the level of its type. */
+/** The AI access of the connection, with [AiAccess.DEFAULT] replaced by the default level. */
 val ConnectionConfig.effectiveAiAccess: AiAccess
-  get() = when (aiAccess) {
-    AiAccess.DEFAULT -> if (connectionType == ConnectionType.PROD) AiAccess.NONE else AiAccess.COLUMNS
-    else -> aiAccess
-  }
+  get() = if (aiAccess == AiAccess.DEFAULT) AiAccess.SAMPLE_ROWS else aiAccess

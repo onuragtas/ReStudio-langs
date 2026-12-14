@@ -13,6 +13,7 @@ import dev.restudio.data.api.NodeKind
 import dev.restudio.data.schema.SchemaObjects
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.model.ConnectionConfig
+import dev.restudio.data.model.ConnectionType
 import dev.restudio.data.model.DataConnector
 import dev.restudio.data.model.WriteDecision
 import dev.restudio.data.model.WriteGuard
@@ -39,7 +40,15 @@ class McpTools(
 
   /** The tool definitions of `tools/list`. */
   fun definitions(): JsonArray = JsonArray().apply {
-    add(tool("list_connections", "Lists the database connections that the AI can see, with their kinds and access levels.", JsonObject()))
+    add(tool(
+      "list_connections",
+      "Lists the database connections that the AI can see, with their kinds, environments and access levels. " +
+      "The environment \"$UNKNOWN\" means that the user did not set it, so the connection can be a production database. " +
+      "\"hidden\" is the number of connections that the user hides from the AI.",
+      props("environment" to string("Gives only the connections of this environment.").apply {
+        add("enum", JsonArray().apply { ConnectionType.entries.forEach { add(it.environment) } })
+      }),
+    ))
     add(tool(
       "list_objects",
       "Lists the objects below a path in the tree of a connection: databases, schemas, tables, collections or keys. " +
@@ -71,7 +80,7 @@ class McpTools(
 
   /** Runs the tool [name] with [arguments]. It gives the JSON result, or throws [McpToolError]. */
   fun call(name: String, arguments: JsonObject): JsonElement = when (name) {
-    "list_connections" -> listConnections()
+    "list_connections" -> listConnections(arguments.optionalText("environment"))
     "list_objects" -> listObjects(find(arguments.text("connection")), arguments.getAsJsonArray("path")?.map { it.asString }.orEmpty())
     "describe_table" -> describeTable(find(arguments.text("connection")), arguments.text("table"), arguments.optionalText("schema"))
     "run_query" -> runQuery(find(arguments.text("connection")), arguments.text("sql"), arguments.get("limit")?.asInt ?: DEFAULT_LIMIT)
@@ -80,16 +89,29 @@ class McpTools(
 
   private fun visible(): List<ConnectionConfig> = connections().filter { it.effectiveAiAccess.allows(AiAccess.NAMES) }
 
-  private fun listConnections(): JsonElement = JsonArray().apply {
-    for (config in visible()) {
-      add(JsonObject().apply {
-        addProperty("id", config.id)
-        addProperty("name", config.name)
-        addProperty("kind", config.kind.displayName)
-        addProperty("type", config.connectionType.name.lowercase())
-        addProperty("access", config.effectiveAiAccess.name.lowercase())
-        addProperty("readOnly", config.readOnly || config.confirmWrites)
+  /** The environment name that a client sees. */
+  private val ConnectionType.environment: String
+    get() = if (this == ConnectionType.NONE) UNKNOWN else name.lowercase()
+
+  private fun listConnections(environment: String?): JsonElement {
+    if (environment != null && ConnectionType.entries.none { it.environment == environment }) {
+      throw McpToolError("Unknown environment \"$environment\". Use one of: ${ConnectionType.entries.joinToString(", ") { it.environment }}.")
+    }
+    val visible = visible()
+    return JsonObject().apply {
+      add("connections", JsonArray().apply {
+        for (config in visible.filter { environment == null || it.connectionType.environment == environment }) {
+          add(JsonObject().apply {
+            addProperty("id", config.id)
+            addProperty("name", config.name)
+            addProperty("kind", config.kind.displayName)
+            addProperty("environment", config.connectionType.environment)
+            addProperty("access", config.effectiveAiAccess.name.lowercase())
+            addProperty("readOnly", config.readOnly || config.confirmWrites)
+          })
+        }
       })
+      addProperty("hidden", connections().size - visible.size)
     }
   }
 
@@ -170,8 +192,14 @@ class McpTools(
 
   private fun find(connection: String): ConnectionConfig {
     val all = visible()
-    return all.firstOrNull { it.id == connection } ?: all.firstOrNull { it.name == connection }
-           ?: throw McpToolError("No connection \"$connection\" that the AI can see. Call list_connections.")
+    all.firstOrNull { it.id == connection }?.let { return it }
+    val named = all.filter { it.name == connection }
+    // The same name can exist in more than one environment, so a guess can reach the wrong database.
+    if (named.size > 1) {
+      throw McpToolError("More than one connection has the name \"$connection\". Use the id: " +
+                         named.joinToString(", ") { "${it.id} (${it.kind.displayName}, ${it.connectionType.environment})" })
+    }
+    return named.singleOrNull() ?: throw McpToolError("No connection \"$connection\" that the AI can see. Call list_connections.")
   }
 
   /** Runs [block] with the session of [config]. Only one call at a time uses a session. A failed session closes. */
@@ -215,6 +243,7 @@ class McpTools(
 
   companion object {
     const val DEFAULT_LIMIT = 100
+    private const val UNKNOWN = "unknown"
     const val MAX_LIMIT = 1000
     private val LOG = logger<McpTools>()
 

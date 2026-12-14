@@ -60,11 +60,15 @@ class AiFeaturesTest : BasePlatformTestCase() {
     assertTrue(explain.user.contains("column x does not exist"))
   }
 
-  fun `test a production connection shows nothing by default`() {
-    val config = ConnectionConfig().apply { connectionType = ConnectionType.PROD }
-    assertEquals(AiAccess.NONE, config.effectiveAiAccess)
-    config.connectionType = ConnectionType.DEV
-    assertEquals(AiAccess.COLUMNS, config.effectiveAiAccess)
+  fun `test all environments show sample rows by default, and the choice of the user stays`() {
+    val config = ConnectionConfig()
+    for (type in ConnectionType.entries) {
+      config.connectionType = type
+      config.aiAccess = AiAccess.DEFAULT
+      assertEquals(type.toString(), AiAccess.SAMPLE_ROWS, config.effectiveAiAccess)
+      config.aiAccess = AiAccess.NONE
+      assertEquals(type.toString(), AiAccess.NONE, config.effectiveAiAccess)
+    }
     config.aiAccess = AiAccess.SAMPLE_ROWS
     config.aiSampleRows = 3
     val back = XmlSerializer.deserialize(XmlSerializer.serialize(config), ConnectionConfig::class.java)
@@ -249,9 +253,14 @@ class AiFeaturesTest : BasePlatformTestCase() {
     val shop = ConnectionConfig().apply {
       name = "mcp shop"; kind = DataKind.SQLITE; this.file = file.toString(); aiAccess = AiAccess.SAMPLE_ROWS
     }
-    val prod = ConnectionConfig().apply { name = "mcp prod"; kind = DataKind.SQLITE; this.file = file.toString(); connectionType = ConnectionType.PROD }
+    val prod = ConnectionConfig().apply { name = "mcp prod"; kind = DataKind.SQLITE; this.file = file.toString(); connectionType = ConnectionType.PROD; confirmWrites = true }
+    val hidden = ConnectionConfig().apply { name = "mcp hidden"; kind = DataKind.SQLITE; this.file = file.toString(); aiAccess = AiAccess.NONE }
+    val twins = listOf(ConnectionType.DEV, ConnectionType.STAGING).map { type ->
+      ConnectionConfig().apply { name = "mcp twin"; kind = DataKind.SQLITE; this.file = file.toString(); connectionType = type }
+    }
     val names = ConnectionConfig().apply { name = "mcp names"; kind = DataKind.SQLITE; this.file = file.toString(); aiAccess = AiAccess.NAMES }
-    listOf(shop, prod, names).forEach { DataConnections.getInstance().save(it) }
+    val all = listOf(shop, prod, names, hidden) + twins
+    all.forEach { DataConnections.getInstance().save(it) }
     shop.kind.adapter().connect(shop, null).use { session ->
       session.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT, total REAL)")
       for (i in 1..5) session.execute("INSERT INTO orders (customer, total) VALUES ('c$i', $i)")
@@ -291,8 +300,20 @@ class AiFeaturesTest : BasePlatformTestCase() {
       val (connections, _) = tool("list_connections", "{}")
       assertTrue(connections, connections.contains("mcp shop"))
       assertTrue(connections, connections.contains("mcp names"))
-      // A production connection has no AI access by default, so it is not visible.
-      assertFalse(connections, connections.contains("mcp prod"))
+      assertFalse(connections, connections.contains("mcp hidden"))
+      val list = JsonParser.parseString(connections).asJsonObject
+      assertEquals(1, list.get("hidden").asInt)
+      val environments = list.getAsJsonArray("connections").map { it.asJsonObject }.associate { it.get("id").asString to it.get("environment").asString }
+      assertEquals(listOf("unknown", "prod", "dev", "staging"), listOf(shop, prod, twins[0], twins[1]).map { environments[it.id] })
+      val (onlyProd, _) = tool("list_connections", """{"environment":"prod"}""")
+      assertEquals(listOf(prod.id), JsonParser.parseString(onlyProd).asJsonObject.getAsJsonArray("connections").map { it.asJsonObject.get("id").asString })
+      assertTrue(tool("list_connections", """{"environment":"moon"}""").second)
+
+      // A name in two environments needs the id.
+      val (twin, twinError) = tool("run_query", """{"connection":"mcp twin","sql":"SELECT 1"}""")
+      assertTrue(twin, twinError)
+      assertTrue(twin, twins.all { it.id in twin } && "staging" in twin)
+      assertFalse(tool("run_query", """{"connection":"${twins[1].id}","sql":"SELECT 1"}""").second)
       assertFalse(connections, connections.contains(file.toString()))
 
       val (rows, rowsError) = tool("run_query", """{"connection":"mcp shop","sql":"SELECT customer FROM orders ORDER BY id","limit":3}""")
@@ -309,7 +330,9 @@ class AiFeaturesTest : BasePlatformTestCase() {
       // The names level gives no columns and no rows.
       assertTrue(tool("describe_table", """{"connection":"mcp names","table":"orders"}""").second)
       assertTrue(tool("run_query", """{"connection":"mcp names","sql":"SELECT * FROM orders"}""").second)
-      assertTrue(tool("run_query", """{"connection":"mcp prod","sql":"SELECT * FROM orders"}""").second)
+      assertTrue(tool("run_query", """{"connection":"${hidden.id}","sql":"SELECT * FROM orders"}""").second)
+      // A production connection gives rows by default.
+      assertFalse(tool("run_query", """{"connection":"mcp prod","sql":"SELECT * FROM orders"}""").second)
 
       // A write is refused by default.
       AiSettings.mcpAllowWrites = false
@@ -322,6 +345,7 @@ class AiFeaturesTest : BasePlatformTestCase() {
       // With the setting, a connection without write rules takes the write. A connection that confirms writes refuses it.
       AiSettings.mcpAllowWrites = true
       assertFalse(tool("run_query", """{"connection":"mcp shop","sql":"DELETE FROM orders WHERE id = 1"}""").second)
+      assertTrue(tool("run_query", """{"connection":"mcp prod","sql":"DELETE FROM orders"}""").second)
       DataConnections.getInstance().save(shop.copy().apply { confirmWrites = true })
       val (confirm, confirmError) = tool("run_query", """{"connection":"mcp shop","sql":"DELETE FROM orders"}""")
       assertTrue(confirm, confirmError)
@@ -334,7 +358,7 @@ class AiFeaturesTest : BasePlatformTestCase() {
     finally {
       AiSettings.mcpAllowWrites = writes
       server.close()
-      listOf(shop, prod, names).forEach { DataConnections.getInstance().remove(it.id) }
+      all.forEach { DataConnections.getInstance().remove(it.id) }
       Files.deleteIfExists(file)
     }
   }
