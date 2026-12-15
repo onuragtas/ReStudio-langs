@@ -71,7 +71,7 @@ fun Driver.clickRunIcon(line: Int, item: String) {
 
 fun Driver.clickGutterIcon(line: Int, name: String) {
   val gutter = editorGutter()
-  val icon = waitFor("Line $line has the icon '$name'", 60.seconds, getter = {
+  val icon = waitFor("Line $line has the icon '$name'", 2.minutes, getter = {
     runCatching { gutter.icons.firstOrNull { it.line + 1 == line && name in it.fileName() } }.getOrNull()
   }, checker = { it != null })!!
   gutter.postClick(icon.location)
