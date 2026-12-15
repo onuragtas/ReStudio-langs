@@ -27,3 +27,8 @@
 
 - Veritabanı migration'ları ve ayarlar geri alınmaz.
 - Feature, release ve support branch'leri yok. git-flow-next'in ayar biçimi okunmaz.
+
+## Testler
+
+- `./gradlew :gitflow:test`: gerçek geçici repolar. `CombinationTest` rastgele sıralarda sürüm, MR, geri alma, ileri alma ve dönüş yapar; her adımda dosyaları ve listenin durumunu basit bir modelle karşılaştırır. `RESTUDIO_GITFLOW_SEEDS=25` daha çok sıra dener.
+- `./gradlew :gitflow:uiTest`: aynı işlemler gerçek IDE'de. `-Prestudio.gitflow.remote=<boş GitHub reposu>` ile push'lar ve MR'lar GitHub'a gider.

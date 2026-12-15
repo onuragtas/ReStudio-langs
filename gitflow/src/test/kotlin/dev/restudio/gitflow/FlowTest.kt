@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.time.Instant
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 
@@ -36,6 +37,20 @@ class FlowTest {
   @Test
   fun `a task number is not a word such as UTF-8`() {
     assertEquals(setOf("SHOP-12", "PAY2-3"), Tasks.find("SHOP-12: use UTF-8 and SHA-256, see PAY2-3 and x-SHOP-9"))
+  }
+
+  @Test
+  fun `a merge request has its title and its branch`() {
+    fun title(subject: String, body: String) = FlowCommit("a", listOf("b", "c"), "Ada", Instant.EPOCH, subject, body).title
+    val gitHub = "Merge pull request #12 from ada/feature/SHOP-9"
+    assertEquals("Add the search", title(gitHub, "Add the search"))
+    assertEquals(gitHub, title(gitHub, ""))
+    assertEquals("feature/SHOP-9", History.mergedBranch(gitHub))
+    val gitLab = "Merge branch 'feature/SHOP-9' into 'main'"
+    assertEquals("Add the search", title(gitLab, "Add the search\n\nSee merge request shop/shop!12"))
+    assertEquals(gitLab, title(gitLab, "See merge request shop/shop!12"))
+    assertEquals("feature/SHOP-9", History.mergedBranch(gitLab))
+    assertEquals("Merge branch 'hotfix/v1.0.2'", title("Merge branch 'hotfix/v1.0.2'", "Task: SHOP-9"))
   }
 
   @Test

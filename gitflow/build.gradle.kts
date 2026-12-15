@@ -93,11 +93,14 @@ val uiTest by tasks.registering(Test::class) {
   val uiOut = layout.buildDirectory.dir("ui-test")
   val docker = providers.gradleProperty("restudio.data.docker").orElse("false")
   val idePath = providers.gradleProperty("restudio.uiTest.idePath").orElse(forkIdePath.map { file(it).parentFile.absolutePath })
+  // The URL of an empty GitHub repository. Without it, the tests use a repository in a local folder.
+  val flowRemote = providers.gradleProperty("restudio.gitflow.remote").orElse("")
   doFirst {
     systemProperty("path.to.build.plugin", pluginArchive.get().asFile.absolutePath)
     systemProperty("restudio.uiTest.out", uiOut.get().asFile.absolutePath)
     systemProperty("restudio.data.docker", docker.get())
     systemProperty("restudio.uiTest.idePath", idePath.get())
+    systemProperty("restudio.gitflow.remote", flowRemote.get())
   }
   testLogging {
     events("passed", "failed", "skipped")

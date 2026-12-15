@@ -5,8 +5,16 @@ import java.time.Instant
 data class FlowCommit(val hash: String, val parents: List<String>, val author: String, val date: Instant, val subject: String, val body: String) {
   val isMerge: Boolean get() = parents.size > 1
 
+  /** GitHub and GitLab write the title of a merge request into the body. The subject has only the branch. */
+  val title: String
+    get() = body.lineSequence().first().takeIf { isMerge && REQUEST.containsMatchIn(subject) && it.isNotBlank() && !it.startsWith("See merge request ") } ?: subject
+
   /** The task numbers in the message. */
   val tasks: Set<String> get() = Tasks.find("$subject\n$body")
+
+  private companion object {
+    val REQUEST = Regex("""^Merge (?:pull request #\d+ from |branch '[^']+' into ')""")
+  }
 }
 
 /** The task numbers of an issue tracker, for example `SHOP-12`. */
@@ -36,7 +44,7 @@ class HistoryEntry(val commit: FlowCommit, val tags: List<String>, val commits: 
     internal set
 
   val isVersion: Boolean get() = tags.isNotEmpty()
-  val title: String get() = tags.firstOrNull() ?: commit.subject
+  val title: String get() = tags.firstOrNull() ?: commit.title
   val tasks: Set<String> get() = commits.flatMapTo(commit.tasks.toCollection(LinkedHashSet())) { it.tasks }
 
   /** The commits without the merges, because a merge has no change of its own. */
@@ -155,41 +163,49 @@ class History(val ref: String, val tip: String, val entries: List<HistoryEntry>,
         if (parts.size < 2) null else parts.getOrElse(2) { "" }.ifEmpty { parts[1] } to parts[0]
       }.groupBy({ it.first }, { it.second }).mapValues { (_, names) -> names.sortedByDescending { VersionNumber.parse(it) != null } }
 
+    /**
+     * Follows the state of all the steps. Each commit can change the state: an undo, a redo or a return. An undo of such a
+     * commit does the opposite, and a redo does the same again. So an undo of an undo brings the change back.
+     */
     private fun markUndone(entries: List<HistoryEntry>) {
-      val undone = HashSet<String>()
-      // The targets of a commit that undoes something. An undo of this commit brings them back.
-      val targets = HashMap<String, List<String>>()
+      var undone = emptySet<String>()
+      // What a commit did to the state: the added hashes and the removed ones.
+      val effects = HashMap<String, Pair<Set<String>, Set<String>>>()
+      val states = HashMap<String, Set<String>>()
       for ((index, entry) in entries.withIndex()) {
+        val before = undone
+        // The newest commit is the first one in the list.
         for (commit in entry.commits.asReversed() + entry.commit) {
           val text = "${commit.subject}\n${commit.body}"
-          val back = Marker.UNDO.find(text) + OTHER_UNDO.findAll(text).map { it.groupValues[1] }
-          for (hash in back) {
-            val restored = targets[hash]
-            if (restored != null) undone -= restored.toSet() else undone += hash
+          val start = undone
+          for (hash in (Marker.UNDO.find(text) + OTHER_UNDO.findAll(text).map { it.groupValues[1] }).distinct()) {
+            val (added, removed) = effects[hash] ?: NOTHING
+            undone = undone - added + removed + hash
+          }
+          for (hash in Marker.REDO.find(text)) {
+            val (added, removed) = effects[hash] ?: NOTHING
+            undone = undone - removed + added - hash
           }
           val returned = Marker.RETURN.find(text).firstOrNull()
-          val removed = if (returned == null) emptyList() else {
-            val at = entries.indexOfFirst { it.commit.hash == returned }
-            if (at < 0) emptyList() else entries.subList(at + 1, index).map { it.commit.hash }.filter { it !in undone }
+          if (returned != null && returned in states) {
+            undone = states.getValue(returned) + entries.subList(0, index).takeLastWhile { it.commit.hash != returned }.map { it.commit.hash }
           }
-          undone += removed
-          val all = back.filter { it !in targets } + removed
-          if (all.isNotEmpty()) {
-            targets[commit.hash] = all
-            targets[entry.commit.hash] = targets[entry.commit.hash].orEmpty() + all
-          }
-          undone -= Marker.REDO.find(text).toSet()
+          if (undone != start) effects[commit.hash] = (undone - start) to (start - undone)
         }
+        if (undone != before) effects[entry.commit.hash] = (undone - before) to (before - undone)
+        states[entry.commit.hash] = undone
       }
       entries.forEach { it.isUndone = it.commit.hash in undone }
     }
 
+    private val NOTHING = emptySet<String>() to emptySet<String>()
+
     /** The text of `git revert`, and of the known scripts that revert the last hotfix. */
     private val OTHER_UNDO = Regex("""(?:This reverts commit|REVERT LAST HOTFIX) ([0-9a-f]{40})""")
-    private val MERGED = Regex("""^Merge (?:remote-tracking )?branch(?:es)? '([^']+)'""")
+    private val MERGED = Regex("""^Merge (?:(?:remote-tracking )?branch(?:es)? '([^']+)'|pull request #\d+ from [^/\s]+/(\S+))""")
 
     /** The branch that a merge brought, from its subject. */
-    fun mergedBranch(subject: String): String? = MERGED.find(subject)?.groupValues?.get(1)
+    fun mergedBranch(subject: String): String? = MERGED.find(subject)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
 
     private fun FlowCommit.change() = Change(hash, parents[0], isMerge, mergedBranch(subject)?.takeIf { isMerge } ?: subject, author, date)
   }
