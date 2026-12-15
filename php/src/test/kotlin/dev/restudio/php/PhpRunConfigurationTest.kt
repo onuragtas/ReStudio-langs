@@ -66,11 +66,13 @@ class PhpRunConfigurationTest : BasePlatformTestCase() {
 
   fun `test the script producer runs the file from the project view`() {
     val script = PsiManager.getInstance(project).findFile(sampleFile("scripts/probe.php"))!!
+    // The first configuration can start the install of the debugger, so this reads the state before it.
+    val canDebug = PhpSdk.phpDebugAdapter() != null && PhpSdk.node() != null
     val configuration = configurations(PsiLocation(script)).single() as PhpScriptRunConfiguration
     assertEquals("PHP: probe.php", configuration.name)
     assertEquals(sample.toString(), configuration.workingDirectory)
     assertFalse(configuration.canRun(DefaultRunExecutor.EXECUTOR_ID))
-    if (PhpSdk.phpDebugAdapter() == null || PhpSdk.node() == null) return
+    if (!canDebug) return
     assertEquals(PhpDebugDescriptorFactory.SERVER_ID, configuration.serverId)
     assertTrue(configuration.launchConfiguration, configuration.launchConfiguration.contains("-dxdebug.mode=debug"))
   }
