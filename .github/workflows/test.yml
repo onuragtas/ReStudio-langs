@@ -47,7 +47,7 @@ jobs:
       # Some tests open Swing components, so they need a display.
       - name: Run the tests
         shell: bash
-        run: xvfb-run --auto-servernum ./gradlew test --continue
+        run: xvfb-run --auto-servernum .github/gradle.sh test --continue
 
       - name: Show the failures
         if: failure()
@@ -82,7 +82,7 @@ jobs:
 
       - name: Run the data tests against the servers in Docker
         shell: bash
-        run: xvfb-run --auto-servernum ./gradlew :data:test -Prestudio.data.docker=true
+        run: xvfb-run --auto-servernum .github/gradle.sh :data:test -Prestudio.data.docker=true
 
       - name: Show the failures
         if: failure()

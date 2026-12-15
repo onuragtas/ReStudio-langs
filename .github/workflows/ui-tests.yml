@@ -108,7 +108,7 @@ jobs:
         run: |
           for attempt in $(seq 1 "$ATTEMPTS"); do
             if xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24' \
-              ./gradlew ${{ matrix.tasks }} --no-build-cache -Prestudio.uiTest.idePath="$RESTUDIO_IDE"; then
+              .github/gradle.sh ${{ matrix.tasks }} --no-build-cache -Prestudio.uiTest.idePath="$RESTUDIO_IDE"; then
               exit 0
             fi
             echo "::warning::Attempt $attempt of $ATTEMPTS failed"
