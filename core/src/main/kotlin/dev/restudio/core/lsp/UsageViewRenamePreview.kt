@@ -8,7 +8,9 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiManager
 import com.intellij.usageView.UsageInfo
@@ -92,9 +94,11 @@ class UsageViewRenamePreview(
     val finish = { result: WorkspaceEdit? ->
       if (once.compareAndSet(false, true)) ApplicationManager.getApplication().executeOnPooledThread { done(result) }
     }
-    ReadAction.nonBlocking<Pair<List<Pair<Usage, EditPart>>, List<Usage>>> { usages(edit) to warningUsages(warnings) }
+    ReadAction.nonBlocking<Triple<List<Pair<Usage, EditPart>>, List<Usage>, Map<Document, CharSequence>>> {
+      Triple(usages(edit), warningUsages(warnings), texts(edit))
+    }
       .expireWith(project)
-      .finishOnUiThread(ModalityState.nonModal()) { (usages, warned) -> showView(edit, params, warnings, usages, warned, finish) }
+      .finishOnUiThread(ModalityState.nonModal()) { (usages, warned, texts) -> showView(edit, params, warnings, usages, warned, texts, finish) }
       .submit(AppExecutorUtil.getAppExecutorService())
       .onError { error ->
         LOG.warn("Cannot show the rename preview", error)
@@ -102,6 +106,12 @@ class UsageViewRenamePreview(
       }
       .onProcessed { if (project.isDisposed) finish(null) }
   }
+
+  /** The texts of the files that [edit] changes. */
+  private fun texts(edit: WorkspaceEdit): Map<Document, CharSequence> =
+    EditParts.of(edit).filterIsInstance<EditPart.Text>().map { it.uri }.distinct()
+      .mapNotNull { uri -> findFile(uri)?.let { FileDocumentManager.getInstance().getDocument(it) } }
+      .associateWith { it.immutableCharSequence }
 
   private fun usages(edit: WorkspaceEdit): List<Pair<Usage, EditPart>> =
     EditParts.of(edit).mapNotNull { part ->
@@ -138,6 +148,7 @@ class UsageViewRenamePreview(
     warnings: RenameWarnings?,
     usages: List<Pair<Usage, EditPart>>,
     warned: List<Usage>,
+    texts: Map<Document, CharSequence>,
     finish: (WorkspaceEdit?) -> Unit,
   ) {
     if (project.isDisposed) return finish(null)
@@ -157,11 +168,18 @@ class UsageViewRenamePreview(
     val view = UsageViewManager.getInstance(project).showUsages(UsageTarget.EMPTY_ARRAY, shown.toTypedArray(), presentation)
     view.addPerformOperationAction(
       {
+        if (texts.any { (document, text) -> !StringUtil.equals(document.immutableCharSequence, text) }) {
+          // The view closes after this, and that cancels the rename.
+          Messages.showErrorDialog(project, CoreBundle.message("lsp.rename.preview.changed"), presentation.tabText)
+          return@addPerformOperationAction
+        }
         EditParts.remove(edit, view.excludedUsages.mapNotNull { parts[it] })
         finish(edit)
       },
       null,
-      CoreBundle.message("lsp.rename.preview.changed"),
+      // An empty text switches off the check of the platform. That check refuses the rename after a change of any file
+      // of the project, for example when the IDE saves its settings. The check above looks only at the files of the edit.
+      "",
       CoreBundle.message("lsp.rename.preview.apply"),
       false,
       // The edit needs no index. Without this, the button stays off when the IDE updates its index while the view opens.
