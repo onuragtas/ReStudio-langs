@@ -49,6 +49,8 @@
                                 implementationClass="dev.restudio.spring.boot.ConfigDocumentationProvider"/>
     <lang.documentationProvider language="yaml" order="first"
                                 implementationClass="dev.restudio.spring.boot.ConfigDocumentationProvider"/>
+    <properties.implicitPropertyUsageProvider implementation="dev.restudio.spring.boot.ConfigPropertyUsageProvider"/>
+    <pluginAdvertiserSuppressor implementation="dev.restudio.spring.boot.ConfigFileAdvertiserSuppressor"/>
     <gotoDeclarationHandler implementation="dev.restudio.spring.boot.ConfigGotoDeclarationHandler"/>
 
     <configurationType implementation="dev.restudio.spring.boot.run.SpringBootConfigurationType"/>

@@ -26,7 +26,9 @@ object ConfigFiles {
   private val NAME = Regex("(application|bootstrap)(-[\\w.-]+)?\\.(properties|ya?ml)")
 
   /** Returns true when the file name is `application.properties`, `application-dev.yml`, `bootstrap.yaml` and so on. */
-  fun isConfigFile(file: PsiFile?): Boolean = file != null && NAME.matches(file.name)
+  fun isConfigFile(name: String): Boolean = NAME.matches(name)
+
+  fun isConfigFile(file: PsiFile?): Boolean = file != null && isConfigFile(file.name)
 
   /** Returns the configuration files in the source and resource roots of [module] and its dependencies. */
   fun configFiles(module: Module): List<PsiFile> {

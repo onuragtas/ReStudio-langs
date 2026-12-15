@@ -2,9 +2,11 @@ package dev.restudio.spring
 
 import com.intellij.codeInsight.navigation.actions.GotoDeclarationAction
 import com.intellij.lang.annotation.HighlightSeverity
+import com.intellij.lang.properties.codeInspection.unused.UnusedPropertyInspection
 import com.intellij.lang.properties.psi.Property
 import com.intellij.psi.PsiField
 import dev.restudio.spring.boot.ConfigDocumentationProvider
+import dev.restudio.spring.boot.ConfigFileAdvertiserSuppressor
 import dev.restudio.spring.boot.ConfigKeyInspection
 import org.jetbrains.yaml.psi.YAMLKeyValue
 
@@ -53,6 +55,21 @@ class SpringBootConfigTest : SpringTestCase() {
     """.trimIndent())
     val warnings = myFixture.doHighlighting(HighlightSeverity.WARNING).map { it.description }
     assertEquals(listOf("Cannot resolve configuration property 'server.prot'"), warnings)
+  }
+
+  fun `test a Spring key is not an unused property`() {
+    myFixture.enableInspections(UnusedPropertyInspection())
+    myFixture.configureByText("application.properties", "server.port=8081\napp.custom.key=1\n")
+    assertEmpty(myFixture.doHighlighting(HighlightSeverity.WARNING).map { it.description })
+    myFixture.configureByText("messages.properties", "server.port=8081\n")
+    assertSize(1, myFixture.doHighlighting(HighlightSeverity.WARNING))
+  }
+
+  fun `test no advertisement in the configuration files`() {
+    for ((name, expected) in mapOf("application.properties" to true, "application-dev.yml" to true, "other.yml" to false)) {
+      val file = myFixture.configureByText(name, "").virtualFile
+      assertEquals(name, expected, ConfigFileAdvertiserSuppressor().isSuppressedFor(project, file))
+    }
   }
 
   fun `test unknown yaml keys`() {
