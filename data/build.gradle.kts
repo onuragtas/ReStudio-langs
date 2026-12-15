@@ -13,7 +13,10 @@ version = providers.gradleProperty("restudio.version").get()
 val mongoLegacy: SourceSet by sourceSets.creating
 
 repositories {
-  mavenCentral()
+  mavenCentral {
+    // The plugins are in the JetBrains repositories. A request to Maven Central can fail with "too many requests".
+    content { excludeGroup("com.jetbrains.plugins") }
+  }
   intellijPlatform {
     defaultRepositories()
   }
