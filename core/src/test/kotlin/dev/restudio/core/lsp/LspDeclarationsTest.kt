@@ -9,6 +9,8 @@ import org.eclipse.lsp4j.TextDocumentIdentifier
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.jsonrpc.messages.Message
 import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
+import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage
 
 class LspDeclarationsTest : BasePlatformTestCase() {
@@ -26,6 +28,23 @@ class LspDeclarationsTest : BasePlatformTestCase() {
     send(tracker, request("2", uri, Position(101, 9)))
     send(tracker, response("2", listOf(Location(uri, Range(Position(17, 1), Position(17, 13))))))
     assertNull(declarations.declaration("/p/a.go"))
+  }
+
+  fun `test a late answer to a cancelled request keeps the declaration`() {
+    val declarations = LspDeclarations()
+    val tracker = DefinitionTracker(declarations::record)
+    val name = listOf(Location(uri, Range(Position(9, 27), Position(9, 33))))
+    send(tracker, request("1", uri, Position(9, 28)))
+    send(tracker, request("2", uri, Position(9, 30)))
+    send(tracker, response("2", name))
+    send(tracker, response("1", null).apply { error = ResponseError(ResponseErrorCode.RequestCancelled, "cancelled", null) })
+    assertEquals(Position(9, 30), declarations.declaration("/p/a.go"))
+    // The server can also finish an old request, for example at a word before the name.
+    send(tracker, request("3", uri, Position(9, 10)))
+    send(tracker, request("4", uri, Position(9, 31)))
+    send(tracker, response("4", name))
+    send(tracker, response("3", listOf(Location("file:///p/b.go", Range(Position(0, 0), Position(0, 5))))))
+    assertEquals(Position(9, 31), declarations.declaration("/p/a.go"))
   }
 
   fun `test the name itself is no target, but a range with more lines stays`() {

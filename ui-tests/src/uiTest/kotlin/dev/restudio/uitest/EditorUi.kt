@@ -67,6 +67,17 @@ fun JEditorUiComponent.linkClickAt(offset: Int) {
 }
 
 /**
+ * Moves the mouse with the link key from [from] to [to], then clicks there. The caret stays at its place until the click.
+ * Each step asks the language server again, so the answer of an earlier step can come late.
+ */
+fun JEditorUiComponent.linkHoverAndClick(from: Int, to: Int) {
+  val modifier = if (isMac) InputEvent.META_DOWN_MASK else InputEvent.CTRL_DOWN_MASK
+  val points = interact { (from..to).map { offsetToXY(it).let { point -> Point(point.x + 2, point.y + getLineHeight() / 2) } } }
+  for (point in points) postClick(point, times = 0, modifiers = modifier)
+  postClick(points.last(), modifiers = modifier)
+}
+
+/**
  * Posts the mouse events of a click to the event queue of the IDE, as the operating system does. The keys of the driver robot
  * work only while the IDE window has the focus, and a person can use the computer during the test.
  */

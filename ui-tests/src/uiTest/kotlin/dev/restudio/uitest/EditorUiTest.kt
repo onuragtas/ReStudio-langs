@@ -24,6 +24,70 @@ class EditorUiTest {
   @Test
   fun csharp() = run(EditorSamples.csharp)
 
+  /** A method that an interface declares, with its parameters on the next line. The interface is in the project or in a library. */
+  @Test
+  fun csharpInterfaceMethod() {
+    val project = UiTestIde.newProject("editor-interface").writeFiles(mapOf(
+      "Shop.csproj" to EditorSamples.csharp.files.getValue("Shop.csproj"),
+      "Handler.cs" to """
+namespace Shop;
+
+public interface IHandler<TIn, TOut>
+{
+    Task<TOut> Handle(TIn request, CancellationToken token);
+}
+
+public class Handler : IHandler<string, List<int>>
+{
+    public async Task<List<int>> Handle(
+        string request, CancellationToken token)
+    {
+        await Task.Yield();
+        return [request.Length];
+    }
+}
+
+public class ByLength : IComparer<string>
+{
+    public int Compare(
+        string? left, string? right)
+    {
+        return (left?.Length ?? 0) - (right?.Length ?? 0);
+    }
+}
+""",
+      "Program.cs" to """
+namespace Shop;
+
+public static class Program
+{
+    public static async Task Main()
+    {
+        var handler = new Handler();
+        await handler.Handle("a", default);
+        Console.WriteLine(new ByLength().Compare("a", "b"));
+    }
+}
+""",
+    ))
+    UiTestIde.run("editor-interface", project) {
+      waitForProjectOpen(3.minutes)
+      checks("editor-interface") {
+        check("go to declaration") { waitForServer("Program.cs", "handler.Handle(", "Handle", Place("Handler.cs", 10)) }
+        for ((context, word, usage) in listOf(Triple("List<int>> Handle(", "Handle", "handler.Handle(\"a\", default)"), Triple("int Compare(", "Compare", "Compare(\"a\", \"b\")"))) {
+          for (round in 1..5) check("link click $round on $word shows its use") {
+            val editor = open("Handler.cs")
+            editor.moveCaretToOffset(editor.offsetOf("namespace Shop"))
+            val start = editor.offsetOf(context, word)
+            editor.linkHoverAndClick(start, start + word.length - 1)
+            waitFor("The popup has the use", 15.seconds, getter = { usagesInPopup() }) { rows -> rows.any { usage.compact() in it.compact() } }
+            editor.escape()
+          }
+        }
+      }
+    }
+  }
+
   private fun run(sample: EditorSample) {
     val project = UiTestIde.newProject("editor-${sample.name}").writeFiles(sample.files)
     UiTestIde.run("editor-${sample.name}", project) {
@@ -52,8 +116,11 @@ class EditorUiTest {
       editor.waitForSelection(word.word)
     }
     check("triple click selects the line") {
-      editor.clickAt(middle(sample.declared), times = 3)
-      editor.waitForSelection(editor.getLineText(editor.getLineNumber(sample.declared.context)).trim())
+      val line = editor.getLineText(editor.getLineNumber(sample.declared.context)).trim()
+      // On a slow computer, the third click can come too late and count as a new one.
+      waitFor("The selection is '$line'", 30.seconds, interval = 2.seconds, getter = { editor.getSelection()?.trim() }) {
+        (it == line).also { done -> if (!done) editor.clickAt(middle(sample.declared), times = 3) }
+      }
     }
     check("extend selection starts with the word") {
       editor.removeSelection()

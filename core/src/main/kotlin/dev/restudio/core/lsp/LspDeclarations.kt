@@ -95,6 +95,9 @@ class LspDeclarations {
 class DefinitionTracker(private val record: (path: String, position: Position?) -> Unit) {
   private val requests = ConcurrentHashMap<String, Request>()
 
+  /** The newest request of each file. The key is the host path of the file. */
+  private val newest = ConcurrentHashMap<String, Request>()
+
   /** Returns the URI of [message] when it is a definition request. Call it before a filter changes the URI. */
   fun hostUri(message: Message): String? = definitionParams(message)?.textDocument?.uri
 
@@ -108,13 +111,17 @@ class DefinitionTracker(private val record: (path: String, position: Position?) 
       is RequestMessage -> {
         val params = definitionParams(message) ?: return
         val path = hostUri?.let { runCatching { URI(it).path }.getOrNull() } ?: return
-        requests[message.id] = Request(path, params.textDocument.uri, params.position)
+        val request = Request(path, params.textDocument.uri, params.position)
+        requests[message.id] = request
+        newest[path] = request
       }
       is ResponseMessage -> {
         val request = requests.remove(message.id) ?: return
         val declaration = LspDeclarations.ranges(message.result, request.serverUri)
           .firstOrNull { with(LspDeclarations) { it.contains(request.position) } }
-        record(request.path, request.position.takeIf { declaration != null })
+        // Each move of the mouse with the link key cancels the request before it. The answer to a cancelled request can
+        // come after the newer one, and it must not remove the declaration.
+        if (message.error == null && newest[request.path] === request) record(request.path, request.position.takeIf { declaration != null })
         // LSP4IJ goes from the name to the same name when the server gives no "declaration" modifier in its semantic
         // tokens (Roslyn LS). Without a target, the IDE asks LspDeclarationProvider and shows the usages. A range with
         // more lines can be the body that has the use (Phpactor), so it stays.
