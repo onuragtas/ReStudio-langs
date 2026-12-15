@@ -72,10 +72,20 @@ fun Driver.clickGutterIcon(line: Int, name: String) {
   gutter.postClick(icon.location)
 }
 
+@Remote("com.intellij.ide.ActivityTracker")
+private interface RemoteActivityTracker {
+  fun getInstance(): RemoteActivityTracker
+  fun inc()
+}
+
+/** Makes the IDE update its toolbars. It does this only after an activity of the user, and a test has no mouse and no keys. */
+private fun Driver.updateToolbars() = utility(RemoteActivityTracker::class).getInstance().inc()
+
 /** Clicks the toolbar button [name] of the debugger. */
 fun Driver.clickDebugButton(name: String) {
   // A button is off for a moment after each step of the program.
-  val button = waitFor("The button '$name' is on", 15.seconds, interval = 200.milliseconds, getter = {
+  val button = waitFor("The button '$name' is on", 30.seconds, interval = 500.milliseconds, getter = {
+    updateToolbars()
     ui.xx("//div[(@class='ActionButton' or @class='MyActionButton') and starts-with(@accessiblename, '$name')]").list().firstOrNull { it.component.isEnabled() }
   }, checker = { it != null })!!
   button.postClick(button.component.let { java.awt.Point(it.width / 2, it.height / 2) })
@@ -84,7 +94,10 @@ fun Driver.clickDebugButton(name: String) {
 /** Clicks the button "Do Refactor" of the rename preview. It is off until the search for the usages ends. */
 fun Driver.applyRename() {
   val button = ui.x("//div[contains(@class, 'Button') and @visible_text='Do Refactor']")
-  waitFor("The button 'Do Refactor' is on", 30.seconds) { button.component.isEnabled() }
+  waitFor("The button 'Do Refactor' is on", 30.seconds) {
+    updateToolbars()
+    button.component.isEnabled()
+  }
   button.clickMiddle()
 }
 

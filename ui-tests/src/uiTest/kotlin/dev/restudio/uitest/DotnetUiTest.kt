@@ -44,7 +44,8 @@ class DotnetUiTest {
         check("build of the solution shows its result") {
           projectTree().clickRow { "Solution" in it }
           invokeAction("ReStudio.Dotnet.Build", now = false, component = projectTree().component)
-          waitForText("//div[@class='EditorComponentImpl' or contains(@class, 'ConsoleView') or contains(@class, 'RunContent')]", "Build succeeded", timeout = 4.minutes)
+          // The warnings of the solution can move this line out of the visible part, so this reads the full text.
+          waitFor("The console has the result", 4.minutes, getter = { consoleText() }) { "Build succeeded" in it }
         }
         check("rename changes the other projects") {
           val editor = open("src/Shop.Domain/Product.cs")

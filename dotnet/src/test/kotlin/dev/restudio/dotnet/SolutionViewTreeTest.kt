@@ -229,7 +229,10 @@ class SolutionViewTreeTest : BasePlatformTestCase() {
         legacyDirectory.createChildData(this, "Order.cs")
         legacyDirectory.findChild("Program.cs")!!.delete(this)
       }
-      com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      // The listener gets the events one after the other and changes the project files later.
+      com.intellij.testFramework.PlatformTestUtil.waitWithEventsDispatching(
+        "The old project has the new file only", { Files.readString(legacy.resolve("Old.csproj")).let { "Order.cs" in it && "Program.cs" !in it } }, 10,
+      )
       assertEquals(
         "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <ItemGroup>\n    <None Update=\"config.json\" CopyToOutputDirectory=\"Always\" />\n  </ItemGroup>\n</Project>\n",
         Files.readString(sdk.resolve("Sdk.csproj")),
