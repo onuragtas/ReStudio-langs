@@ -8,10 +8,12 @@ import com.intellij.openapi.diagnostic.debug
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
+import com.intellij.openapi.util.Key
 import com.redhat.devtools.lsp4ij.LanguageServerManager
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor
 import com.redhat.devtools.lsp4ij.ServerStatus
 import com.redhat.devtools.lsp4ij.client.LanguageClientImpl
+import dev.restudio.core.lsp.ManagedServers
 import dev.restudio.core.sdk.ToolLocator
 import dev.restudio.web.settings.WebSettings
 import java.nio.file.Path
@@ -131,13 +133,29 @@ class VueLanguageClient(project: Project) : LanguageClientImpl(project) {
 /** Gives vtsls the settings of [VtslsLanguageClient.settings]. */
 class VtslsLanguageClient(project: Project) : LanguageClientImpl(project) {
   override fun createSettings(): Any {
-    val settings = settings(VueBridge.vtslsSettings(), WebSettings.getInstanceOrNull()?.projectDiagnostics ?: false)
+    val vue = VueBridge.vtslsSettings()
+    if (vue == null) project.putUserData(STARTED_WITHOUT_VUE, true)
+    val settings = settings(vue, WebSettings.getInstanceOrNull()?.projectDiagnostics ?: false)
     LOG.debug { "vtsls settings: $settings" }
     return settings
   }
 
   companion object {
     private val LOG = logger<VtslsLanguageClient>()
+
+    /** vtsls of the project got its settings before Vue LS was installed. It loads the plugins only at its start. */
+    private val STARTED_WITHOUT_VUE = Key.create<Boolean>("restudio.vtsls.without.vue")
+
+    /**
+     * Starts vtsls again when it runs without `@vue/typescript-plugin`. Call it when Vue LS is installed. Without this,
+     * a `.vue` file has no TypeScript errors and no declarations until the next start of the IDE.
+     */
+    fun restartForVue(project: Project): Boolean {
+      if (project.getUserData(STARTED_WITHOUT_VUE) != true || VueBridge.vtslsSettings() == null) return false
+      project.putUserData(STARTED_WITHOUT_VUE, null)
+      ManagedServers.restart(project, VTSLS_SERVER_ID)
+      return true
+    }
 
     /**
      * The completion settings of vtsls.

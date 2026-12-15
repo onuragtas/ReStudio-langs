@@ -65,6 +65,7 @@ object TypeScriptServer {
 class VueServerFactory : LanguageServerFactory {
   override fun createConnectionProvider(project: Project): StreamConnectionProvider {
     val command = listOf(NodeSdk.serverCommand(project, WebTools.VUE, "restudio.vue"), "--stdio")
+    VtslsLanguageClient.restartForVue(project)
     return connection(project, StdioTee.wrap("restudio.vue", command))
   }
 
