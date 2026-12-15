@@ -6,6 +6,8 @@ import com.intellij.driver.sdk.waitFor
 import com.intellij.driver.sdk.waitForProjectOpen
 import dev.restudio.data.ui.UiTestIde
 import org.junit.jupiter.api.Test
+import java.awt.Point
+import java.nio.file.Files
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -46,6 +48,34 @@ class DotnetUiTest {
           invokeAction("ReStudio.Dotnet.Build", now = false, component = projectTree().component)
           // The warnings of the solution can move this line out of the visible part, so this reads the full text.
           waitFor("The console has the result", 4.minutes, getter = { consoleText() }) { "Build succeeded" in it }
+        }
+        check("clean removes the output and rebuild makes it again") {
+          val output = project.resolve("src/Shop.Domain/bin/Debug/net10.0/Shop.Domain.dll")
+          check(Files.exists(output)) { "The build made no $output" }
+          projectTree().clickRow { "Solution" in it }
+          invokeAction("ReStudio.Dotnet.Clean", now = false, component = projectTree().component)
+          waitFor("Clean removes the output", 2.minutes) { !Files.exists(output) }
+          // Clean writes its last line after it removes the files.
+          Thread.sleep(3000)
+          projectTree().clickRow { "Solution" in it }
+          invokeAction("ReStudio.Dotnet.Rebuild", now = false, component = projectTree().component)
+          waitFor("Rebuild makes the output", 4.minutes) { Files.exists(output) }
+        }
+        check("the startup project gets the run configuration") {
+          projectTree().clickRow { "Shop.Worker" in it }
+          invokeAction("ReStudio.Dotnet.SetStartupProject", now = false, component = projectTree().component)
+          waitFor("The run configuration is selected", 60.seconds, getter = { selectedRunConfiguration() }) { "Shop.Worker" in it }
+        }
+        check("a reference to a project goes into the project file") {
+          projectTree().clickRow { "Shop.Worker" in it }
+          invokeAction("ReStudio.Dotnet.AddProjectReference", now = false, component = projectTree().component)
+          val list = ui.x("$DIALOG//div[@class='CheckBoxList']")
+          waitFor("The dialog shows the projects", 30.seconds) { list.present() }
+          val row = list.getAllTexts().first { it.text == "Shop.Infrastructure" }
+          list.click(Point(12, row.point.y))
+          clickDialogButton("OK")
+          val file = project.resolve("src/Shop.Worker/Shop.Worker.csproj")
+          waitFor("The project file has the reference", 60.seconds, getter = { Files.readString(file) }) { "Shop.Infrastructure.csproj" in it }
         }
         check("rename changes the other projects") {
           val editor = open("src/Shop.Domain/Product.cs")

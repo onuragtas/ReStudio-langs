@@ -93,3 +93,18 @@ interface RemoteToolWindow {
 fun Driver.showToolWindow(id: String) = withContext(OnDispatcher.EDT) {
   checkNotNull(service<RemoteToolWindows>(singleProject()).getToolWindow(id)) { "No tool window $id" }.show()
 }
+
+@Remote("com.intellij.execution.RunManager")
+interface RemoteRunManager {
+  fun getSelectedConfiguration(): RemoteRunSettings?
+}
+
+@Remote("com.intellij.execution.RunnerAndConfigurationSettings")
+interface RemoteRunSettings {
+  fun getName(): String
+}
+
+/** The name of the run configuration in the toolbar, or an empty text. */
+fun Driver.selectedRunConfiguration(): String = withContext(OnDispatcher.EDT) {
+  service<RemoteRunManager>(singleProject()).getSelectedConfiguration()?.getName().orEmpty()
+}

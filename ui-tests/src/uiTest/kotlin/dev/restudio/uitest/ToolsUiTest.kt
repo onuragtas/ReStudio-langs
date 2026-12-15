@@ -43,10 +43,12 @@ class ToolsUiTest {
   @Test
   fun php() {
     val project = UiTestIde.newProject("tools-php").writeFiles(mapOf(
-      "composer.json" to """{ "name": "restudio/shop", "require-dev": { "phpunit/phpunit": "^12.0" },
+      "composer.json" to """{ "name": "restudio/shop", "require-dev": { "phpunit/phpunit": "^12.0", "friendsofphp/php-cs-fixer": "^3.90" },
         "autoload": { "psr-4": { "App\\": "src/" } }, "autoload-dev": { "psr-4": { "Tests\\": "tests/" } } }""",
       "phpunit.xml" to "<phpunit bootstrap=\"vendor/autoload.php\"><testsuites><testsuite name=\"all\"><directory>tests</directory></testsuite></testsuites></phpunit>",
       "phpstan.neon" to "parameters:\n    level: 6\n    paths:\n        - src",
+      ".php-cs-fixer.php" to "<?php\n\nreturn (new PhpCsFixer\\Config())->setUnsupportedPhpVersionAllowed(true)->setRules(['@PSR12' => true, 'single_quote' => true]);",
+      "examples/Ugly.php" to "<?php\n\nnamespace App;\n\nclass Ugly{\n  function hello(\$who){ return \"hi\"; }\n}",
       "src/Price.php" to "<?php\n\nnamespace App;\n\nclass Price\n{\n    public function total(int \$value): int\n    {\n        return \$value + 1;\n    }\n\n    public function name(): string\n    {\n        return 42;\n    }\n}",
       // This file is not in the paths of PHPStan. A syntax error hides the problems of the other files.
       "examples/Loop.php" to "<?php\n\nnamespace App;\n\nclass Loop\n{\n    public function run(): void\n    {\n        fore\n    }\n}",
@@ -63,8 +65,52 @@ class ToolsUiTest {
           editor.action("RestudioPhp.RunPhpStan")
           waitForProblem(editor, "PHPStan:")
         }
+        check("reformat code uses the PHP CS Fixer of the project") { reformat("examples/Ugly.php", "class Ugly\n{\n", "return 'hi';") }
         check("a live template writes a loop") { expandTemplate("examples/Loop.php", "fore", "foreach (") }
         paintWindows("tools-php")
+      }
+    }
+  }
+
+  @Test
+  fun pest() {
+    val project = UiTestIde.newProject("tools-pest").writeFiles(mapOf(
+      "composer.json" to """{ "name": "restudio/pest", "require-dev": { "pestphp/pest": "^4.0" },
+        "config": { "allow-plugins": { "pestphp/pest-plugin": true } } }""",
+      "phpunit.xml" to "<phpunit bootstrap=\"vendor/autoload.php\"><testsuites><testsuite name=\"all\"><directory>tests</directory></testsuite></testsuites></phpunit>",
+      "tests/SumTest.php" to "<?php\n\ntest('adds', function () {\n    expect(1 + 2)->toBe(3);\n});\n\nit('is wrong', function () {\n    expect(1 + 2)->toBe(4);\n});",
+    ))
+    project.run("composer", "install", "--no-interaction", "--quiet")
+    UiTestIde.run("tools-pest", project) {
+      waitForProjectOpen(3.minutes)
+      checks("tools-pest") {
+        check("a Pest test that passes") { runTest("tests/SumTest.php", "test('adds'", "1 test passed") }
+        check("a Pest test that fails") { runTest("tests/SumTest.php", "it('is wrong'", "1 test failed") }
+        paintWindows("tools-pest")
+      }
+    }
+  }
+
+  @Test
+  fun jestAndVue() {
+    val project = UiTestIde.newProject("tools-vue").writeFiles(mapOf(
+      "package.json" to """{ "name": "shop-vue", "private": true,
+        "dependencies": { "vue": "^3.5.0" }, "devDependencies": { "jest": "^30.0.0", "typescript": "^5.9.0" } }""",
+      "tsconfig.json" to """{ "compilerOptions": { "strict": true, "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "lib": ["ES2022", "DOM"] }, "include": ["src"] }""",
+      "src/price.ts" to "export function withTax(value: number): number {\n  return value * 1.2\n}",
+      "src/Price.vue" to "<script setup lang=\"ts\">\nimport { withTax } from './price'\n\nconst total: string = withTax(10)\n</script>\n\n<template>\n  <b>{{ total }}</b>\n</template>",
+      "sum.js" to "module.exports = (a, b) => a + b",
+      "sum.test.js" to "const sum = require('./sum')\n\ntest('adds', () => {\n  expect(sum(1, 2)).toBe(3)\n})\n\ntest('is wrong', () => {\n  expect(sum(1, 2)).toBe(4)\n})",
+    ))
+    project.run("npm", "install", "--no-audit", "--no-fund")
+    UiTestIde.run("tools-vue", project) {
+      waitForProjectOpen(3.minutes)
+      checks("tools-vue") {
+        check("a Jest test that passes") { runTest("sum.test.js", "test('adds'", "1 test passed") }
+        check("a Jest test that fails") { runTest("sum.test.js", "test('is wrong'", "1 test failed") }
+        check("a type error in a Vue file is a problem") { waitForProblem(open("src/Price.vue"), "not assignable") }
+        check("go to declaration leaves the Vue file") { waitForServer("src/Price.vue", "= withTax(10)", "withTax", Place("price.ts", 1)) }
+        paintWindows("tools-vue")
       }
     }
   }
