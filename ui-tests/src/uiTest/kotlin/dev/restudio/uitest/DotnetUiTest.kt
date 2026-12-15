@@ -52,7 +52,7 @@ class DotnetUiTest {
           rename(editor, "GrossPrice")
           // The rename changes more than one file, so the IDE shows its changes first.
           waitForText("//div[@class='InternalDecoratorImpl']", "Changes to rename to 'GrossPrice'", "Shop.Domain.Tests")
-          ui.x("//div[contains(@class, 'Button') and @visible_text='Do Refactor']").clickMiddle()
+          applyRename()
           waitFor("The service has the new name", 30.seconds) { "p.GrossPrice(rate)" in open(service).text }
           waitFor("The test has the new name", 30.seconds) { "product.GrossPrice(0.2m)" in open("tests/Shop.Domain.Tests/ProductTests.cs").text }
         }

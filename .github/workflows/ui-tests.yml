@@ -92,6 +92,11 @@ jobs:
           archive-dir: ${{ inputs.ide-artifact != '' && format('{0}/ide-archive', runner.temp) || '' }}
           remove-plugins: core go dotnet php web spring data gitflow
 
+      # Ubuntu stops the sandbox of the embedded browser. Then the IDE shows no web page, for example the bean graph.
+      - name: Allow the sandbox of the embedded browser
+        shell: bash
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Run the UI tests
         shell: bash
         env:

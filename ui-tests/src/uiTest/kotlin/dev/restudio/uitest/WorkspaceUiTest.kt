@@ -58,7 +58,7 @@ class WorkspaceUiTest {
           editor.moveCaretToOffset(editor.offsetOf("func Total", "Total") + 2)
           rename(editor, "Sum")
           waitForText(TOOL_WINDOW, "Changes to rename to 'Sum'")
-          ui.x("//div[contains(@class, 'Button') and @visible_text='Do Refactor']").clickMiddle()
+          applyRename()
           waitFor("The other file has the new name", 30.seconds) { "price.Sum(1)" in open("main.go").text }
         }
         check("the settings show the tools") {

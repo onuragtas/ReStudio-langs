@@ -81,6 +81,13 @@ fun Driver.clickDebugButton(name: String) {
   button.postClick(button.component.let { java.awt.Point(it.width / 2, it.height / 2) })
 }
 
+/** Clicks the button "Do Refactor" of the rename preview. It is off until the search for the usages ends. */
+fun Driver.applyRename() {
+  val button = ui.x("//div[contains(@class, 'Button') and @visible_text='Do Refactor']")
+  waitFor("The button 'Do Refactor' is on", 30.seconds) { button.component.isEnabled() }
+  button.clickMiddle()
+}
+
 fun Driver.waitForStop(place: Place) =
   waitFor("The program stops at $place", 3.minutes, getter = { suspendedAt() }, checker = { it == place })
 
