@@ -13,6 +13,7 @@ import com.intellij.driver.sdk.ui.components.common.JEditorUiComponent
 import com.intellij.driver.sdk.ui.components.elements.JTreeUiComponent
 import com.intellij.driver.sdk.ui.ui
 import com.intellij.driver.sdk.waitFor
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -50,27 +51,43 @@ fun Driver.suspendedAt(): Place? = withContext(OnDispatcher.EDT) {
 private fun Driver.editorGutter() = ui.gutter("//div[@class='EditorTabs']//div[@class='EditorGutterComponentImpl']")
 
 /** The lines (from 1) that have the run icon in the gutter of the selected editor. */
-fun Driver.runIcons(): List<Int> =
-  editorGutter().icons.filter { "run" in it.fileName() }.map { it.line + 1 }
+fun Driver.runIcons(): List<Int> = gutterIcons("run")
+
+/** The lines with an icon of the gutter whose file name contains [name]. */
+fun Driver.gutterIcons(name: String): List<Int> =
+  // The highlighting can replace the icons while the test reads them.
+  runCatching { editorGutter().icons.filter { name in it.fileName() }.map { it.line + 1 } }.getOrDefault(emptyList())
 
 /** Clicks the run icon on [line] and the item of the menu that starts with [item], for example "Debug". */
 fun Driver.clickRunIcon(line: Int, item: String) {
+  clickGutterIcon(line, "run")
+  clickInPopup(item) { it.startsWith(item) }
+}
+
+fun Driver.clickGutterIcon(line: Int, name: String) {
   val gutter = editorGutter()
-  val icon = waitFor("Line $line has a run icon", 60.seconds, getter = {
-    gutter.icons.firstOrNull { it.line + 1 == line && "run" in it.fileName() }
+  val icon = waitFor("Line $line has the icon '$name'", 60.seconds, getter = {
+    runCatching { gutter.icons.firstOrNull { it.line + 1 == line && name in it.fileName() } }.getOrNull()
   }, checker = { it != null })!!
   gutter.postClick(icon.location)
-  clickInPopup(item) { it.startsWith(item) }
 }
 
 /** Clicks the toolbar button [name] of the debugger. */
 fun Driver.clickDebugButton(name: String) {
-  val button = ui.xx("//div[(@class='ActionButton' or @class='MyActionButton') and @accessiblename='$name']").list().firstOrNull() ?: error("No button '$name'")
+  // A button is off for a moment after each step of the program.
+  val button = waitFor("The button '$name' is on", 15.seconds, interval = 200.milliseconds, getter = {
+    ui.xx("//div[(@class='ActionButton' or @class='MyActionButton') and starts-with(@accessiblename, '$name')]").list().firstOrNull { it.component.isEnabled() }
+  }, checker = { it != null })!!
   button.postClick(button.component.let { java.awt.Point(it.width / 2, it.height / 2) })
 }
 
 fun Driver.waitForStop(place: Place) =
   waitFor("The program stops at $place", 3.minutes, getter = { suspendedAt() }, checker = { it == place })
+
+/** The text of the balloons and the popups. */
+fun Driver.notifications(): String =
+  ui.xx("//div[contains(@class, 'Balloon') or contains(@class, 'NotificationsPanel') or @class='HeavyWeightWindow']").list()
+    .joinToString(" ") { runCatching { it.getAllTexts().joinToString(" ") { text -> text.text } }.getOrDefault("") }
 
 /** The text of the consoles. */
 fun Driver.consoleText(): String =

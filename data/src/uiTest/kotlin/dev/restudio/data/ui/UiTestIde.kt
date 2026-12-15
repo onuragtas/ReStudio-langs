@@ -20,6 +20,7 @@ import java.nio.file.Path
 import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Starts a separate IDE with the built data plugin and gives the test a [Driver].
@@ -74,13 +75,16 @@ object UiTestIde {
       addSystemProperty("driver.robot.use.input.events", "true")
       addSystemProperty("ide.show.tips.on.startup.default.value", "false")
       addSystemProperty("idea.trust.all.projects", "true")
+      // On macOS, the IDE then opens as a background application. It does not take the focus from the window of the user.
+      addSystemProperty("apple.awt.UIElement", "true")
+      addSystemProperty("debugger.mayBringFrameToFrontOnBreakpoint", "false")
       // In the integration test mode, a listener of the performance plugin reads under the lock of the highlighting. This
       // stopped the IDE for ever (WaitForFinishedCodeAnalysisListener). The tests do not wait for the highlighting.
       addSystemProperty("idea.is.integration.test", "false")
       // The log has the messages of the language servers (restudio-lsp/ in the log folder).
       addSystemProperty("idea.log.debug.categories", "dev.restudio")
     }
-    context.runIdeWithDriver().useDriverAndCloseIde {
+    context.runIdeWithDriver(runTimeout = 30.minutes).useDriverAndCloseIde {
       try {
         block()
       }

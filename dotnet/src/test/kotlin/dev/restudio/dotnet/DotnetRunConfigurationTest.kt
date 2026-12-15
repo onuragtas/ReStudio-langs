@@ -178,9 +178,13 @@ class DotnetRunConfigurationTest : BasePlatformTestCase() {
     val output = StringBuilder()
     handler.addProcessListener(object : ProcessListener {
       override fun onTextAvailable(event: ProcessEvent, outputType: Key<*>) {
-        synchronized(output) { output.append(event.text) }
-        // The test console does this in a real run.
-        event.text.lines().forEach { state.translator.translate(it) }
+        // The test console does this in a real run. It gives only complete lines to the translator.
+        synchronized(output) {
+          val start = output.lastIndexOf("\n") + 1
+          output.append(event.text)
+          val end = output.lastIndexOf("\n")
+          if (end >= start) output.substring(start, end).lines().forEach { state.translator.translate(it) }
+        }
       }
     })
     handler.startNotify()

@@ -186,6 +186,15 @@ fun Driver.submitUntil(message: String, written: () -> Boolean) {
   }
 }
 
+/** Clicks the toolbar button [button] until [done] is true. A button gets active some time after the change that allows it. */
+fun Driver.clickUntil(button: String, message: String, done: () -> Boolean) {
+  waitFor(message, 60.seconds, interval = 3.seconds) {
+    if (!done()) ui.action(button).click()
+    Thread.sleep(1000)
+    done()
+  }
+}
+
 /** Opens the dialog of a new connection. The tool window can drop a click while it loads, so this tries again. */
 fun Driver.openConnectionDialog() {
   waitFor("The connection dialog opens", 60.seconds, interval = 3.seconds) {

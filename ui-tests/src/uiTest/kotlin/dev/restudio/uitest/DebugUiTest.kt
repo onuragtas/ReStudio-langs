@@ -47,7 +47,15 @@ class DebugUiTest {
     check("debug stops at the breakpoint") {
       toggleLineBreakpoint(sample.file, stop.line - 1)
       start("Debug")
-      waitForStop(stop)
+      // The first session of a new computer installs the debugger and tells the user to start again.
+      waitFor("The program stops at $stop", 4.minutes, interval = 3.seconds, getter = {
+        if (suspendedAt() == null && "Start the debugger again" in notifications()) {
+          Thread.sleep(10_000)
+          start("Debug")
+          runCatching { waitFor("stop", 20.seconds) { suspendedAt() != null } }
+        }
+        suspendedAt()
+      }, checker = { it == stop })
     }
     check("the variables show") {
       waitFor("The variable has the value ${sample.variable}", 30.seconds, getter = { variables() }, checker = { sample.variable.compact() in it.compact() })
@@ -79,7 +87,7 @@ class DebugUiTest {
     else check("the next session stops again without the mute") {
       // The IDE keeps the mute for the next session, so this takes it away first.
       clickDebugButton("Mute Breakpoints")
-      invokeAction("Stop", now = false)
+      clickDebugButton("Stop")
       waitFor("The session ends", 30.seconds) { debugSession()?.isStopped() != false }
       start("Debug")
       waitForStop(stop)
@@ -92,13 +100,13 @@ class DebugUiTest {
       expect(null, suspendedAt(), "The stop without a breakpoint")
     }
     check("stop ends the program") {
-      invokeAction("Stop", now = false)
+      clickDebugButton("Stop")
       waitFor("The session ends", 30.seconds) { debugSession()?.isStopped() != false }
     }
     check("run shows the output") {
       start("Run")
       waitFor("The console has the output", 2.minutes, getter = { consoleText() }, checker = { "round 2" in it })
-      invokeAction("Stop", now = false)
+      clickDebugButton("Stop")
     }
     paintWindows("debug-${sample.name}")
   }

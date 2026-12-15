@@ -5,6 +5,7 @@ import com.intellij.driver.client.Remote
 import com.intellij.driver.client.service
 import com.intellij.driver.client.utility
 import com.intellij.driver.model.OnDispatcher
+import com.intellij.driver.sdk.DumbService
 import com.intellij.driver.sdk.FileEditorManager
 import com.intellij.driver.sdk.FoldRegion
 import com.intellij.driver.sdk.PsiManager
@@ -126,7 +127,10 @@ fun Driver.currentPlace(): Place? = withContext(OnDispatcher.EDT) {
   }
 }
 
-/** Repeats "Go to Declaration" until it works. The language server installs itself and reads the project first. */
+/**
+ * Repeats "Go to Declaration" until it works. The language server installs itself and reads the project first.
+ * Then it waits for the end of the indexing, because the IDE searches no usages before that.
+ */
 fun Driver.waitForServer(path: String, context: String, word: String, target: Place, timeout: Duration = 6.minutes) {
   waitFor("The language server goes from $word to $target", timeout, interval = 3.seconds) {
     val editor = open(path)
@@ -134,6 +138,7 @@ fun Driver.waitForServer(path: String, context: String, word: String, target: Pl
     editor.action("GotoDeclarationOnly")
     runCatching { waitFor("The place is $target", 4.seconds) { currentPlace() == target } }.isSuccess
   }
+  waitFor("The indexing ends", 3.minutes) { !service<DumbService>(singleProject()).isDumb() }
 }
 
 /** The errors and warnings of the open file. */

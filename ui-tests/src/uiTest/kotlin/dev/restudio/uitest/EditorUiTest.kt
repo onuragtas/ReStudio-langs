@@ -122,10 +122,12 @@ class EditorUiTest {
       editor.escape()
     }
     edit("completion offers '${sample.completion.expected}'", sample.completion, active = true) { editor, _ ->
+      val written = sample.completion.code.substringBeforeLast(sample.completion.code.takeLastWhile(Char::isLetter)) + sample.completion.expected
       waitFor("The list has '${sample.completion.expected}'", 60.seconds, interval = 3.seconds, getter = {
         if (lookupItems().isEmpty()) editor.action("CodeCompletion")
         Thread.sleep(1500)
-        lookupItems()
+        // The IDE writes a single item into the code without a list.
+        lookupItems() + editor.text.lines().filter { it.trim().startsWith(written.trim()) }
       }) { items -> items.any { sample.completion.expected in it } }
     }
     edit("a wrong name is a problem", sample.problem) { editor, _ ->

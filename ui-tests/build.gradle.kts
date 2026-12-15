@@ -63,10 +63,12 @@ tasks.register<Test>("uiTest") {
   dependsOn(testedPlugins.map { ":$it:buildPlugin" })
   val uiOut = layout.buildDirectory.dir("ui-test")
   val idePath = providers.gradleProperty("restudio.uiTest.idePath").orElse(defaultIde)
+  val testdata = rootDir.resolve("testdata").absolutePath
   doFirst {
     systemProperty("path.to.build.plugin", archives.joinToString(File.pathSeparator))
     systemProperty("restudio.uiTest.out", uiOut.get().asFile.absolutePath)
     systemProperty("restudio.uiTest.idePath", idePath.get())
+    systemProperty("restudio.uiTest.testdata", testdata)
   }
   testLogging {
     events("passed", "failed", "skipped")

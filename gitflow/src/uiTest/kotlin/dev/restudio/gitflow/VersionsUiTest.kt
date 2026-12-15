@@ -96,6 +96,18 @@ class VersionsUiTest {
   /** The IDE window can be in the background, so the action gets its context from the frame and not from the focus. */
   private fun Driver.run(action: String) = invokeAction("ReStudio.Gitflow.$action", now = false, component = ideFrame().component)
 
+  /** Runs [action] until its dialog [title] opens. The action is off while the last Git Flow operation runs. */
+  private fun Driver.openDialog(action: String, title: String): DialogUiComponent {
+    val dialog = ui.x("//div[@title='$title']", DialogUiComponent::class.java)
+    waitFor("The dialog '$title' opens", 60.seconds, interval = 1.seconds) {
+      dialog.present() || run {
+        runCatching { run(action) }
+        runCatching { waitFor("dialog", 5.seconds) { dialog.present() } }.isSuccess
+      }
+    }
+    return dialog
+  }
+
   private val Driver.versions: JTableUiComponent get() = ui.x("//div[@class='VersionsPanel']//div[@class='JBTable']", JTableUiComponent::class.java)
   private fun Driver.titles(): List<String> = versions.content().toSortedMap().values.map { it.getValue(0) }
   private fun Driver.states(): List<String> = versions.content().toSortedMap().values.map { it.getValue(4) }
@@ -139,8 +151,7 @@ class VersionsUiTest {
       assertEquals("search\n", file("src/search.txt"))
       assertEquals("Undo v1.0.3", git("log", "-1", "--format=%s", "hotfix/v1.0.4"))
 
-      run("FinishHotfix")
-      ui.dialog(title = "Finish Hotfix") {
+      openDialog("FinishHotfix", "Finish Hotfix").apply {
         shows("No conflicts.")
         x("//div[@class='JBCheckBox' and contains(@visible_text, 'Push')]").click()
         paintAndPress("finish", "Finish")
@@ -151,8 +162,7 @@ class VersionsUiTest {
       ui.x("//div[@class='VersionsPanel']").paint("versions-undone")
 
       // The task number finds the version, and the return to a version asks about the work without one.
-      run("UndoTasks")
-      ui.dialog(title = "Undo Tasks") {
+      openDialog("UndoTasks", "Undo Tasks").apply {
         x("//div[contains(@class, 'TextField')]").enterText("SHOP-7")
         pressButton("OK")
       }
@@ -164,8 +174,7 @@ class VersionsUiTest {
       val release = git("commit-tree", "main^{tree}", "-p", "main", "-m", "Release")
       git("push", "origin", "$release:refs/heads/main", "$release:refs/tags/v1.0.5")
       git("update-ref", "refs/remotes/origin/main", "main")
-      run("StartHotfix")
-      ui.dialog(title = "Start Hotfix") {
+      openDialog("StartHotfix", "Start Hotfix").apply {
         shows("v1.0.6")
         paintAndPress("start", "Cancel")
       }
@@ -276,8 +285,7 @@ class VersionsUiTest {
       }
 
       fun start(version: String, task: String) {
-        run("StartHotfix")
-        ui.dialog(title = "Start Hotfix") {
+        openDialog("StartHotfix", "Start Hotfix").apply {
           shows(version)
           xx("//div[@class='JBTextField']").list()[1].enterText(task)
           paintAndPress("life-start", "Start")
@@ -286,8 +294,7 @@ class VersionsUiTest {
       }
 
       fun finish(version: String) {
-        run("FinishHotfix")
-        ui.dialog(title = "Finish Hotfix") {
+        openDialog("FinishHotfix", "Finish Hotfix").apply {
           shows("Commits: ")
           x("//div[@class='JBCheckBox' and contains(@visible_text, 'Push')]").click()
           paintAndPress("life-finish-$version", "Finish")
@@ -341,8 +348,7 @@ class VersionsUiTest {
       finish("v1.0.5")
       assertEquals("README.txt cart.txt invoice.txt pay.txt search.txt", onServer())
 
-      run("UndoTasks")
-      ui.dialog(title = "Undo Tasks") {
+      openDialog("UndoTasks", "Undo Tasks").apply {
         x("//div[contains(@class, 'TextField')]").enterText("SHOP-101")
         pressButton("OK")
       }
