@@ -1,0 +1,127 @@
+# The UI tests: IDE Starter and UI Driver start ReStudio for Linux with the plugins of one commit, under a virtual
+# display. Other workflows call this one:
+# - test.yml of this repository, for each push. It uses the newest released IDE.
+# - fork-release.yml of onuragtas/ReStudio, for each IDE release. It gives the IDE archive that it just built and the
+#   tag of the plugins that the archive contains.
+name: UI tests
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit or the tag of this repository with the plugins and the tests. Empty means the commit of the caller.
+        type: string
+        default: ''
+      ide-artifact:
+        description: An artifact of the calling run with the Linux archive of the IDE. Empty means the newest released IDE.
+        type: string
+        default: ''
+      attempts:
+        description: How many times a job can run its tests before it fails.
+        type: number
+        default: 1
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      # One job for each part, because each test starts its own IDE.
+      matrix:
+        include:
+          - { name: data, tasks: ':data:uiTest -Prestudio.data.docker=true' }
+          - { name: gitflow, tasks: ':gitflow:uiTest' }
+          - { name: editor, tasks: ":ui-tests:uiTest --tests '*EditorUiTest*'", languages: true }
+          - { name: debug, tasks: ":ui-tests:uiTest --tests '*DebugUiTest*'", languages: true }
+          - { name: dotnet, tasks: ":ui-tests:uiTest --tests '*DotnetUiTest*'", languages: true }
+          - { name: spring, tasks: ":ui-tests:uiTest --tests '*SpringUiTest*'", languages: true }
+          - { name: tools, tasks: ":ui-tests:uiTest --tests '*ToolsUiTest*'", languages: true }
+          - { name: workspace, tasks: ":ui-tests:uiTest --tests '*WorkspaceUiTest*'", languages: true }
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: onuragtas/ReStudio-langs
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      # The plugins download the language servers and the debuggers. The SDKs come from here.
+      - uses: shivammathur/setup-php@v2
+        if: matrix.languages
+        with:
+          php-version: '8.5'
+          tools: composer
+          coverage: xdebug
+
+      - uses: actions/setup-node@v5
+        if: matrix.languages
+        with:
+          node-version: '26.15.0'
+
+      - uses: actions/setup-go@v6
+        if: matrix.languages
+        with:
+          go-version: stable
+          cache: false
+
+      - uses: actions/setup-dotnet@v5
+        if: matrix.languages
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Download the IDE of the calling run
+        if: inputs.ide-artifact != ''
+        uses: actions/download-artifact@v5
+        with:
+          name: ${{ inputs.ide-artifact }}
+          path: ${{ runner.temp }}/ide-archive
+
+      - name: Get ReStudio
+        uses: ./.github/actions/newest-restudio
+        with:
+          archive-dir: ${{ inputs.ide-artifact != '' && format('{0}/ide-archive', runner.temp) || '' }}
+          remove-plugins: core go dotnet php web spring data gitflow
+
+      - name: Run the UI tests
+        shell: bash
+        env:
+          ATTEMPTS: ${{ inputs.attempts }}
+        run: |
+          for attempt in $(seq 1 "$ATTEMPTS"); do
+            if xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24' \
+              ./gradlew ${{ matrix.tasks }} --no-build-cache -Prestudio.uiTest.idePath="$RESTUDIO_IDE"; then
+              exit 0
+            fi
+            echo "::warning::Attempt $attempt of $ATTEMPTS failed"
+          done
+          exit 1
+
+      - name: Show the UI of the failed UI tests
+        if: failure()
+        shell: bash
+        run: |
+          for f in $(find */build/ui-test/out -path '*ui-hierarchy*' -name '*.html' 2>/dev/null); do
+            echo "::group::$f"
+            grep -o '<div[^>]*\(title\|accessiblename\)="[^"]*"[^>]*>' "$f" | grep -o 'class="[^"]*"\|title="[^"]*"\|accessiblename="[^"]*"' | paste -sd ' ' | fold -w 400 | head -80
+            echo "::endgroup::"
+          done
+
+      - name: Keep the UI test output
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: ui-output-${{ matrix.name }}
+          path: |
+            */build/reports/tests/uiTest/
+            */build/ui-test/screenshots/
+            */build/ui-test/out/ide-tests/tests/**/log/

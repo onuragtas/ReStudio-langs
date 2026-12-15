@@ -1,5 +1,5 @@
 # Runs the unit and platform tests of all plugins on each pull request, on main and by hand.
-# The second job also runs the data plugin tests against real servers in Docker (-Prestudio.data.docker=true).
+# One job also runs the data plugin tests against real servers in Docker (-Prestudio.data.docker=true). The UI tests are in ui-tests.yml.
 name: Test
 
 on:
@@ -102,106 +102,6 @@ jobs:
           name: data-docker-reports
           path: data/build/reports/tests/
 
-  # The UI tests of the data and gitflow plugins (IDE Starter and UI Driver). They start the newest released ReStudio Linux build
-  # with the plugin of this commit, under a virtual display.
-  data-ui:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
-
-      - uses: gradle/actions/setup-gradle@v5
-
-      - name: Get the newest ReStudio Linux build
-        uses: ./.github/actions/newest-restudio
-        with:
-          remove-plugins: data gitflow
-
-      - name: Run the UI tests
-        shell: bash
-        run: xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24' ./gradlew :data:uiTest :gitflow:uiTest --continue --no-build-cache -Prestudio.data.docker=true -Prestudio.uiTest.idePath="$RESTUDIO_IDE"
-
-      - name: Show the UI of the failed UI tests
-        if: failure()
-        shell: bash
-        run: |
-          for f in $(find data/build/ui-test/out gitflow/build/ui-test/out -path '*ui-hierarchy*' -name '*.html' 2>/dev/null); do
-            echo "::group::$f"
-            grep -o '<div[^>]*\(title\|accessiblename\)="[^"]*"[^>]*>' "$f" | grep -o 'class="[^"]*"\|title="[^"]*"\|accessiblename="[^"]*"' | paste -sd ' ' | fold -w 400 | head -80
-            echo "::endgroup::"
-          done
-
-      - name: Keep the UI test output
-        if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: data-ui-output
-          path: |
-            data/build/reports/tests/uiTest/
-            data/build/ui-test/screenshots/
-            data/build/ui-test/out/ide-tests/tests/**/log/
-            gitflow/build/reports/tests/uiTest/
-            gitflow/build/ui-test/screenshots/
-            gitflow/build/ui-test/out/ide-tests/tests/**/log/
-
-  # The UI tests of the editor and of the language plugins, with the real language servers and debuggers. The plugins
-  # download their own tools. One job for each test class, because each one starts an IDE for each language.
-  languages-ui:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        test: [EditorUiTest, DebugUiTest]
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
-
-      - uses: gradle/actions/setup-gradle@v5
-
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.5'
-          tools: composer
-          coverage: xdebug
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '26.15.0'
-
-      - uses: actions/setup-go@v6
-        with:
-          go-version: stable
-          cache: false
-
-      - uses: actions/setup-dotnet@v5
-        with:
-          dotnet-version: '10.0.x'
-
-      - name: Get the newest ReStudio Linux build
-        uses: ./.github/actions/newest-restudio
-        with:
-          remove-plugins: core go dotnet php web spring
-
-      - name: Run the UI tests
-        shell: bash
-        run: xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24' ./gradlew :ui-tests:uiTest --tests '*${{ matrix.test }}*' --no-build-cache -Prestudio.uiTest.idePath="$RESTUDIO_IDE"
-
-      - name: Keep the UI test output
-        if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: languages-ui-output-${{ matrix.test }}
-          path: |
-            ui-tests/build/reports/tests/uiTest/
-            ui-tests/build/ui-test/screenshots/
-            ui-tests/build/ui-test/out/ide-tests/tests/**/log/
+  # The UI tests of all the plugins with the newest released IDE.
+  ui:
+    uses: ./.github/workflows/ui-tests.yml
