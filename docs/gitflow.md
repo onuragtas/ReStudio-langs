@@ -19,6 +19,7 @@
 ## Nasıl çalışır
 
 - **Versions** sekmesi Git penceresindedir. Production branch'inin adımlarını gösterir: sürümler ve sürümü olmayan merge'ler.
+- Durum çubuğundaki **Git Flow** aynı menüyü açar (Git > Git Flow). Hotfix branch'inde sürümü de gösterir: `Git Flow: v1.0.4`. Menüdeki Go Back, Undo ve Redo sürümü bir listeden seçtirir. Sürümsüz bir değişiklik için Versions sekmesi gerekir.
 - Undo, Redo ve Go Back önce çalışma klasörüne dokunmadan hesaplanır (`git merge-tree`). Dialog çakışacak dosyaları başlamadan gösterir.
 - Her işlem yeni bir hotfix branch'i açar, geçmişi değiştirmez. Çakışmada IDE'nin merge penceresi açılır. Vazgeçilirse branch'ler eski haline döner.
 - Commit mesajındaki trailer'lar hangi değişikliğin geri alındığını söyler. Liste "Undone" durumunu buradan bulur.

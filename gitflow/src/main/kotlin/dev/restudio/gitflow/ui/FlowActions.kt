@@ -34,6 +34,18 @@ class FinishHotfixAction : FlowAction() {
   override fun run(project: Project, repository: GitRepository) = FlowOperations(project, repository).finishHotfix()
 }
 
+class GoBackToVersionAction : FlowAction() {
+  override fun run(project: Project, repository: GitRepository) = FlowOperations(project, repository).chooseGoBack()
+}
+
+class UndoVersionAction : FlowAction() {
+  override fun run(project: Project, repository: GitRepository) = FlowOperations(project, repository).chooseUndo()
+}
+
+class RedoVersionAction : FlowAction() {
+  override fun run(project: Project, repository: GitRepository) = FlowOperations(project, repository).chooseRedo()
+}
+
 class UndoTasksAction : FlowAction() {
   override fun run(project: Project, repository: GitRepository) = FlowOperations(project, repository).undoTasks()
 }

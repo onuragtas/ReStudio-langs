@@ -17,8 +17,13 @@
     <changesViewContent id="ReStudio.Gitflow.Versions" tabName="Versions" className="dev.restudio.gitflow.ui.VersionsTab"
                         predicateClassName="dev.restudio.gitflow.ui.VersionsTab$Visibility"
                         displayNameSupplierClassName="dev.restudio.gitflow.ui.VersionsTab$Title"/>
+    <statusBarWidgetFactory id="dev.restudio.gitflow.Status" implementation="dev.restudio.gitflow.ui.FlowStatusWidgetFactory"/>
     <notificationGroup id="ReStudio Gitflow" displayType="BALLOON" key="notify.title"/>
   </extensions>
+
+  <projectListeners>
+    <listener class="dev.restudio.gitflow.ui.FlowStatusWidgetUpdater" topic="com.intellij.dvcs.repo.VcsRepositoryMappingListener"/>
+  </projectListeners>
 
   <actions>
     <group id="ReStudio.Gitflow" popup="true" icon="AllIcons.Vcs.Branch">
@@ -27,6 +32,9 @@
       <action id="ReStudio.Gitflow.StartHotfix" class="dev.restudio.gitflow.ui.StartHotfixAction" icon="AllIcons.General.Add"/>
       <action id="ReStudio.Gitflow.FinishHotfix" class="dev.restudio.gitflow.ui.FinishHotfixAction" icon="AllIcons.Actions.Checked"/>
       <separator/>
+      <action id="ReStudio.Gitflow.GoBack" class="dev.restudio.gitflow.ui.GoBackToVersionAction" icon="AllIcons.Actions.Rollback"/>
+      <action id="ReStudio.Gitflow.UndoVersion" class="dev.restudio.gitflow.ui.UndoVersionAction" icon="AllIcons.Actions.Undo"/>
+      <action id="ReStudio.Gitflow.RedoVersion" class="dev.restudio.gitflow.ui.RedoVersionAction" icon="AllIcons.Actions.Redo"/>
       <action id="ReStudio.Gitflow.UndoTasks" class="dev.restudio.gitflow.ui.UndoTasksAction" icon="AllIcons.Actions.Find"/>
       <add-to-group group-id="Git.MainMenu" relative-to-action="Git.Branches" anchor="before"/>
       <add-to-group group-id="Git.Experimental.Branch.Popup.Actions" anchor="last"/>

@@ -188,6 +188,67 @@ class VersionsUiTest {
     }
   }
 
+  /** The menu of the status bar, from the start of the project. */
+  @Test
+  fun usesTheStatusBar() {
+    prepare()
+    UiTestIde.run("usesTheStatusBar", project) {
+      waitForProjectOpen(3.minutes)
+      fun widget(text: String) = ui.x("//div[contains(@class, 'StatusBar')]//div[@visible_text='$text']")
+
+      /** Clicks [item] in the open popup. */
+      fun select(item: String, name: String) {
+        val popup = ui.x("//div[contains(@class, 'HeavyWeightWindow')]")
+        waitFor("The popup has: $item", 60.seconds) { popup.present() && popup.getAllTexts { it.text.startsWith(item) }.isNotEmpty() }
+        popup.xx("//div[contains(@class, 'JRootPane') or contains(@class, 'JLayeredPane')]").list().first().paint(name)
+        popup.getAllTexts { it.text.startsWith(item) }.first().click()
+      }
+
+      fun openMenu(text: String, item: String) {
+        waitFor("The status bar shows: $text", 2.minutes) { widget(text).present() }
+        widget(text).click()
+        select(item, "status-menu")
+      }
+
+      openMenu("Git Flow", "Show Versions")
+      waitFor("The Versions tab opens", 60.seconds) { ui.xx("//div[@class='VersionsPanel']").list().isNotEmpty() }
+
+      openMenu("Git Flow", "Go Back to Version…")
+      select("v1.0.2", "status-versions")
+      ui.dialog(title = "Go Back to v1.0.2") {
+        shows("No conflicts.")
+        pressButton("Cancel")
+      }
+
+      openMenu("Git Flow", "Redo Version…")
+      ui.dialog(title = "Git Flow") {
+        shows("There is no undone version.")
+        pressButton("OK")
+      }
+
+      openMenu("Git Flow", "Undo Version…")
+      select("v1.0.3", "status-undo")
+      ui.dialog(title = "Undo Changes") {
+        shows("No conflicts. Changed files: 1.")
+        pressButton("Start")
+      }
+      waitFor("The hotfix has the undo", 60.seconds) { hasBranch("hotfix/v1.0.4") && file("src/pay.txt") == null }
+
+      openMenu("Git Flow: v1.0.4", "Finish Hotfix…")
+      ui.dialog(title = "Finish Hotfix") {
+        shows("No conflicts.")
+        pressButton("Finish")
+      }
+      waitFor("The hotfix is finished", 60.seconds) { !hasBranch("hotfix/v1.0.4") }
+      openMenu("Git Flow", "Redo Version…")
+      select("v1.0.3", "status-redo")
+      ui.dialog(title = "Redo Changes") {
+        shows("v1.0.5")
+        pressButton("Cancel")
+      }
+    }
+  }
+
   /** The colleague changed the same line after the version, so the undo has a conflict. */
   @Test
   fun solvesAConflict() {

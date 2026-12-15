@@ -4,8 +4,10 @@ import com.intellij.notification.NotificationType
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.Messages
+import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.vcs.AbstractVcsHelper
 import com.intellij.openapi.vcs.changes.ui.ChangesViewContentManager
+import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
 import dev.restudio.gitflow.Branches
 import dev.restudio.gitflow.FlowConfig
 import dev.restudio.gitflow.FlowException
@@ -72,6 +74,29 @@ class FlowOperations(private val project: Project, private val repository: GitRe
       if (others > 0) GitflowBundle.message("back.confirm", others) else null,
     ))
   }
+
+  fun chooseGoBack() = chooseVersion("choose.back", { history, entry -> entry !== history.entries.first() }) { history, entry -> goBack(history, entry) }
+
+  fun chooseUndo() = chooseVersion("choose.undo", { _, entry -> !entry.isUndone && entry.change != null }) { history, entry -> undo(history, listOf(entry)) }
+
+  fun chooseRedo() = chooseVersion("choose.redo", { _, entry -> entry.isUndone && entry.change != null }) { history, entry -> redo(history, listOf(entry)) }
+
+  /** Shows the versions that fit [isPossible], the newest one first, and gives the selected one to [use]. */
+  private fun chooseVersion(key: String, isPossible: (History, HistoryEntry) -> Boolean, use: (History, HistoryEntry) -> Unit) =
+    withData({ config -> History.load(git, config) }) { _, history ->
+      val versions = history.entries.filter { it.isVersion && isPossible(history, it) }
+      if (versions.isEmpty()) {
+        Messages.showInfoMessage(project, GitflowBundle.message("$key.none"), GitflowBundle.message("notify.title"))
+        return@withData
+      }
+      JBPopupFactory.getInstance().createPopupChooserBuilder(versions)
+        .setTitle(GitflowBundle.message(key))
+        .setRenderer(textListCellRenderer("") { label(it) })
+        .setNamerForFiltering { label(it) }
+        .setItemChosenCallback { use(history, it) }
+        .createPopup()
+        .showCenteredInCurrentWindow(project)
+    }
 
   fun undoTasks() {
     val text = Messages.showInputDialog(project, GitflowBundle.message("tasks.text"), GitflowBundle.message("tasks.title"), null) ?: return
