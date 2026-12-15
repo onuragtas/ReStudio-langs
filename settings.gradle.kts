@@ -7,4 +7,4 @@ pluginManagement {
   }
 }
 
-include("core", "go", "dotnet", "php", "web", "spring", "data")
+include("core", "go", "dotnet", "php", "web", "spring", "data", "gitflow")

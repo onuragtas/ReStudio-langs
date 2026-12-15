@@ -102,8 +102,8 @@ jobs:
           name: data-docker-reports
           path: data/build/reports/tests/
 
-  # The UI tests of the data plugin (IDE Starter and UI Driver). They start the newest released ReStudio Linux build
-  # with the data plugin of this commit, under a virtual display.
+  # The UI tests of the data and gitflow plugins (IDE Starter and UI Driver). They start the newest released ReStudio Linux build
+  # with the plugin of this commit, under a virtual display.
   data-ui:
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -140,20 +140,20 @@ jobs:
           # IDE Starter starts bin/idea or bin/idea.sh. The ReStudio launchers have the product name.
           ln -sf restudio "$ide/bin/idea"
           ln -sf restudio.sh "$ide/bin/idea.sh"
-          # The build loads its own data plugin through plugin.path. Remove it, so that the IDE loads only the plugin
+          # The build loads its own plugins through plugin.path. Remove them, so that the IDE loads only the plugin
           # of this commit, which IDE Starter installs.
-          rm -rf "$ide/restudio-plugins/data"
+          rm -rf "$ide/restudio-plugins/data" "$ide/restudio-plugins/gitflow"
           echo "RESTUDIO_IDE=$ide" >> "$GITHUB_ENV"
 
       - name: Run the UI tests
         shell: bash
-        run: xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24' ./gradlew :data:uiTest --no-build-cache -Prestudio.data.docker=true -Prestudio.uiTest.idePath="$RESTUDIO_IDE"
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1920x1080x24' ./gradlew :data:uiTest :gitflow:uiTest --continue --no-build-cache -Prestudio.data.docker=true -Prestudio.uiTest.idePath="$RESTUDIO_IDE"
 
       - name: Show the UI of the failed UI tests
         if: failure()
         shell: bash
         run: |
-          for f in $(find data/build/ui-test/out -path '*ui-hierarchy*' -name '*.html' 2>/dev/null); do
+          for f in $(find data/build/ui-test/out gitflow/build/ui-test/out -path '*ui-hierarchy*' -name '*.html' 2>/dev/null); do
             echo "::group::$f"
             grep -o '<div[^>]*\(title\|accessiblename\)="[^"]*"[^>]*>' "$f" | grep -o 'class="[^"]*"\|title="[^"]*"\|accessiblename="[^"]*"' | paste -sd ' ' | fold -w 400 | head -80
             echo "::endgroup::"
@@ -168,3 +168,6 @@ jobs:
             data/build/reports/tests/uiTest/
             data/build/ui-test/screenshots/
             data/build/ui-test/out/ide-tests/tests/**/log/
+            gitflow/build/reports/tests/uiTest/
+            gitflow/build/ui-test/screenshots/
+            gitflow/build/ui-test/out/ide-tests/tests/**/log/

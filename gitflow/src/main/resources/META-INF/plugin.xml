@@ -1,0 +1,35 @@
+<idea-plugin>
+  <id>dev.restudio.gitflow</id>
+  <name>ReStudio Gitflow</name>
+  <vendor>ReStudio</vendor>
+  <description><![CDATA[
+    Versions and hotfixes with Git: a list of the released versions, the start and the finish of a hotfix, and the undo
+    and the redo of a version, of a merge request or of a task. The plugin reads the settings of git-flow (AVH edition)
+    and does not need the <code>git flow</code> command.
+  ]]></description>
+
+  <depends>com.intellij.modules.platform</depends>
+  <depends>Git4Idea</depends>
+
+  <resource-bundle>messages.GitflowBundle</resource-bundle>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <changesViewContent id="ReStudio.Gitflow.Versions" tabName="Versions" className="dev.restudio.gitflow.ui.VersionsTab"
+                        predicateClassName="dev.restudio.gitflow.ui.VersionsTab$Visibility"
+                        displayNameSupplierClassName="dev.restudio.gitflow.ui.VersionsTab$Title"/>
+    <notificationGroup id="ReStudio Gitflow" displayType="BALLOON" key="notify.title"/>
+  </extensions>
+
+  <actions>
+    <group id="ReStudio.Gitflow" popup="true" icon="AllIcons.Vcs.Branch">
+      <action id="ReStudio.Gitflow.ShowVersions" class="dev.restudio.gitflow.ui.ShowVersionsAction" icon="AllIcons.Vcs.History"/>
+      <separator/>
+      <action id="ReStudio.Gitflow.StartHotfix" class="dev.restudio.gitflow.ui.StartHotfixAction" icon="AllIcons.General.Add"/>
+      <action id="ReStudio.Gitflow.FinishHotfix" class="dev.restudio.gitflow.ui.FinishHotfixAction" icon="AllIcons.Actions.Checked"/>
+      <separator/>
+      <action id="ReStudio.Gitflow.UndoTasks" class="dev.restudio.gitflow.ui.UndoTasksAction" icon="AllIcons.Actions.Find"/>
+      <add-to-group group-id="Git.MainMenu" relative-to-action="Git.Branches" anchor="before"/>
+      <add-to-group group-id="Git.Experimental.Branch.Popup.Actions" anchor="last"/>
+    </group>
+  </actions>
+</idea-plugin>
