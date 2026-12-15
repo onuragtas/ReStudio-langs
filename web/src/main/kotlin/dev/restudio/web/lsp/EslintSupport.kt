@@ -1,6 +1,11 @@
 package dev.restudio.web.lsp
 
 import com.google.gson.Gson
+import com.google.gson.GsonBuilder
+import com.google.gson.TypeAdapter
+import com.google.gson.annotations.JsonAdapter
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonWriter
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.redhat.devtools.lsp4ij.DocumentMatcher
@@ -24,8 +29,34 @@ class EslintServerFactory : LanguageServerFactory {
   override fun createLanguageClient(project: Project): LanguageClientImpl = EslintLanguageClient(project)
 }
 
+/**
+ * The settings with their `null` values. LSP4J leaves a `null` member out, and then the server reads `nodePath` as
+ * `undefined` and stops with 'The "path" argument must be of type string'.
+ */
+@JsonAdapter(EslintSettings.Adapter::class)
+class EslintSettings(val values: Map<String, Any?>) {
+  internal class Adapter : TypeAdapter<EslintSettings>() {
+    override fun write(writer: JsonWriter, settings: EslintSettings) {
+      val serializeNulls = writer.serializeNulls
+      writer.serializeNulls = true
+      GSON.toJson(settings.values, Map::class.java, writer)
+      writer.serializeNulls = serializeNulls
+    }
+
+    override fun read(reader: JsonReader): EslintSettings = throw UnsupportedOperationException()
+  }
+
+  private companion object {
+    val GSON: Gson = GsonBuilder().serializeNulls().create()
+  }
+}
+
 class EslintLanguageClient(project: Project) : LanguageClientImpl(project) {
   override fun createSettings(): Any = Gson().toJsonTree(SETTINGS)
+
+  /** The server asks with an empty section and gets all the settings. */
+  public override fun findSettings(section: String?): Any? =
+    if (section.isNullOrEmpty()) EslintSettings(SETTINGS) else super.findSettings(section)
 
   companion object {
     /** The settings of the VS Code ESLint extension for a flat config project. */

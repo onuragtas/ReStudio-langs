@@ -11,6 +11,7 @@ import dev.restudio.web.ide.PrettierFormattingService
 import dev.restudio.web.lsp.EslintLanguageClient
 import dev.restudio.web.lsp.EslintTypeScriptMatcher
 import dev.restudio.web.lsp.EslintTypeScriptReactMatcher
+import org.eclipse.lsp4j.jsonrpc.json.MessageJsonHandler
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 
@@ -26,6 +27,13 @@ class EslintPrettierTest : BasePlatformTestCase() {
     // The settings of the LSP probe, case eslint-vue-ts.
     assertEquals("on", EslintLanguageClient.SETTINGS["validate"])
     assertEquals(true, EslintLanguageClient.SETTINGS["useFlatConfig"])
+  }
+
+  fun `test the ESLint settings keep the null values on the wire`() {
+    val settings = EslintLanguageClient(project).findSettings("")
+    val json = MessageJsonHandler(emptyMap()).gson.toJson(listOf(settings))
+    assertTrue(json, "\"nodePath\":null" in json)
+    assertTrue(json, "\"validate\":\"on\"" in json)
   }
 
   fun `test Prettier is found only in a project that has it`() {
