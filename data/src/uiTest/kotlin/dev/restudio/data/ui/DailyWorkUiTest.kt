@@ -117,7 +117,9 @@ class DailyWorkUiTest {
       waitFor("The AI page opens", 60.seconds) { ui.xx(server).list().isNotEmpty() }
       ScreenReference.paint(ui.x("$settings//div[@class='JRootPane' or @class='DialogRootPane']"), UiTestIde.screenshotDir.resolve("ai-settings.png"))
       ui.x(server).click()
-      ui.x("$settings//div[@class='JButton' and @visible_text='Apply']").click()
+      val apply = ui.x("$settings//div[@class='JButton' and @visible_text='Apply']")
+      waitFor("The button Apply is on", 30.seconds) { apply.component.isEnabled() }
+      apply.click()
       waitFor("The MCP server runs", 60.seconds) { ui.xx("$settings//div[contains(@visible_text, 'The MCP server runs at')]").list().isNotEmpty() }
       ui.x(server).click()
       ui.x("$settings//div[@class='JButton' and @visible_text='OK']").click()
