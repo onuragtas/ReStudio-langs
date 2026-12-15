@@ -9,7 +9,7 @@ plugins {
 repositories {
   mavenCentral {
     // The plugins are in the JetBrains repositories. A request to Maven Central can fail with "too many requests".
-    content { excludeGroup("com.jetbrains.plugins") }
+    content { excludeGroupByRegex("com\\.jetbrains\\.(plugins|intellij).*|bundled(Module|Plugin)") }
   }
   intellijPlatform {
     defaultRepositories()
