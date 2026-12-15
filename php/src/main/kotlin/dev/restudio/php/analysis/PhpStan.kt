@@ -263,14 +263,16 @@ class PhpStan(private val project: Project, private val scope: CoroutineScope) {
 
   /** Updates the editor highlights and the Problems tool window for [paths]. */
   private suspend fun publish(paths: Collection<String>) {
+    val files = withContext(Dispatchers.IO) { paths.mapNotNull { path -> LocalFileSystem.getInstance().findFileByPath(path)?.let { path to it } } }
+    // The platform allows this only in the background.
+    val wolf = WolfTheProblemSolver.getInstance(project)
+    for ((path, file) in files) {
+      if (results.containsKey(path)) wolf.reportProblemsFromExternalSource(file, this)
+      else wolf.clearProblemsFromExternalSource(file, this)
+    }
     withContext(Dispatchers.EDT) {
-      if (project.isDisposed) return@withContext
       val analyzer = DaemonCodeAnalyzer.getInstance(project)
-      val wolf = WolfTheProblemSolver.getInstance(project)
-      for (path in paths) {
-        val file = LocalFileSystem.getInstance().findFileByPath(path) ?: continue
-        if (results.containsKey(path)) wolf.reportProblemsFromExternalSource(file, this@PhpStan)
-        else wolf.clearProblemsFromExternalSource(file, this@PhpStan)
+      for ((_, file) in files) {
         val psiFile = PsiManager.getInstance(project).findFile(file) ?: continue
         analyzer.restart(psiFile, this@PhpStan)
       }
