@@ -2,12 +2,15 @@ package dev.restudio.core.lsp
 
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import org.eclipse.lsp4j.DefinitionParams
+import org.eclipse.lsp4j.DidChangeTextDocumentParams
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.Position
 import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextDocumentIdentifier
+import org.eclipse.lsp4j.VersionedTextDocumentIdentifier
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.jsonrpc.messages.Message
+import org.eclipse.lsp4j.jsonrpc.messages.NotificationMessage
 import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseError
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseErrorCode
@@ -22,29 +25,47 @@ class LspDeclarationsTest : BasePlatformTestCase() {
     // gopls gives the name itself. Phpactor gives the range of the whole method.
     send(tracker, request("1", uri, Position(17, 2)))
     send(tracker, response("1", Either.forLeft<List<Location>, Nothing>(listOf(Location(uri, Range(Position(17, 1), Position(17, 13)))))))
-    assertEquals(Position(17, 2), declarations.declaration("/p/a.go"))
+    assertEquals(setOf(Position(17, 2)), declarations.declarations("/p/a.go"))
 
-    // A Cmd+click on a use goes to an other place. The old declaration goes away.
+    // A Cmd+click on a use goes to an other place. The use is no declaration.
     send(tracker, request("2", uri, Position(101, 9)))
     send(tracker, response("2", listOf(Location(uri, Range(Position(17, 1), Position(17, 13))))))
-    assertNull(declarations.declaration("/p/a.go"))
+    assertEquals(setOf(Position(17, 2)), declarations.declarations("/p/a.go"))
   }
 
-  fun `test a late answer to a cancelled request keeps the declaration`() {
+  fun `test the order of the requests and the answers has no effect`() {
     val declarations = LspDeclarations()
     val tracker = DefinitionTracker(declarations::record)
-    val name = listOf(Location(uri, Range(Position(9, 27), Position(9, 33))))
-    send(tracker, request("1", uri, Position(9, 28)))
-    send(tracker, request("2", uri, Position(9, 30)))
-    send(tracker, response("2", name))
-    send(tracker, response("1", null).apply { error = ResponseError(ResponseErrorCode.RequestCancelled, "cancelled", null) })
-    assertEquals(Position(9, 30), declarations.declaration("/p/a.go"))
-    // The server can also finish an old request, for example at a word before the name.
-    send(tracker, request("3", uri, Position(9, 10)))
-    send(tracker, request("4", uri, Position(9, 31)))
-    send(tracker, response("4", name))
+    val name = listOf(Location(uri, Range(Position(9, 33), Position(9, 39))))
+    // The request of the click leaves before the requests of the moves before it. Each newer request cancels a move.
+    send(tracker, request("1", uri, Position(9, 38)))
+    send(tracker, request("2", uri, Position(9, 35)))
+    send(tracker, request("3", uri, Position(9, 20)))
+    send(tracker, response("2", null).apply { error = ResponseError(ResponseErrorCode.RequestCancelled, "cancelled", null) })
+    send(tracker, response("1", name))
+    assertEquals(setOf(Position(9, 38)), declarations.declarations("/p/a.go"))
+    // The server can also finish an old request at a word before the name.
     send(tracker, response("3", listOf(Location("file:///p/b.go", Range(Position(0, 0), Position(0, 5))))))
-    assertEquals(Position(9, 31), declarations.declaration("/p/a.go"))
+    assertEquals(setOf(Position(9, 38)), declarations.declarations("/p/a.go"))
+  }
+
+  fun `test a change of the text removes the declarations of the file`() {
+    val declarations = LspDeclarations()
+    val tracker = DefinitionTracker(declarations::record)
+    val other = "file:///p/b.go"
+    for ((id, file) in listOf("1" to uri, "2" to other)) {
+      send(tracker, request(id, file, Position(3, 6)))
+      send(tracker, response(id, listOf(Location(file, Range(Position(3, 5), Position(3, 9))))))
+    }
+    send(tracker, request("3", uri, Position(3, 7)))
+    send(tracker, NotificationMessage().apply {
+      method = "textDocument/didChange"
+      params = DidChangeTextDocumentParams(VersionedTextDocumentIdentifier(uri, 2), emptyList())
+    })
+    // This answer is for the text before the change.
+    send(tracker, response("3", listOf(Location(uri, Range(Position(3, 5), Position(3, 9))))))
+    assertEmpty(declarations.declarations("/p/a.go"))
+    assertEquals(setOf(Position(3, 6)), declarations.declarations("/p/b.go"))
   }
 
   fun `test the name itself is no target, but a range with more lines stays`() {
@@ -63,13 +84,13 @@ class LspDeclarationsTest : BasePlatformTestCase() {
     val tracker = DefinitionTracker(declarations::record)
     send(tracker, request("1", uri, Position(1, 1)))
     send(tracker, response("1", listOf(Location("file:///p/b.go", Range(Position(0, 0), Position(5, 0))))))
-    assertNull(declarations.declaration("/p/a.go"))
+    assertEmpty(declarations.declarations("/p/a.go"))
     send(tracker, request("2", uri, Position(1, 1)))
     send(tracker, response("2", null))
-    assertNull(declarations.declaration("/p/a.go"))
+    assertEmpty(declarations.declarations("/p/a.go"))
     // A response to an other request changes nothing.
     send(tracker, response("3", listOf(Location(uri, Range(Position(1, 0), Position(1, 5))))))
-    assertNull(declarations.declaration("/p/a.go"))
+    assertEmpty(declarations.declarations("/p/a.go"))
   }
 
   fun `test a filter that changes the URI for the server`() {
@@ -81,7 +102,7 @@ class LspDeclarationsTest : BasePlatformTestCase() {
     (message.params as DefinitionParams).textDocument.uri = "file:///var/www/html/a.php"
     tracker.observe(message, hostUri)
     tracker.observe(response("1", listOf(Location("file:///var/www/html/a.php", Range(Position(2, 0), Position(4, 1))))), null)
-    assertEquals(Position(2, 3), declarations.declaration("/p/a.php"))
+    assertEquals(setOf(Position(2, 3)), declarations.declarations("/p/a.php"))
   }
 
   fun `test the provider gives the word at the declaration`() {

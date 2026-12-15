@@ -16,6 +16,8 @@ import com.redhat.devtools.lsp4ij.LSPIJUtils
 import com.redhat.devtools.lsp4ij.features.highlight.LSPTargetElementEvaluator
 import com.redhat.devtools.lsp4ij.features.semanticTokens.viewProvider.LSPSemanticTokenPsiElement
 import com.redhat.devtools.lsp4ij.usages.LSPUsageTriggeredPsiElement
+import org.eclipse.lsp4j.DidChangeTextDocumentParams
+import org.eclipse.lsp4j.DidOpenTextDocumentParams
 import org.eclipse.lsp4j.Location
 import org.eclipse.lsp4j.LocationLink
 import org.eclipse.lsp4j.Position
@@ -23,6 +25,7 @@ import org.eclipse.lsp4j.Range
 import org.eclipse.lsp4j.TextDocumentPositionParams
 import org.eclipse.lsp4j.jsonrpc.messages.Either
 import org.eclipse.lsp4j.jsonrpc.messages.Message
+import org.eclipse.lsp4j.jsonrpc.messages.NotificationMessage
 import org.eclipse.lsp4j.jsonrpc.messages.RequestMessage
 import org.eclipse.lsp4j.jsonrpc.messages.ResponseMessage
 import java.net.URI
@@ -39,25 +42,26 @@ import java.util.concurrent.ConcurrentHashMap
  */
 @Service(Service.Level.PROJECT)
 class LspDeclarations {
-  /** The position of the last declaration in each file. The key is the host path of the file. */
-  private val declarations = ConcurrentHashMap<String, Position>()
+  /** The positions on a declaration in the current text of each file. The key is the host path of the file. */
+  private val declarations = ConcurrentHashMap<String, Set<Position>>()
 
-  /** Records the declaration [position] in the file [path], or removes the declaration of the file when it is null. */
+  /** Records the declaration [position] in the file [path], or removes the declarations of the file when it is null. */
   fun record(path: String, position: Position?) {
-    if (position != null) declarations[path] = position else declarations.remove(path)
+    if (position != null) declarations.merge(path, setOf(position)) { old, new -> old + new } else declarations.remove(path)
   }
 
-  /** Returns the declaration position in the file [path], or null. */
-  fun declaration(path: String): Position? = declarations[path]
+  /** Returns the declaration positions in the file [path]. */
+  fun declarations(path: String): Set<Position> = declarations[path].orEmpty()
 
   companion object {
     fun getInstance(project: Project): LspDeclarations = project.service()
 
-    /** Returns the word at [offset] when it is the recorded declaration of [file], or null. */
+    /** Returns the word at [offset] when it is a recorded declaration of [file], or null. */
     fun wordAt(file: PsiFile, document: Document, offset: Int): TextRange? {
-      val position = file.virtualFile?.let { getInstance(file.project).declaration(it.path) } ?: return null
+      val positions = file.virtualFile?.let { getInstance(file.project).declarations(it.path) }.orEmpty()
+      if (positions.isEmpty()) return null
       return LSPIJUtils.getWordRangeAt(document, file, offset)
-        ?.takeIf { it.containsOffset(LSPIJUtils.toOffset(position, document)) }
+        ?.takeIf { word -> positions.any { word.containsOffset(LSPIJUtils.toOffset(it, document)) } }
     }
 
     /** Returns the ranges in [result] that are in the file [uri]. The result is a location, a list of them, or links. */
@@ -90,16 +94,17 @@ class LspDeclarations {
 /**
  * Finds the definition requests of one server connection whose result contains the request position.
  *
+ * Each move of the mouse with the link key sends a request, and LSP4IJ sends them from more than one thread. So the
+ * request of the click can leave before the request of an earlier move, and the answers have no useful order. For this
+ * reason, a declaration stays until the text of the file changes, and no other answer removes it.
+ *
  * The request IDs are unique only in one connection, so each connection has its own tracker.
  */
 class DefinitionTracker(private val record: (path: String, position: Position?) -> Unit) {
   private val requests = ConcurrentHashMap<String, Request>()
 
-  /** The newest request of each file. The key is the host path of the file. */
-  private val newest = ConcurrentHashMap<String, Request>()
-
-  /** Returns the URI of [message] when it is a definition request. Call it before a filter changes the URI. */
-  fun hostUri(message: Message): String? = definitionParams(message)?.textDocument?.uri
+  /** Returns the URI of [message] when [observe] needs it. Call it before a filter changes the URI. */
+  fun hostUri(message: Message): String? = definitionParams(message)?.textDocument?.uri ?: textChangeUri(message)
 
   /**
    * Reads [message] after the filters. It removes the result of a definition request that is the place of the request.
@@ -111,17 +116,20 @@ class DefinitionTracker(private val record: (path: String, position: Position?) 
       is RequestMessage -> {
         val params = definitionParams(message) ?: return
         val path = hostUri?.let { runCatching { URI(it).path }.getOrNull() } ?: return
-        val request = Request(path, params.textDocument.uri, params.position)
-        requests[message.id] = request
-        newest[path] = request
+        requests[message.id] = Request(path, params.textDocument.uri, params.position)
+      }
+      is NotificationMessage -> {
+        if (textChangeUri(message) == null) return
+        val path = hostUri?.let { runCatching { URI(it).path }.getOrNull() } ?: return
+        // The answer to a request before the change has a position in the old text.
+        requests.values.forEach { if (it.path == path) it.oldText = true }
+        record(path, null)
       }
       is ResponseMessage -> {
         val request = requests.remove(message.id) ?: return
         val declaration = LspDeclarations.ranges(message.result, request.serverUri)
           .firstOrNull { with(LspDeclarations) { it.contains(request.position) } }
-        // Each move of the mouse with the link key cancels the request before it. The answer to a cancelled request can
-        // come after the newer one, and it must not remove the declaration.
-        if (message.error == null && newest[request.path] === request) record(request.path, request.position.takeIf { declaration != null })
+        if (declaration != null && !request.oldText) record(request.path, request.position)
         // LSP4IJ goes from the name to the same name when the server gives no "declaration" modifier in its semantic
         // tokens (Roslyn LS). Without a target, the IDE asks LspDeclarationProvider and shows the usages. A range with
         // more lines can be the body that has the use (Phpactor), so it stays.
@@ -133,7 +141,17 @@ class DefinitionTracker(private val record: (path: String, position: Position?) 
   private fun definitionParams(message: Message): TextDocumentPositionParams? =
     (message as? RequestMessage)?.takeIf { it.method == DEFINITION }?.params as? TextDocumentPositionParams
 
-  private class Request(val path: String, val serverUri: String, val position: Position)
+  /** Returns the URI of the file when [message] gives the server a new text of it. */
+  private fun textChangeUri(message: Message): String? = when (val params = (message as? NotificationMessage)?.params) {
+    is DidChangeTextDocumentParams -> params.textDocument.uri
+    is DidOpenTextDocumentParams -> params.textDocument.uri
+    else -> null
+  }
+
+  private class Request(val path: String, val serverUri: String, val position: Position) {
+    @Volatile
+    var oldText: Boolean = false
+  }
 
   private companion object {
     const val DEFINITION = "textDocument/definition"
