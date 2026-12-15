@@ -201,7 +201,12 @@ class VersionsUiTest {
         val popup = ui.x("//div[contains(@class, 'HeavyWeightWindow')]")
         waitFor("The popup has: $item", 60.seconds) { popup.present() && popup.getAllTexts { it.text.startsWith(item) }.isNotEmpty() }
         popup.xx("//div[contains(@class, 'JRootPane') or contains(@class, 'JLayeredPane')]").list().first().paint(name)
-        popup.getAllTexts { it.text.startsWith(item) }.first().click()
+        // A popup that just opened can ignore a click on a slow computer. The selected item closes the popup.
+        waitFor("The popup closes after a click on: $item", 30.seconds, interval = 2.seconds) {
+          val texts = if (popup.present()) runCatching { popup.getAllTexts { it.text.startsWith(item) } }.getOrDefault(emptyList()) else emptyList()
+          if (texts.isNotEmpty()) runCatching { texts.first().click() }
+          texts.isEmpty()
+        }
       }
 
       fun openMenu(text: String, item: String) {
