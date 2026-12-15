@@ -49,14 +49,11 @@ class EditorUiTest {
     for (word in sample.words) check("double click selects '${word.word}' in '${word.context}'") {
       editor.removeSelection()
       editor.clickAt(middle(word), times = 2)
-      Thread.sleep(500)
-      expect(word.word, editor.getSelection(), "The selection")
+      editor.waitForSelection(word.word)
     }
     check("triple click selects the line") {
       editor.clickAt(middle(sample.declared), times = 3)
-      Thread.sleep(500)
-      val line = editor.getLineText(editor.getLineNumber(sample.declared.context))
-      expect(line.trim(), editor.getSelection()?.trim(), "The selection")
+      editor.waitForSelection(editor.getLineText(editor.getLineNumber(sample.declared.context)).trim())
     }
     check("extend selection starts with the word") {
       editor.removeSelection()
@@ -143,4 +140,11 @@ class EditorUiTest {
 
   private fun Checks.checkIf(active: Boolean, driver: Driver, name: String, block: () -> Any?) =
     if (active) checkInActiveWindow(driver, name, block) else check(name, block)
+
+  /** A slow computer handles the clicks late. The second check makes sure that nothing changes the selection after that. */
+  private fun JEditorUiComponent.waitForSelection(expected: String) {
+    waitFor("The selection is '$expected'", 10.seconds, getter = { getSelection()?.trim() }) { it == expected }
+    Thread.sleep(500)
+    expect(expected, getSelection()?.trim(), "The selection")
+  }
 }
