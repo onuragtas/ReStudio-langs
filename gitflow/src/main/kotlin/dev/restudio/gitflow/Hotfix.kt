@@ -31,10 +31,19 @@ class Branches(private val git: FlowGit, private val config: FlowConfig) {
     git.text("for-each-ref", "--format=%(refname)", "refs/heads/${config.hotfixPrefix}**", "refs/remotes/${config.origin}/${config.hotfixPrefix}**").lines()
       .mapNotNull { config.hotfixVersion(it.removePrefix("refs/heads/").removePrefix("refs/remotes/${config.origin}/")) }.distinct()
 
-  /** The version to propose for the next hotfix. */
+  /** The remote production branch when it has all the local commits, else the local one. A finish without a push is only local. */
+  fun productionRef(): String {
+    val local = "refs/heads/${config.production}"
+    val remote = "refs/remotes/${config.origin}/${config.production}"
+    if (git.commit(remote) == null) return local
+    return if (git.commit(local) == null || git.isAncestor(local, remote)) remote else local
+  }
+
+  /** The version to propose for the next hotfix. It follows the versions of the server and the ones that are only local. */
   fun nextVersion(): String? {
-    val tags = git.text("tag", "--merged", git.commit("refs/remotes/${config.origin}/${config.production}") ?: config.production)
-    return VersionNumber.next(tags.lines().filter { it.startsWith(config.tagPrefix) }.map { it.removePrefix(config.tagPrefix) }, hotfixVersions())
+    val tags = listOf("refs/heads/${config.production}", "refs/remotes/${config.origin}/${config.production}")
+      .filter { git.commit(it) != null }.flatMap { git.text("tag", "--merged", it).lines() }
+    return VersionNumber.next(tags.filter { it.startsWith(config.tagPrefix) }.map { it.removePrefix(config.tagPrefix) }, hotfixVersions())
   }
 }
 

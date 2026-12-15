@@ -138,8 +138,7 @@ class HotfixDialog(private val project: Project, private val git: IdeGit, privat
     job = FlowRunner.getInstance(project).scope.launch {
       val result = runCatching {
         runInterruptible(Dispatchers.IO) {
-          val start = "refs/remotes/${config.origin}/${config.production}".takeIf { git.commit(it) != null } ?: "refs/heads/${config.production}"
-          val result = plan.build(start)
+          val result = plan.build(Branches(git, config).productionRef())
           result to if (result.hasConflict) 0 else git.text("diff", "--name-only", result.start, result.tip).lines().count { it.isNotEmpty() }
         }
       }

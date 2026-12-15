@@ -101,6 +101,20 @@ class FlowTest {
   }
 
   @Test
+  fun `a version without a push counts for the next hotfix`() {
+    val repository = repository()
+    val git = repository.git
+    assertTrue(HotfixStart(git, repository.config).start("v1.0.2", "", false, null, TestRepository.NEVER))
+    repository.commit("a.txt", "a", "Fix a")
+    assertTrue(HotfixFinish(git, repository.config, "hotfix/v1.0.2").finish(false, TestRepository.NEVER))
+    val branches = Branches(git, repository.config)
+    assertEquals("v1.0.3", branches.nextVersion())
+    assertEquals("refs/heads/main", branches.productionRef())
+    git.text("push", "origin", "main")
+    assertEquals("refs/remotes/origin/main", branches.productionRef())
+  }
+
+  @Test
   fun `a repository without a develop branch changes only the production branch`() {
     val repository = repository(develop = false)
     repository.hotfix("v1.0.2", "a.txt", "a")

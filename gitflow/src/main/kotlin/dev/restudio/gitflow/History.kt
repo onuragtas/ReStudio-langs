@@ -111,7 +111,7 @@ class History(val ref: String, val tip: String, val entries: List<HistoryEntry>,
 
     /** Reads the last [limit] steps of the production branch. */
     fun load(git: FlowGit, config: FlowConfig, limit: Int = LIMIT): History {
-      val ref = productionRef(git, config)
+      val ref = Branches(git, config).productionRef()
       val tip = git.commit(ref) ?: throw FlowException(GitflowBundle.message("error.branch", config.production))
       val chain = git.text("rev-list", "--first-parent", "--max-count=${limit + 1}", tip).lines()
       val range = if (chain.size > limit) arrayOf(tip, "^${chain.last()}") else arrayOf(tip)
@@ -140,14 +140,6 @@ class History(val ref: String, val tip: String, val entries: List<HistoryEntry>,
         entry.deliveredIn = version
       }
       return History(ref, tip, entries.asReversed(), commits)
-    }
-
-    /** The remote branch when it has all the local commits, else the local one. */
-    private fun productionRef(git: FlowGit, config: FlowConfig): String {
-      val local = "refs/heads/${config.production}"
-      val remote = "refs/remotes/${config.origin}/${config.production}"
-      if (git.commit(remote) == null) return local
-      return if (git.commit(local) == null || git.isAncestor(local, remote)) remote else local
     }
 
     private fun parse(log: String): List<FlowCommit> = log.split('\u001e').mapNotNull { record ->
