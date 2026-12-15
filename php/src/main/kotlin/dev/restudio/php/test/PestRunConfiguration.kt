@@ -30,6 +30,8 @@ import com.intellij.psi.PsiManager
 import com.intellij.psi.search.GlobalSearchScope
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
+import dev.restudio.core.dap.DapLaunch
+import dev.restudio.core.dap.ensureLaunch
 import dev.restudio.core.entrypoints.ContextEntryPoints
 import dev.restudio.core.entrypoints.EntryPoint
 import dev.restudio.core.entrypoints.EntryPointLocation
@@ -76,8 +78,14 @@ class PestRunConfiguration(project: Project, factory: ConfigurationFactory, name
 
   override fun canRun(executorId: String): Boolean = executorId != DefaultRunExecutor.EXECUTOR_ID && super.canRun(executorId)
 
-  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? =
-    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) PestRunState(environment, this) else super.getState(executor, environment)
+  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
+    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return PestRunState(environment, this)
+    ensureLaunch(*PhpLaunches.TOOLS, launch = ::debugLaunch)
+    return super.getState(executor, environment)
+  }
+
+  /** The launch for the Debug executor, or `null` when a tool is missing. */
+  fun debugLaunch(): DapLaunch? = PhpLaunches.debug(pestScript(), pestArguments(teamcity = false), workingDirectory.orEmpty(), testFile, testName)
 
   companion object {
     const val PEST_SCRIPT: String = "vendor/bin/pest"
@@ -169,7 +177,7 @@ class PestRunConfigurationProducer : LazyRunConfigurationProducer<PestRunConfigu
     configuration.testName = name
     configuration.workingDirectory = root
     configuration.name = PhpBundle.message("pest.configuration.name", name)
-    PhpLaunches.debug(configuration.pestScript(), configuration.pestArguments(teamcity = false), root, file, name)?.applyTo(configuration)
+    configuration.debugLaunch()?.applyTo(configuration)
     return true
   }
 

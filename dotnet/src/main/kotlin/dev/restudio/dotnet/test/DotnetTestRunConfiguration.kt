@@ -23,6 +23,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
+import dev.restudio.core.dap.ensureLaunch
 import dev.restudio.core.testing.DirectoryTestLocator
 import dev.restudio.core.testing.TestConsoles
 import dev.restudio.dotnet.DotnetBundle
@@ -32,6 +33,7 @@ import dev.restudio.dotnet.run.DotnetLaunches
 import dev.restudio.dotnet.run.CSharpEntryPointDetector
 import dev.restudio.dotnet.sdk.DotnetRuntimes
 import dev.restudio.dotnet.sdk.DotnetSdk
+import dev.restudio.dotnet.sdk.DotnetTools
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -64,6 +66,9 @@ class DotnetTestRunConfiguration(project: Project, factory: ConfigurationFactory
 
   override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
     if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return DotnetTestRunState(environment, this)
+    ensureLaunch(DotnetTools.NETCOREDBG) {
+      LocalFileSystem.getInstance().findFileByPath(projectFile)?.let(DotnetProject::find)?.let { DotnetLaunches.testAttach(it, projectFile) }
+    }
     // The test host starts in a before-run step, after this call. The state takes it when the session starts.
     return NetcoredbgAttachState.create(this, options, environment) {
       val testHost = DotnetTestHost.take(environment) ?: throw ExecutionException(DotnetBundle.message("test.host.not.started"))

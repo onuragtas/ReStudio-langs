@@ -24,6 +24,8 @@ import com.intellij.openapi.util.Ref
 import com.intellij.psi.PsiElement
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
+import dev.restudio.core.dap.DapLaunch
+import dev.restudio.core.dap.ensureLaunch
 import dev.restudio.core.entrypoints.ContextEntryPoints
 import dev.restudio.core.entrypoints.EntryPoint
 import dev.restudio.core.testing.TestConsoles
@@ -70,8 +72,15 @@ class PhpUnitRunConfiguration(project: Project, factory: ConfigurationFactory, n
 
   override fun canRun(executorId: String): Boolean = executorId != DefaultRunExecutor.EXECUTOR_ID && super.canRun(executorId)
 
-  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? =
-    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) PhpUnitRunState(environment, this) else super.getState(executor, environment)
+  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
+    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return PhpUnitRunState(environment, this)
+    ensureLaunch(*PhpLaunches.TOOLS, launch = ::debugLaunch)
+    return super.getState(executor, environment)
+  }
+
+  /** The launch for the Debug executor, or `null` when a tool is missing. */
+  fun debugLaunch(): DapLaunch? =
+    PhpLaunches.debug(phpunitScript(), phpunitArguments(teamcity = false), workingDirectory.orEmpty(), testFile, testMethod)
 }
 
 class PhpUnitRunConfigurationOptions : DAPRunConfigurationOptions() {
@@ -139,7 +148,7 @@ class PhpUnitRunConfigurationProducer : LazyRunConfigurationProducer<PhpUnitRunC
     configuration.testMethod = method
     configuration.workingDirectory = root
     configuration.name = PhpBundle.message("phpunit.configuration.name", method)
-    PhpLaunches.debug(configuration.phpunitScript(), configuration.phpunitArguments(teamcity = false), root, file, method)?.applyTo(configuration)
+    configuration.debugLaunch()?.applyTo(configuration)
     return true
   }
 

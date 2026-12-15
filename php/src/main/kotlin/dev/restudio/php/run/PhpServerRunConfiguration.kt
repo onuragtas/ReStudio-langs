@@ -1,6 +1,5 @@
 package dev.restudio.php.run
 
-import com.intellij.execution.ExecutionException
 import com.intellij.execution.Executor
 import com.intellij.execution.actions.ConfigurationContext
 import com.intellij.execution.actions.LazyRunConfigurationProducer
@@ -27,6 +26,7 @@ import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.panel
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
+import dev.restudio.core.dap.orStop
 import dev.restudio.php.PhpBundle
 import dev.restudio.php.sdk.PhpSdk
 import java.nio.file.Path
@@ -82,9 +82,7 @@ class PhpServerRunConfiguration(project: Project, factory: ConfigurationFactory,
   override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
     if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return PhpProcessState(environment, workingDirectory.orEmpty(), ::arguments)
     val file = router.ifEmpty { Path.of(workingDirectory.orEmpty(), documentRoot, "index.php").toString() }
-    val launch = PhpLaunches.debug(router.ifEmpty { null }, emptyList(), workingDirectory.orEmpty(), file, name, serverArguments())
-                 ?: throw ExecutionException(PhpBundle.message("debug.adapter.not.found"))
-    launch.applyTo(this)
+    PhpLaunches.debug(router.ifEmpty { null }, emptyList(), workingDirectory.orEmpty(), file, name, serverArguments()).orStop(*PhpLaunches.TOOLS).applyTo(this)
     return super.getState(executor, environment)
   }
 

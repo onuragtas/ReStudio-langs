@@ -13,8 +13,6 @@ import java.nio.file.Path
 
 /** Finds PHP and the PHP tools: the language servers, the php-debug adapter, Node.js for it and the Composer tools. */
 object PhpSdk {
-  private val tools: Path = Path.of(System.getProperty("user.home"), ".restudio-dev/tools")
-
   /**
    * The `php` of the user, else the pinned static PHP. When both are missing, the static PHP installs in the background,
    * and the result is `null` until the install ends.
@@ -26,7 +24,8 @@ object PhpSdk {
     if (ToolInstaller.installerOf(SdkTools.PHP) != null) PhpBundle.message("php.installing") else PhpBundle.message("php.not.found"),
   )
 
-  fun node(): Path? = ToolLocator.find("node")
+  /** The `node` of the user, else the pinned Node.js. A missing Node.js installs in the background. */
+  fun node(): Path? = ToolInstaller.findOrInstall(null, SdkTools.NODE)
 
   /**
    * The command that starts Phpactor at [path]. [php] runs a PHAR file.
@@ -55,8 +54,8 @@ object PhpSdk {
   /** The script `vendor/bin/<name>` of the Composer project in [root], or `null` when the package is not installed. */
   fun vendorBinary(root: VirtualFile, name: String): VirtualFile? = root.findFileByRelativePath("vendor/bin/$name")?.takeIf { !it.isDirectory }
 
-  /** The vscode-php-debug adapter script in the newest `~/.restudio-dev/tools/php-debug/<version>`. */
-  fun phpDebugAdapter(): Path? = newest("php-debug", "vsix/extension/out/phpDebug.js")
+  /** The vscode-php-debug adapter script. When it is missing, it installs in the background, and the result is `null`. */
+  fun phpDebugAdapter(): Path? = ToolInstaller.findOrInstall(null, PhpTools.PHP_DEBUG)
 
   /** The nearest directory with `composer.json` at or above [file]. */
   fun composerRoot(file: VirtualFile): VirtualFile? =
@@ -64,12 +63,4 @@ object PhpSdk {
 
   /** The child PATH, so that a PHP script finds `composer` and Node.js finds itself when the IDE starts from the Dock. */
   fun environment(): Map<String, String> = mapOf("PATH" to ToolLocator.childPath())
-
-  private fun newest(tool: String, file: String): Path? {
-    val directory = tools.resolve(tool)
-    if (!Files.isDirectory(directory)) return null
-    return Files.list(directory).use { versions ->
-      versions.sorted(Comparator.reverseOrder()).map { it.resolve(file) }.filter { Files.isRegularFile(it) }.findFirst().orElse(null)
-    }
-  }
 }

@@ -1,11 +1,16 @@
 package dev.restudio.core.dap
 
+import com.intellij.execution.ExecutionException
 import com.intellij.execution.configuration.EnvironmentVariablesData
 import com.intellij.execution.configurations.ConfigurationFactory
 import com.intellij.execution.configurations.ConfigurationTypeUtil
 import com.redhat.devtools.lsp4ij.dap.DebugMode
 import com.redhat.devtools.lsp4ij.dap.DebugServerWaitStrategy
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
+import dev.restudio.core.CoreBundle
+import dev.restudio.core.sdk.Tool
+import dev.restudio.core.sdk.ToolLocator
+import dev.restudio.core.sdk.install.ToolInstaller
 
 /**
  * The parts of an LSP4IJ debug adapter run configuration that a language plugin fills in.
@@ -58,4 +63,23 @@ data class DapLaunch(
     fun configurationFactory(): ConfigurationFactory =
       ConfigurationTypeUtil.findConfigurationType(DAP_CONFIGURATION_TYPE_ID)!!.configurationFactories.single()
   }
+}
+
+/**
+ * Returns this launch, or stops the start of the debug session with a message that names the missing part of [tools].
+ * The message is there because the IDE installs a missing tool in the background.
+ */
+fun DapLaunch?.orStop(vararg tools: Tool): DapLaunch {
+  if (this != null) return this
+  val missing = tools.firstOrNull { ToolLocator.find(it) == null } ?: throw ExecutionException(CoreBundle.message("debugger.no.launch"))
+  val key = if (ToolInstaller.installerOf(missing) != null) "debugger.installing" else "debugger.missing"
+  throw ExecutionException(CoreBundle.message(key, missing.displayName))
+}
+
+/**
+ * Writes the [launch] when this configuration has none. The IDE can make a configuration before the debugger is installed.
+ * Without this, the configuration keeps its empty debugger command after the install.
+ */
+fun DAPRunConfiguration.ensureLaunch(vararg tools: Tool, launch: () -> DapLaunch?) {
+  if (command.isNullOrBlank()) launch().orStop(*tools).applyTo(this)
 }

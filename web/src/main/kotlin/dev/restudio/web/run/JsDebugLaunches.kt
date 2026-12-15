@@ -2,8 +2,11 @@ package dev.restudio.web.run
 
 import dev.restudio.core.dap.DapLaunch
 import dev.restudio.core.dap.jsonObject
+import dev.restudio.core.sdk.SdkTools
+import dev.restudio.core.sdk.Tool
 import dev.restudio.web.debug.JsDebugDescriptorFactory
 import dev.restudio.web.sdk.NodeSdk
+import dev.restudio.web.sdk.WebTools
 import java.nio.file.Path
 
 /**
@@ -15,6 +18,9 @@ import java.nio.file.Path
  */
 object JsDebugLaunches {
   private const val READY_PATTERN = "Debug server listening at "
+
+  /** The tools that a launch needs. */
+  val TOOLS: Array<Tool> = arrayOf(WebTools.JS_DEBUG, SdkTools.NODE)
 
   /** Debugs a `pwa-node` launch. [launch] holds the target: a program, or a runtime with its arguments. */
   fun node(name: String, workingDirectory: String, file: String, launch: Map<String, Any>): DapLaunch? {

@@ -1,6 +1,5 @@
 package dev.restudio.web.run
 
-import com.intellij.execution.ExecutionException
 import com.intellij.execution.Executor
 import com.intellij.execution.configurations.ConfigurationFactory
 import com.intellij.execution.configurations.ConfigurationTypeBase
@@ -17,8 +16,8 @@ import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.panel
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
+import dev.restudio.core.dap.orStop
 import dev.restudio.web.WebBundle
-import dev.restudio.web.sdk.NodeSdk
 import javax.swing.JComponent
 
 /** Debugs a web page in Chrome with js-debug (`pwa-chrome`). The user sets the page URL and the web root. */
@@ -47,12 +46,11 @@ class ChromeDebugRunConfiguration(project: Project, factory: ConfigurationFactor
 
   override fun checkConfiguration() {
     if (url.isBlank()) throw RuntimeConfigurationError(WebBundle.message("chrome.url.empty"))
-    if (NodeSdk.jsDebugServer() == null) throw RuntimeConfigurationError(WebBundle.message("js.debug.not.found"))
     // The DAP fields come from [updateLaunch] when the configuration starts, so the DAP check does not apply.
   }
 
   override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
-    if (!updateLaunch()) throw ExecutionException(WebBundle.message("js.debug.not.found"))
+    JsDebugLaunches.chrome(name, url, webRoot).orStop(*JsDebugLaunches.TOOLS).applyTo(this)
     return super.getState(executor, environment)
   }
 

@@ -27,6 +27,8 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
+import dev.restudio.core.dap.DapLaunch
+import dev.restudio.core.dap.ensureLaunch
 import dev.restudio.core.entrypoints.ContextEntryPoints
 import dev.restudio.core.entrypoints.EntryPoint
 import dev.restudio.core.testing.FileLineLocator
@@ -85,8 +87,17 @@ class JestRunConfiguration(project: Project, factory: ConfigurationFactory, name
 
   override fun canRun(executorId: String): Boolean = executorId != DefaultRunExecutor.EXECUTOR_ID && super.canRun(executorId)
 
-  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? =
-    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) JestRunState(environment, this) else super.getState(executor, environment)
+  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
+    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return JestRunState(environment, this)
+    ensureLaunch(*JsDebugLaunches.TOOLS, launch = ::debugLaunch)
+    return super.getState(executor, environment)
+  }
+
+  /** The launch for the Debug executor, or `null` when a tool is missing. */
+  fun debugLaunch(): DapLaunch? {
+    val launch = mapOf("program" to jestScript().toString(), "args" to jestArguments() + "--runInBand")
+    return JsDebugLaunches.node(name, workingDirectory.orEmpty(), testFile, launch)
+  }
 }
 
 class JestRunConfigurationOptions : DAPRunConfigurationOptions() {
@@ -169,8 +180,7 @@ class JestRunConfigurationProducer : LazyRunConfigurationProducer<JestRunConfigu
     configuration.testFile = file
     configuration.testName = name
     configuration.name = WebBundle.message("jest.configuration.name", name)
-    val launch = mapOf("program" to configuration.jestScript().toString(), "args" to configuration.jestArguments() + "--runInBand")
-    JsDebugLaunches.node(configuration.name, root, file, launch)?.applyTo(configuration)
+    configuration.debugLaunch()?.applyTo(configuration)
     return true
   }
 

@@ -57,9 +57,22 @@ object PhpTools {
     ),
   )
 
+  /** The DAP server of vscode-php-debug. It is a script for `node`. The VSIX file is a ZIP archive. */
+  val PHP_DEBUG: Tool = Tool(
+    "php-debug",
+    PhpBundle.message("tool.php.debug"),
+    executable = "phpDebug.js",
+    recipe = InstallRecipe.Download(
+      url = "https://github.com/xdebug/vscode-php-debug/releases/download/v1.40.2/php-debug-1.40.2.vsix",
+      checksum = "17631993fe800083a2fc89a6782c8bf58a79603ad201ddff60d9b59ba2345d5f",
+      version = "1.40.2",
+      executable = "extension/out/phpDebug.js",
+      archive = InstallRecipe.Archive.ZIP,
+    ),
+  )
 }
 
 /** Registers [PhpTools] on the ReStudio Tools settings page. */
 class PhpToolProvider : ToolProvider {
-  override fun tools(): List<Tool> = listOf(PhpTools.PHPACTOR, PhpTools.COMPOSER, PhpTools.INTELEPHENSE, PhpTools.PHPSTAN)
+  override fun tools(): List<Tool> = listOf(PhpTools.PHPACTOR, PhpTools.COMPOSER, PhpTools.INTELEPHENSE, PhpTools.PHPSTAN, PhpTools.PHP_DEBUG)
 }

@@ -2,8 +2,11 @@ package dev.restudio.php.run
 
 import dev.restudio.core.dap.DapLaunch
 import dev.restudio.core.dap.jsonObject
+import dev.restudio.core.sdk.SdkTools
+import dev.restudio.core.sdk.Tool
 import dev.restudio.php.debug.PhpDebugDescriptorFactory
 import dev.restudio.php.sdk.PhpSdk
+import dev.restudio.php.sdk.PhpTools
 
 /**
  * Builds the vscode-php-debug launches.
@@ -14,6 +17,9 @@ import dev.restudio.php.sdk.PhpSdk
  */
 object PhpLaunches {
   const val XDEBUG_PORT: Int = 9003
+
+  /** The tools that a launch needs. */
+  val TOOLS: Array<Tool> = arrayOf(PhpTools.PHP_DEBUG, SdkTools.NODE, SdkTools.PHP)
 
   /**
    * Debugs `php [phpArgs] [program] [args]` in [workingDirectory]. [file] is the source file of the configuration.

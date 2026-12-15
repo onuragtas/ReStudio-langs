@@ -13,6 +13,7 @@ import com.intellij.openapi.project.Project
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
 import dev.restudio.go.GoBundle
+import dev.restudio.go.run.GoLaunches
 
 /**
  * Runs Go tests.
@@ -34,8 +35,11 @@ class GoTestRunConfiguration(project: Project, factory: ConfigurationFactory, na
   /** The LSP4IJ debug runner asks this. Return `false` for Run, so that the default runner uses [getState]. */
   override fun canRun(executorId: String): Boolean = executorId != DefaultRunExecutor.EXECUTOR_ID && super.canRun(executorId)
 
-  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? =
-    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) GoTestRunState(environment, this) else super.getState(executor, environment)
+  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
+    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return GoTestRunState(environment, this)
+    GoLaunches.ensureDelve(this)
+    return super.getState(executor, environment)
+  }
 }
 
 class GoTestRunConfigurationOptions : DAPRunConfigurationOptions() {

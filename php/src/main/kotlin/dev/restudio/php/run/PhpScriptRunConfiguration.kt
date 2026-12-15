@@ -21,6 +21,8 @@ import com.intellij.openapi.util.Ref
 import com.intellij.psi.PsiElement
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
+import dev.restudio.core.dap.DapLaunch
+import dev.restudio.core.dap.ensureLaunch
 import dev.restudio.core.entrypoints.ContextEntryPoints
 import dev.restudio.core.entrypoints.EntryPoint
 import dev.restudio.php.PhpBundle
@@ -40,8 +42,14 @@ class PhpScriptRunConfiguration(project: Project, factory: ConfigurationFactory,
 
   override fun canRun(executorId: String): Boolean = executorId != DefaultRunExecutor.EXECUTOR_ID && super.canRun(executorId)
 
-  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? =
-    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) PhpScriptRunState(environment, this) else super.getState(executor, environment)
+  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
+    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return PhpScriptRunState(environment, this)
+    ensureLaunch(*PhpLaunches.TOOLS, launch = ::debugLaunch)
+    return super.getState(executor, environment)
+  }
+
+  /** The launch for the Debug executor, or `null` when a tool is missing. */
+  fun debugLaunch(): DapLaunch? = PhpLaunches.debug(scriptFile, emptyList(), workingDirectory.orEmpty(), scriptFile, Path.of(scriptFile).fileName.toString())
 }
 
 class PhpScriptRunConfigurationOptions : DAPRunConfigurationOptions() {
@@ -90,9 +98,9 @@ class PhpScriptRunConfigurationProducer : LazyRunConfigurationProducer<PhpScript
   override fun setupConfigurationFromContext(configuration: PhpScriptRunConfiguration, context: ConfigurationContext, sourceElement: Ref<PsiElement>): Boolean {
     val script = scriptFor(context) ?: return false
     val directory = (PhpSdk.composerRoot(script) ?: script.parent).path
-    PhpLaunches.debug(script.path, emptyList(), directory, script.path, script.name)?.applyTo(configuration)
     configuration.scriptFile = script.path
     configuration.workingDirectory = directory
+    configuration.debugLaunch()?.applyTo(configuration)
     configuration.name = PhpBundle.message("script.configuration.name", script.name)
     return true
   }

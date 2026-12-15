@@ -22,6 +22,8 @@ import com.intellij.openapi.util.Ref
 import com.intellij.psi.PsiElement
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
+import dev.restudio.core.dap.DapLaunch
+import dev.restudio.core.dap.ensureLaunch
 import dev.restudio.core.entrypoints.ContextEntryPoints
 import dev.restudio.web.WebBundle
 import dev.restudio.web.sdk.NodeSdk
@@ -43,8 +45,19 @@ class NpmScriptRunConfiguration(project: Project, factory: ConfigurationFactory,
 
   override fun canRun(executorId: String): Boolean = executorId != DefaultRunExecutor.EXECUTOR_ID && super.canRun(executorId)
 
-  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? =
-    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) NpmScriptRunState(environment, this) else super.getState(executor, environment)
+  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
+    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return NpmScriptRunState(environment, this)
+    ensureLaunch(*JsDebugLaunches.TOOLS, launch = ::debugLaunch)
+    return super.getState(executor, environment)
+  }
+
+  /** The launch for the Debug executor, or `null` when a tool is missing. */
+  fun debugLaunch(): DapLaunch? {
+    val root = workingDirectory.orEmpty()
+    val runtime = NodeSdk.command(NodeSdk.packageManager(Path.of(root)), root)
+    val launch = mapOf("runtimeExecutable" to runtime, "runtimeArgs" to listOf("run", script))
+    return JsDebugLaunches.node(script, root, Path.of(root, "package.json").toString(), launch)
+  }
 }
 
 class NpmScriptRunConfigurationOptions : DAPRunConfigurationOptions() {
@@ -96,10 +109,9 @@ class NpmScriptRunConfigurationProducer : LazyRunConfigurationProducer<NpmScript
     val (file, script) = scriptFor(context) ?: return false
     val root = file.parent.path
     val manager = NodeSdk.packageManager(Path.of(root))
-    val runtime = NodeSdk.command(manager, root)
-    JsDebugLaunches.node(script, root, file.path, mapOf("runtimeExecutable" to runtime, "runtimeArgs" to listOf("run", script)))?.applyTo(configuration)
     configuration.script = script
     configuration.workingDirectory = root
+    configuration.debugLaunch()?.applyTo(configuration)
     configuration.name = WebBundle.message("npm.configuration.name", manager, script)
     return true
   }

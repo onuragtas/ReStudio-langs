@@ -26,6 +26,8 @@ import com.intellij.openapi.util.Ref
 import com.intellij.psi.PsiElement
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
+import dev.restudio.core.dap.DapLaunch
+import dev.restudio.core.dap.ensureLaunch
 import dev.restudio.core.entrypoints.ContextEntryPoints
 import dev.restudio.core.entrypoints.EntryPoint
 import dev.restudio.core.testing.FileLineLocator
@@ -72,8 +74,17 @@ class VitestRunConfiguration(project: Project, factory: ConfigurationFactory, na
 
   override fun canRun(executorId: String): Boolean = executorId != DefaultRunExecutor.EXECUTOR_ID && super.canRun(executorId)
 
-  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? =
-    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) VitestRunState(environment, this) else super.getState(executor, environment)
+  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
+    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return VitestRunState(environment, this)
+    ensureLaunch(*JsDebugLaunches.TOOLS, launch = ::debugLaunch)
+    return super.getState(executor, environment)
+  }
+
+  /** The launch for the Debug executor, or `null` when a tool is missing. */
+  fun debugLaunch(): DapLaunch? {
+    val launch = mapOf("program" to vitestScript().toString(), "args" to vitestArguments())
+    return JsDebugLaunches.node(name, workingDirectory.orEmpty(), testFile, launch)
+  }
 
   companion object {
     /** Escapes the JavaScript regular expression characters. */
@@ -161,8 +172,7 @@ class VitestRunConfigurationProducer : LazyRunConfigurationProducer<VitestRunCon
     configuration.testFile = file
     configuration.testName = name
     configuration.name = WebBundle.message("vitest.configuration.name", name.substringAfterLast(VitestEntryPointDetector.SEPARATOR))
-    val launch = mapOf("program" to configuration.vitestScript().toString(), "args" to configuration.vitestArguments())
-    JsDebugLaunches.node(configuration.name, root, file, launch)?.applyTo(configuration)
+    configuration.debugLaunch()?.applyTo(configuration)
     return true
   }
 

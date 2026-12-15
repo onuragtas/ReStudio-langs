@@ -22,10 +22,13 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
+import dev.restudio.core.dap.ensureLaunch
+import dev.restudio.core.sdk.SdkTools
 import dev.restudio.dotnet.DotnetBundle
 import dev.restudio.dotnet.project.DotnetProject
 import dev.restudio.dotnet.sdk.DotnetRuntimes
 import dev.restudio.dotnet.sdk.DotnetSdk
+import dev.restudio.dotnet.sdk.DotnetTools
 import dev.restudio.dotnet.solution.DotnetSetStartupProjectAction
 import dev.restudio.dotnet.solution.SolutionModel
 import dev.restudio.dotnet.solution.StartupProject
@@ -79,6 +82,7 @@ class DotnetRunConfiguration(project: Project, factory: ConfigurationFactory, na
     // The launch holds the paths of the dotnet host and root. They change after an SDK or a runtime install,
     // so the launch is written again for each debug session.
     applyLaunchProfile()
+    ensureLaunch(DotnetTools.NETCOREDBG, SdkTools.DOTNET) { null }
     return super.getState(executor, environment)
   }
 

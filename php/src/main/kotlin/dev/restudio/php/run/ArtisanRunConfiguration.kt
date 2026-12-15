@@ -1,6 +1,5 @@
 package dev.restudio.php.run
 
-import com.intellij.execution.ExecutionException
 import com.intellij.execution.Executor
 import com.intellij.execution.RunManager
 import com.intellij.execution.actions.ConfigurationContext
@@ -33,6 +32,7 @@ import com.intellij.ui.dsl.builder.panel
 import com.intellij.util.execution.ParametersListUtil
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfigurationOptions
+import dev.restudio.core.dap.orStop
 import dev.restudio.php.PhpBundle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,9 +74,7 @@ class ArtisanRunConfiguration(project: Project, factory: ConfigurationFactory, n
 
   override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
     if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return PhpProcessState(environment, workingDirectory.orEmpty()) { listOf(ARTISAN) + artisanArguments() }
-    val launch = PhpLaunches.debug(artisanScript(), artisanArguments(), workingDirectory.orEmpty(), artisanScript(), name)
-                 ?: throw ExecutionException(PhpBundle.message("debug.adapter.not.found"))
-    launch.applyTo(this)
+    PhpLaunches.debug(artisanScript(), artisanArguments(), workingDirectory.orEmpty(), artisanScript(), name).orStop(*PhpLaunches.TOOLS).applyTo(this)
     return super.getState(executor, environment)
   }
 

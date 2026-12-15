@@ -1,8 +1,10 @@
 package dev.restudio.go.run
 
 import com.intellij.openapi.vfs.VirtualFile
+import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import dev.restudio.core.dap.DapLaunch
 import dev.restudio.core.dap.jsonObject
+import dev.restudio.core.dap.orStop
 import dev.restudio.core.entrypoints.EntryPoint
 import dev.restudio.core.sdk.ToolLocator
 import dev.restudio.core.sdk.install.ToolInstaller
@@ -21,7 +23,7 @@ object GoLaunches {
   fun create(file: VirtualFile, entryPoint: EntryPoint): Pair<String, DapLaunch> {
     val packageDir = file.parent.path
     val moduleRoot = moduleRoot(file)?.path ?: packageDir
-    val dlv = ToolInstaller.findOrInstall(null, GoTools.DLV)?.toString() ?: "dlv"
+    val dlv = ToolInstaller.findOrInstall(null, GoTools.DLV)?.toString() ?: GoTools.DLV.executable
     val environment = mapOf("PATH" to ToolLocator.childPath())
     return when (entryPoint.kind) {
       EntryPoint.Kind.MAIN -> GoBundle.message("run.configuration.main", file.parent.name) to application(
@@ -66,7 +68,7 @@ object GoLaunches {
     arguments: List<String>,
     environment: Map<String, String>,
   ): DapLaunch {
-    val dlv = ToolInstaller.findOrInstall(null, GoTools.DLV)?.toString() ?: "dlv"
+    val dlv = ToolInstaller.findOrInstall(null, GoTools.DLV)?.toString() ?: GoTools.DLV.executable
     val launch = mutableListOf<Pair<String, Any>>(
       "type" to "go",
       "name" to name,
@@ -87,6 +89,16 @@ object GoLaunches {
       environment = childEnvironment(environment),
       serverId = DelveDescriptorFactory.SERVER_ID,
     )
+  }
+
+  /**
+   * Writes the path of Delve into a [configuration] that the IDE made before Delve was installed. When Delve is still
+   * missing, it installs in the background, and this stops the debug session with the reason.
+   */
+  fun ensureDelve(configuration: DAPRunConfiguration) {
+    if (configuration.command != "${GoTools.DLV.executable} dap") return
+    val dlv = ToolInstaller.findOrInstall(null, GoTools.DLV) ?: null.orStop(GoTools.DLV)
+    configuration.command = "$dlv dap"
   }
 
   /** Returns [environment] with the PATH that finds `go`, unless the user sets PATH. */

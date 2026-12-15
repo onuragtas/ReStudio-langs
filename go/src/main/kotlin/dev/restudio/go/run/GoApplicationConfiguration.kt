@@ -70,8 +70,11 @@ class GoApplicationRunConfiguration(project: Project, factory: ConfigurationFact
   /** The LSP4IJ debug runner asks this. Return `false` for Run, so that the default runner uses [getState]. */
   override fun canRun(executorId: String): Boolean = executorId != DefaultRunExecutor.EXECUTOR_ID && super.canRun(executorId)
 
-  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? =
-    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) GoApplicationRunState(environment, this) else super.getState(executor, environment)
+  override fun getState(executor: Executor, environment: ExecutionEnvironment): RunProfileState? {
+    if (executor.id == DefaultRunExecutor.EXECUTOR_ID) return GoApplicationRunState(environment, this)
+    GoLaunches.ensureDelve(this)
+    return super.getState(executor, environment)
+  }
 
   override fun getConfigurationEditor(): SettingsEditor<out RunConfiguration> = GoApplicationSettingsEditor(project)
 }
