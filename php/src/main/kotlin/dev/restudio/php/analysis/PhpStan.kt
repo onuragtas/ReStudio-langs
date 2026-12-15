@@ -172,14 +172,16 @@ class PhpStan(private val project: Project, private val scope: CoroutineScope) {
     val target = if (setup.docker) PhpDocker.target(project) else null
     val byHostPath = report.files.mapKeys { (path, _) -> target?.toHost(path) ?: path }
     val analysed = files?.map { "${root.path}/$it" } ?: results.keys.filter { it.startsWith("${root.path}/") }
-    val changed = store(analysed + byHostPath.keys, byHostPath)
-    publish(changed)
+    show(analysed + byHostPath.keys, byHostPath)
     if (onDemand) {
       val count = byHostPath.values.sumOf { it.size }
       notify(PhpBundle.message("phpstan.done", count, byHostPath.count { it.value.isNotEmpty() }, millis / 1000.0), NotificationType.INFORMATION)
     }
     return true
   }
+
+  /** Replaces the problems of the files [paths] with the problems in [byPath] and updates the editors. */
+  internal suspend fun show(paths: Collection<String>, byPath: Map<String, List<PhpStanProblem>>) = publish(store(paths, byPath))
 
   /** Stores the errors of [paths]. A path without errors gets an empty list. Returns the stored paths. */
   private suspend fun store(paths: Collection<String>, byPath: Map<String, List<PhpStanProblem>>): List<String> = readAction {
