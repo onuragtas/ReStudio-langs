@@ -136,6 +136,7 @@ class FilteringLauncherBuilder<S : LanguageServer>(features: TracingClientFeatur
   }
 
   private fun observeWatches(features: TracingClientFeatures, message: Message) {
+    if (!CreatedFolders.isWatchMessage(message)) return
     val project = features.project
     if (!project.isDisposed) CreatedFolders.getInstance(project).onMessage(features.serverDefinition.id, message)
   }

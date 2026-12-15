@@ -101,6 +101,13 @@ class CreatedFolders(private val project: Project) {
 
     fun getInstance(project: Project): CreatedFolders = project.service()
 
+    /** Returns true for the messages that [onMessage] reads. */
+    fun isWatchMessage(message: Message): Boolean = when (message) {
+      is RequestMessage -> message.method == "client/registerCapability" || message.method == "client/unregisterCapability"
+      is NotificationMessage -> message.method == "exit"
+      else -> false
+    }
+
     /** The files under [folder], without the folder `.git`. */
     internal fun filesIn(folder: Path): List<URI> {
       val files = mutableListOf<URI>()
@@ -158,7 +165,7 @@ class CreatedFolderListener(private val project: Project) : BulkFileListener {
         is VFileMoveEvent -> event.file
         else -> null
       }
-      file?.takeIf { it.isValid && it.isDirectory && it.isInLocalFileSystem }?.toNioPath()
+      file?.takeIf { it.isValid && it.isDirectory }?.let { it.fileSystem.getNioPath(it) }
     }
     if (folders.isNotEmpty()) CreatedFolders.getInstance(project).created(folders)
   }
