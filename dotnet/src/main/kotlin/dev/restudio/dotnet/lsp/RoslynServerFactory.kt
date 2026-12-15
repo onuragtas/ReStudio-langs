@@ -2,7 +2,9 @@ package dev.restudio.dotnet.lsp
 
 import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.openapi.application.PathManager
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.ThrowableComputable
 import com.redhat.devtools.lsp4ij.LanguageServerFactory
 import com.redhat.devtools.lsp4ij.client.LanguageClientImpl
 import com.redhat.devtools.lsp4ij.client.features.LSPClientFeatures
@@ -47,7 +49,12 @@ class RoslynServerFactory : LanguageServerFactory {
   override fun getServerInterface(): Class<out LanguageServer> = RoslynLanguageServer::class.java
 
   override fun createClientFeatures(): LSPClientFeatures =
-    if (selectedServer() == CSharpServer.CSHARP_LS) CSharpLsClientFeatures() else RoslynClientFeatures()
+    // The highlighting calls this, and each edit cancels the highlighting. LSP4IJ catches a cancellation here and uses its
+    // default features until the IDE restarts. Then the C# files show no problems.
+    if (ProgressManager.getInstance().computeInNonCancelableSection(ThrowableComputable<CSharpServer, RuntimeException> { selectedServer() }) == CSharpServer.CSHARP_LS)
+      CSharpLsClientFeatures()
+    else
+      RoslynClientFeatures()
 
   private fun csharpLsCommandLine(project: Project): GeneralCommandLine {
     val server = ManagedServers.require(project, DotnetTools.CSHARP_LS, SERVER_ID)
