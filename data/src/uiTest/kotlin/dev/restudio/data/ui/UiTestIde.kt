@@ -75,8 +75,6 @@ object UiTestIde {
       addSystemProperty("driver.robot.use.input.events", "true")
       addSystemProperty("ide.show.tips.on.startup.default.value", "false")
       addSystemProperty("idea.trust.all.projects", "true")
-      // On macOS, the IDE then opens as a background application. It does not take the focus from the window of the user.
-      addSystemProperty("apple.awt.UIElement", "true")
       addSystemProperty("debugger.mayBringFrameToFrontOnBreakpoint", "false")
       // In the integration test mode, a listener of the performance plugin reads under the lock of the highlighting. This
       // stopped the IDE for ever (WaitForFinishedCodeAnalysisListener). The tests do not wait for the highlighting.
