@@ -1,5 +1,11 @@
 package dev.restudio.dotnet.lsp
 
+import com.intellij.openapi.vfs.LocalFileSystem
+import org.eclipse.lsp4j.ProgressParams
+import org.eclipse.lsp4j.WorkDoneProgressBegin
+import org.eclipse.lsp4j.WorkDoneProgressEnd
+import org.eclipse.lsp4j.jsonrpc.messages.Either
+import java.util.concurrent.ConcurrentHashMap
 import com.google.gson.JsonObject
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -32,6 +38,9 @@ import org.eclipse.lsp4j.jsonrpc.services.JsonNotification
 class RoslynLanguageClient(project: Project) : LanguageClientImpl(project) {
   private val loadErrors = mutableListOf<String>()
   private var initialized = false
+
+  /** The progress tokens of the restores that run. */
+  private val restores = ConcurrentHashMap.newKeySet<Either<String, Int>>()
 
   override fun handleServerStatusChanged(serverStatus: ServerStatus) {
     super.handleServerStatusChanged(serverStatus)
@@ -68,6 +77,21 @@ class RoslynLanguageClient(project: Project) : LanguageClientImpl(project) {
     if (showNow) notifyErrors(listOf(text))
   }
 
+  /**
+   * Reads the new files after the server restored the packages. The server loads a project again when the client tells
+   * it about `obj/project.assets.json`. Without this, the types of the packages stay errors until the IDE reads the files.
+   */
+  override fun notifyProgress(params: ProgressParams) {
+    super.notifyProgress(params)
+    when (val value = params.value?.takeIf { it.isLeft }?.left) {
+      is WorkDoneProgressBegin -> if (value.title == RESTORE_TITLE) restores += params.token
+      is WorkDoneProgressEnd -> if (restores.remove(params.token)) {
+        val basePath = project.basePath ?: return
+        LocalFileSystem.getInstance().refreshNioFiles(listOf(Path.of(basePath)), true, true, null)
+      }
+    }
+  }
+
   /** Roslyn LS sends this notification when it has loaded all the projects of the first `solution/open` or `project/open`. */
   @JsonNotification("workspace/projectInitializationComplete")
   fun projectInitializationComplete() {
@@ -90,6 +114,7 @@ class RoslynLanguageClient(project: Project) : LanguageClientImpl(project) {
   companion object {
     private val LOG = logger<RoslynLanguageClient>()
     private const val MAX_ERRORS = 10
+    private const val RESTORE_TITLE = "Restore"
 
     /**
      * The `workspace/configuration` answers that the client sets, by section.

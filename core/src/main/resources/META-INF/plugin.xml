@@ -48,6 +48,10 @@
                             implementation="dev.restudio.core.lsp.LanguageServerStatusWidgetFactory"/>
   </extensions>
 
+  <projectListeners>
+    <listener class="dev.restudio.core.lsp.CreatedFolderListener" topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
+  </projectListeners>
+
   <actions>
     <action id="dev.restudio.OpenLspTrace" class="dev.restudio.core.lsp.OpenLspTraceAction">
       <add-to-group group-id="HelpDiagnosticTools"/>

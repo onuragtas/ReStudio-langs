@@ -130,8 +130,14 @@ class FilteringLauncherBuilder<S : LanguageServer>(features: TracingClientFeatur
       definitions.observe(filtered, hostUri)
       UnknownDiagnosticTags.removeFrom(filtered)
       features.diagnosticsBridge.onMessage(filtered)
+      observeWatches(features, filtered)
       consumer.consume(filtered)
     }
+  }
+
+  private fun observeWatches(features: TracingClientFeatures, message: Message) {
+    val project = features.project
+    if (!project.isDisposed) CreatedFolders.getInstance(project).onMessage(features.serverDefinition.id, message)
   }
 
   /** Gives the reason when the server rejects a rename. It applies to all the servers of ReStudio. */
