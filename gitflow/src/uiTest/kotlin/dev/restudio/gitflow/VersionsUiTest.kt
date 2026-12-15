@@ -206,7 +206,11 @@ class VersionsUiTest {
 
       fun openMenu(text: String, item: String) {
         waitFor("The status bar shows: $text", 2.minutes) { widget(text).present() }
-        widget(text).click()
+        // While the project opens, the status bar moves its widgets, and a click can miss.
+        waitFor("The menu opens", 60.seconds, interval = 1.seconds) {
+          widget(text).click()
+          runCatching { waitFor("popup", 5.seconds) { ui.x("//div[contains(@class, 'HeavyWeightWindow')]").present() } }.isSuccess
+        }
         select(item, "status-menu")
       }
 
