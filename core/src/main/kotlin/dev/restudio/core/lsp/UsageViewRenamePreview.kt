@@ -164,6 +164,8 @@ class UsageViewRenamePreview(
       CoreBundle.message("lsp.rename.preview.changed"),
       CoreBundle.message("lsp.rename.preview.apply"),
       false,
+      // The edit needs no index. Without this, the button stays off when the IDE updates its index while the view opens.
+      true,
     )
     Disposer.register(view, Disposable { finish(null) })
   }
