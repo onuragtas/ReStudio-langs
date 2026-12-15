@@ -10,11 +10,17 @@ object GitIgnore {
   private const val TIMEOUT_MILLIS = 10_000
 
   /**
-   * The files of [paths] below [folder] that Git does not ignore. The list is empty outside of a repository and without
-   * Git. The call blocks.
+   * The files of [files] that Git does not ignore. A file outside of a repository is not in the list. Without Git, the
+   * list is empty. The call blocks.
    */
-  fun notIgnored(folder: Path, paths: List<String>): List<String> {
-    if (!Files.isDirectory(folder)) return emptyList()
+  fun notIgnored(files: List<Path>): List<Path> =
+    files.groupBy { file -> generateSequence(file.parent) { it.parent }.first(Files::isDirectory) }.flatMap { (folder, list) ->
+      // Git gets the paths relative to the folder, because the folder can be below a symbolic link.
+      val paths = list.associateBy { folder.relativize(it).toString().replace('\\', '/') }
+      notIgnored(folder, paths.keys).map(paths::getValue)
+    }
+
+  private fun notIgnored(folder: Path, paths: Collection<String>): List<String> {
     val command = GeneralCommandLine("git", "check-ignore", "-z", "--stdin").withWorkingDirectory(folder)
     val input = paths.joinToString("") { it + "\u0000" }
     val output = runCatching {

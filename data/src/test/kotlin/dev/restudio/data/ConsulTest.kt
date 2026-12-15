@@ -1,10 +1,12 @@
 package dev.restudio.data
 
+import com.intellij.ide.util.PropertiesComponent
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.sun.net.httpserver.HttpServer
 import dev.restudio.data.ai.AiAccess
 import dev.restudio.data.ai.effectiveAiAccess
 import dev.restudio.data.api.NodeKind
+import dev.restudio.data.consul.ApplyTargets
 import dev.restudio.data.consul.ConsulAddress
 import dev.restudio.data.consul.ConsulFile
 import dev.restudio.data.consul.ConsulLayout
@@ -18,6 +20,7 @@ import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataKind
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Base64
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -129,12 +132,38 @@ class ConsulTest : HeavyPlatformTestCase() {
 
   fun `test the files that a commit can take`() {
     val folder = Files.createDirectories(tempDir.newPath("repo"))
-    val paths = listOf("config/secret.json", "appsettings.json")
-    assertEquals(emptyList<String>(), GitIgnore.notIgnored(folder, paths))
+    val paths = listOf(folder.resolve("config/new/secret.json"), folder.resolve("appsettings.json"))
+    assertEquals(emptyList<Path>(), GitIgnore.notIgnored(paths))
     assertEquals(0, ProcessBuilder("git", "init", "-q", folder.toString()).start().waitFor())
-    assertEquals(paths, GitIgnore.notIgnored(folder, paths))
+    assertEquals(paths, GitIgnore.notIgnored(paths))
     folder.resolve(".gitignore").writeText("secret.json\n")
-    assertEquals(listOf("appsettings.json"), GitIgnore.notIgnored(folder, paths))
+    assertEquals(listOf(folder.resolve("appsettings.json")), GitIgnore.notIgnored(paths))
+  }
+
+  fun `test each Consul project keeps its targets`() {
+    val properties = PropertiesComponent.getInstance(project)
+    val targets = ApplyTargets("src/Api", mapOf("appsettings.json" to "src/Jobs/local.json", "a b.yml" to "/etc/app/a.yml"))
+    targets.save(properties, "team/app")
+    assertEquals(targets, ApplyTargets.load(properties, "team/app"))
+    assertEquals(ApplyTargets(), ApplyTargets.load(properties, "team/other"))
+    // The project folder itself is also a choice.
+    ApplyTargets("").save(properties, "team/app")
+    assertEquals(ApplyTargets(""), ApplyTargets.load(properties, "team/app"))
+  }
+
+  fun `test a target is relative to the project folder`() {
+    val base = Files.createDirectories(tempDir.newPath("targets"))
+    Files.createDirectories(base.resolve("src"))
+    assertEquals(base, ApplyTargets.resolve(base, ""))
+    assertEquals("", ApplyTargets.show(base, base))
+    assertEquals(base.resolve("x/b.json"), ApplyTargets.resolveFile(base, "x/b.json", "a.json"))
+    // A folder gets the name of the file.
+    assertEquals(base.resolve("src/a.json"), ApplyTargets.resolveFile(base, "src", "a.json"))
+    assertEquals(base.resolve("new/a.json"), ApplyTargets.resolveFile(base, "new/", "a.json"))
+    val outside = base.resolveSibling("outside.json")
+    assertEquals(outside, ApplyTargets.resolveFile(base, outside.toString(), "a.json"))
+    assertEquals("src/a.json", ApplyTargets.show(base, base.resolve("src/a.json")))
+    assertEquals(outside.toString(), ApplyTargets.show(base, outside))
   }
 
   fun `test the AI does not see Consul by default`() {

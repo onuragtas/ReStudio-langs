@@ -1,6 +1,10 @@
 package dev.restudio.data.ui
 
+import com.intellij.driver.client.Driver
+import com.intellij.driver.sdk.ui.components.elements.DialogUiComponent
 import com.intellij.driver.sdk.ui.components.elements.JComboBoxUiComponent
+import com.intellij.driver.sdk.ui.components.elements.JTableUiComponent
+import com.intellij.driver.sdk.ui.components.elements.JTreeUiComponent
 import com.intellij.driver.sdk.ui.components.elements.dialog
 import com.intellij.driver.sdk.ui.components.elements.popupMenu
 import com.intellij.driver.sdk.ui.ui
@@ -70,8 +74,42 @@ class ConsulUiTest {
           }
           waitFor("The project has the production file", 30.seconds) { api.resolve("appsettings.json").readText() == "{\"environment\": \"prod\"}" }
           assertEquals(false, project.resolve("appsettings.json").exists())
+
+          // One file gets a target of its own, in a folder that does not exist yet.
+          applyEnvironment(tree) {
+            val table = x("//div[@class='JBTable']", JTableUiComponent::class.java)
+            waitFor("The table has the files", 30.seconds) { table.rowCount() == 2 }
+            val editor = "//div[@class='JBTable']//div[contains(@class, 'TextField')]"
+            waitFor("The target editor opens", 30.seconds, interval = 1.seconds) {
+              if (xx(editor).list().isEmpty()) table.doubleClickCell(1, 2)
+              xx(editor).list().isNotEmpty()
+            }
+            x(editor).enterText("local/run/extra.json")
+            waitFor("The table has the new target", 30.seconds) { table.content().getValue(1).getValue(2) == "local/run/extra.json" }
+            ScreenReference.paint(x("//div[@class='DialogRootPane']"), UiTestIde.screenshotDir.resolve("consul-apply-target.png"))
+            pressButton("Apply")
+          }
+          waitFor("The file is at its own target", 30.seconds) { project.resolve("local/run/extra.json").let { it.exists() && it.readText() == "{\"extra\": \"prod\"}" } }
+
+          // The target is for the Consul project, so the other environment uses it too. The other Consul project does not.
+          applyEnvironment(tree) {
+            val table = x("//div[@class='JBTable']", JTableUiComponent::class.java)
+            fun targets() = table.content().toSortedMap().values.map { it.getValue(2) }
+            x("(//div[@class='ComboBox'])[2]", JComboBoxUiComponent::class.java).selectItem("test · consul-test")
+            waitFor("The dialog has the saved targets", 30.seconds) { targets() == listOf("src/ShopApi/appsettings.json", "local/run/extra.json") }
+            x("(//div[@class='ComboBox'])[1]", JComboBoxUiComponent::class.java).selectItem("team/other")
+            waitFor("The other project has its own targets", 30.seconds) { targets() == listOf("src/ShopApi/appsettings.json") }
+            pressButton("Cancel")
+          }
         }
       }
     }
+  }
+
+  /** Opens the dialog of the production connection and runs [block] in it. */
+  private fun Driver.applyEnvironment(tree: JTreeUiComponent, block: DialogUiComponent.() -> Unit) {
+    tree.rightClickPath("consul-prod", fullMatch = false)
+    ui.popupMenu().select("Apply Environment…")
+    ui.dialog(title = "Apply Environment", action = block)
   }
 }

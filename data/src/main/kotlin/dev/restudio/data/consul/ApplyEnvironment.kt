@@ -33,6 +33,7 @@ import com.intellij.ui.BooleanTableCellRenderer
 import com.intellij.ui.ComboboxSpeedSearch
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.JBColor
+import com.intellij.ui.TableUtil
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.ui.dsl.builder.Align
@@ -101,7 +102,7 @@ class ConsulCatalog(private val files: Map<ConnectionConfig, Set<Pair<String, St
 /** The state of a project file before the apply. */
 enum class FileChange { NEW, CHANGED, SAME }
 
-/** One file of the environment, with its [target] in the project. */
+/** One file of the environment, with its [path] in Consul and its [target] in the project. */
 class EnvironmentFile(val path: String, val target: Path, val content: ByteArray) {
   /** The file content, or null for a new file. */
   val old: ByteArray? = target.takeIf { it.isRegularFile() }?.let(Files::readAllBytes)
@@ -173,7 +174,7 @@ class ApplyEnvironmentAction(private val explorer: DataExplorer) :
 
 /**
  * Selects the project in Consul, the environment and the folder, and shows what changes. [selected] is the path of the
- * tree row in the connection [connectionId]. The IDE keeps the choices for the next time.
+ * tree row in the connection [connectionId]. The IDE keeps the choices for the next time, see [ApplyTargets].
  */
 class ApplyEnvironmentDialog(
   private val project: Project,
@@ -183,6 +184,7 @@ class ApplyEnvironmentDialog(
 ) : DialogWrapper(project) {
   private val properties = PropertiesComponent.getInstance(project)
   private val base: String = project.basePath.orEmpty()
+  private val basePath: Path = Path.of(base)
   private val projectBox = ComboBox(catalog.projects.toTypedArray())
   private val environmentBox = ComboBox<ConsulEnvironment>()
   private val folderField = TextFieldWithBrowseButton()
@@ -198,6 +200,12 @@ class ApplyEnvironmentDialog(
   private var job: Job? = null
   private var gitJob: Job? = null
 
+  /** The places that the IDE has for the Consul project in the box. */
+  private var saved = ApplyTargets()
+
+  /** The places of single files, by the path in Consul. The user can change them in the table. */
+  private var places: Map<String, String> = emptyMap()
+
   /** True after the user or the last apply set the folder. The dialog then does not look for a better one. */
   private var folderIsSet = false
   private var settingFolder = false
@@ -208,14 +216,12 @@ class ApplyEnvironmentDialog(
     ComboboxSpeedSearch.installSpeedSearch(projectBox) { it }
     environmentBox.renderer = textRenderer(DataBundle.message("consul.apply.environment.none")) { it.toString() }
     folderField.addBrowseFolderListener(project, FileChooserDescriptorFactory.createSingleFolderDescriptor().withTitle(DataBundle.message("consul.apply.folder.title")))
-    val saved = properties.getValue(FOLDER_KEY)?.let { if (it.isEmpty()) base else "$base/$it" }?.takeIf { Files.isDirectory(Path.of(it)) }
-    folderIsSet = saved != null
-    folderField.text = saved ?: base
     val fromTree = catalog.projects.firstOrNull { selected == it || selected.startsWith("$it/") }
     val environmentInTree = fromTree?.let { selected.removePrefix(it).trim('/').substringBefore('/') }
     val names = listOf(project.name, base.substringAfterLast('/'))
     projectBox.selectedItem = fromTree ?: properties.getValue(PROJECT_KEY)?.takeIf { it in catalog.projects }
                               ?: ConsulLayout.guess(catalog.projects, names) ?: catalog.projects.first()
+    loadTargets()
     fillEnvironments()
     // The row of the tree wins, then the last environment, then an environment of the selected connection.
     val all = catalog.environments(projectBox.selectedItem as String)
@@ -223,7 +229,10 @@ class ApplyEnvironmentDialog(
     environmentBox.selectedItem = all.firstOrNull { it.connectionId == connectionId && it.name == environmentInTree }
                                   ?: all.firstOrNull { "${it.connectionId}\t${it.name}" == last }
                                   ?: all.firstOrNull { it.connectionId == connectionId && !it.production } ?: all.firstOrNull()
-    projectBox.addActionListener { fillEnvironments() }
+    projectBox.addActionListener {
+      loadTargets()
+      fillEnvironments()
+    }
     environmentBox.addActionListener { load() }
     folderField.textField.document.addDocumentListener(object : DocumentAdapter() {
       override fun textChanged(e: javax.swing.event.DocumentEvent) {
@@ -234,10 +243,10 @@ class ApplyEnvironmentDialog(
     })
     table.emptyText.text = DataBundle.message("consul.apply.files.none")
     table.columnModel.getColumn(0).apply { maxWidth = JBUI.scale(30); cellRenderer = BooleanTableCellRenderer() }
-    table.columnModel.getColumn(2).apply { preferredWidth = JBUI.scale(110); maxWidth = JBUI.scale(160) }
+    table.columnModel.getColumn(CHANGE).apply { preferredWidth = JBUI.scale(80); maxWidth = JBUI.scale(120) }
     table.addMouseListener(object : MouseAdapter() {
       override fun mouseClicked(e: MouseEvent) {
-        if (e.clickCount == 2 && table.columnAtPoint(e.point) != 0) showDiff()
+        if (e.clickCount == 2 && table.columnAtPoint(e.point).let { it != 0 && it != TARGET }) showDiff()
       }
     })
     init()
@@ -249,13 +258,29 @@ class ApplyEnvironmentDialog(
     row(DataBundle.message("consul.apply.project")) { cell(projectBox).align(AlignX.FILL) }
     row(DataBundle.message("consul.apply.environment")) { cell(environmentBox).align(AlignX.FILL).focused() }
     row(DataBundle.message("consul.apply.folder")) { cell(folderField).align(AlignX.FILL) }
-    row { cell(JBScrollPane(table)).align(Align.FILL) }.resizableRow()
+    row { cell(JBScrollPane(table)).align(Align.FILL).comment(DataBundle.message("consul.apply.files.comment")) }.resizableRow()
     row { cell(warning) }
-  }.apply { preferredSize = JBUI.size(640, 400) }
+  }.apply { preferredSize = JBUI.size(760, 440) }
 
   override fun createLeftSideActions(): Array<Action> = arrayOf(object : AbstractAction(DataBundle.message("consul.apply.diff")) {
     override fun actionPerformed(e: ActionEvent) = showDiff()
   })
+
+  private fun loadTargets() {
+    val consulProject = projectBox.selectedItem as String
+    saved = ApplyTargets.load(properties, consulProject)
+    places = saved.files
+    // Version 0.2.26 kept one folder, for the last Consul project only.
+    val folder = saved.folder ?: properties.getValue(OLD_FOLDER_KEY)?.takeIf { properties.getValue(PROJECT_KEY) == consulProject }
+    folderIsSet = folder != null
+    settingFolder = true
+    folderField.text = folder?.let { ApplyTargets.resolve(basePath, it) }?.toString() ?: base
+    settingFolder = false
+  }
+
+  /** The places in the dialog. The folder that the dialog found itself is not a choice of the user. */
+  private fun targets(): ApplyTargets =
+    ApplyTargets(if (folderIsSet) folder()?.let { ApplyTargets.show(basePath, it) } else null, places)
 
   private fun fillEnvironments() {
     val before = environmentBox.selectedItem as? ConsulEnvironment
@@ -301,19 +326,40 @@ class ApplyEnvironmentDialog(
     }
   }
 
-  private fun folder(): Path? = runCatching { Path.of(folderField.text.trim()) }.getOrNull()?.takeIf { it.isAbsolute }
+  private fun folder(): Path? = ApplyTargets.resolve(basePath, folderField.text)
+
+  private fun target(folder: Path, path: String): Path =
+    places[path]?.let { ApplyTargets.resolveFile(basePath, it, path.substringAfterLast('/')) } ?: folder.resolve(path)
+
+  /** Sets the place of the file [path]. An empty text gives the usual place in the folder again. */
+  private fun setPlace(path: String, text: String) {
+    val folder = folder() ?: return
+    val target = if (text.isBlank()) null else ApplyTargets.resolveFile(basePath, text, path.substringAfterLast('/')) ?: return
+    places = if (target == null || target == folder.resolve(path)) places - path else places + (path to ApplyTargets.show(basePath, target))
+    showFiles()
+  }
+
+  /** The apply also saves the places, so it can run for a change of them only. */
+  private fun updateApply() {
+    isOKActionEnabled = content != null && (model.files.any { it.selected } || targets() != saved)
+  }
 
   private fun showFiles() {
     val folder = folder()
-    val files = if (folder == null) emptyList() else content.orEmpty().toSortedMap().map { (path, bytes) -> EnvironmentFile(path, folder.resolve(path), bytes) }
+    val before = model.files.associateBy { it.target }
+    val files = if (folder == null) emptyList() else content.orEmpty().toSortedMap().map { (path, bytes) ->
+      val target = target(folder, path)
+      // A change of one place keeps the check marks of the other files.
+      before[target]?.takeIf { it.path == path && it.content === bytes } ?: EnvironmentFile(path, target, bytes)
+    }
     model.files = files
-    isOKActionEnabled = files.any { it.selected }
+    updateApply()
     showWarning(emptyList())
     gitJob?.cancel()
-    val changed = files.filter { it.change != FileChange.SAME }.map { it.path }
-    if (folder == null || changed.isEmpty()) return
+    val changed = files.filter { it.change != FileChange.SAME }.map { it.target }
+    if (changed.isEmpty()) return
     gitJob = DataSessions.getInstance(project).scope.launch(Dispatchers.IO) {
-      val open = GitIgnore.notIgnored(folder, changed)
+      val open = GitIgnore.notIgnored(changed).map { ApplyTargets.show(basePath, it) }
       withContext(Dispatchers.EDT + modality) {
         if (!isDisposed && model.files === files) showWarning(open)
       }
@@ -342,25 +388,36 @@ class ApplyEnvironmentDialog(
     DiffManager.getInstance().showDiff(project, request, DiffDialogHints.MODAL)
   }
 
-  override fun doValidate(): ValidationInfo? =
-    if (folder()?.let { Files.isDirectory(it) } != true) ValidationInfo(DataBundle.message("consul.apply.error.folder", folderField.text), folderField) else null
+  override fun doValidate(): ValidationInfo? {
+    val folder = folder()
+    // The apply makes a missing folder, but only in the project: a wrong path outside of it is usually a typing error.
+    if (folder == null || !Files.isDirectory(folder) && (Files.exists(folder) || !folder.startsWith(basePath))) {
+      return ValidationInfo(DataBundle.message("consul.apply.error.folder", folderField.text), folderField)
+    }
+    val twice = model.files.filter { it.selected }.groupBy { it.target }.entries.firstOrNull { it.value.size > 1 } ?: return null
+    return ValidationInfo(DataBundle.message("consul.apply.error.twice", ApplyTargets.show(basePath, twice.key)), table)
+  }
 
   override fun doOKAction() {
+    TableUtil.stopEditing(table)
+    if (doValidate() != null) return
     val environment = environmentBox.selectedItem as? ConsulEnvironment ?: return
     val files = model.files.filter { it.selected }
-    val folder = folder() ?: return
-    LocalFileSystem.getInstance().refreshAndFindFileByNioFile(folder)
-    val result = runCatching { EnvironmentWriter.write(project, environment.toString(), files) }
+    files.forEach { LocalFileSystem.getInstance().refreshAndFindFileByNioFile(it.target) }
+    val result = runCatching { if (files.isNotEmpty()) EnvironmentWriter.write(project, environment.toString(), files) }
     result.onFailure {
       Messages.showErrorDialog(project, it.message ?: it.javaClass.simpleName, title)
+      model.files = emptyList()
       showFiles()
       return
     }
-    properties.setValue(PROJECT_KEY, projectBox.selectedItem as String)
+    val consulProject = projectBox.selectedItem as String
+    // The folder that the dialog found also stays, so the next apply writes the same files.
+    ApplyTargets(folder()?.let { ApplyTargets.show(basePath, it) }, places).save(properties, consulProject)
+    properties.unsetValue(OLD_FOLDER_KEY)
+    properties.setValue(PROJECT_KEY, consulProject)
     properties.setValue(ENVIRONMENT_KEY, "${environment.connectionId}\t${environment.name}")
-    val path = folder.toString().replace('\\', '/').trimEnd('/')
-    if (path == base || path.startsWith("$base/")) properties.setValue(FOLDER_KEY, path.removePrefix(base).removePrefix("/"), null)
-    StatusBar.Info.set(DataBundle.message("consul.apply.done", environment.toString(), files.size), project)
+    if (files.isNotEmpty()) StatusBar.Info.set(DataBundle.message("consul.apply.done", environment.toString(), files.size), project)
     super.doOKAction()
   }
 
@@ -380,30 +437,41 @@ class ApplyEnvironmentDialog(
       }
 
     override fun getRowCount() = files.size
-    override fun getColumnCount() = 3
+    override fun getColumnCount() = 4
     override fun getColumnName(column: Int): String = when (column) {
       0 -> ""
       1 -> DataBundle.message("consul.apply.column.file")
+      TARGET -> DataBundle.message("consul.apply.column.target")
       else -> DataBundle.message("consul.apply.column.change")
     }
 
     override fun getColumnClass(column: Int): Class<*> = if (column == 0) Boolean::class.javaObjectType else String::class.java
-    override fun isCellEditable(row: Int, column: Int) = column == 0 && files[row].change != FileChange.SAME
+    override fun isCellEditable(row: Int, column: Int) = column == TARGET || column == 0 && files[row].change != FileChange.SAME
     override fun getValueAt(row: Int, column: Int): Any = when (column) {
       0 -> files[row].selected
       1 -> files[row].path
+      TARGET -> ApplyTargets.show(basePath, files[row].target)
       else -> DataBundle.message("consul.apply.change." + files[row].change.name.lowercase())
     }
 
     override fun setValueAt(value: Any?, row: Int, column: Int) {
-      files[row].selected = value == true
-      isOKActionEnabled = files.any { it.selected }
+      val file = files.getOrNull(row) ?: return
+      if (column == TARGET) {
+        setPlace(file.path, value?.toString().orEmpty())
+        return
+      }
+      file.selected = value == true
+      updateApply()
     }
   }
 
   private companion object {
+    /** The columns of the table. */
+    const val TARGET = 2
+    const val CHANGE = 3
+
     const val PROJECT_KEY = "restudio.data.consul.project"
     const val ENVIRONMENT_KEY = "restudio.data.consul.environment"
-    const val FOLDER_KEY = "restudio.data.consul.folder"
+    const val OLD_FOLDER_KEY = "restudio.data.consul.folder"
   }
 }
