@@ -48,11 +48,12 @@ class DebugUiTest {
       toggleLineBreakpoint(sample.file, stop.line - 1)
       start("Debug")
       // The first session of a new computer installs the debugger and tells the user to start again.
+      var starts = 1
       waitFor("The program stops at $stop", 4.minutes, interval = 3.seconds, getter = {
-        if (suspendedAt() == null && "Start the debugger again" in notifications()) {
+        if (suspendedAt() == null && notifications().count { "again after the install" in it } == starts) {
           Thread.sleep(10_000)
           start("Debug")
-          runCatching { waitFor("stop", 20.seconds) { suspendedAt() != null } }
+          starts++
         }
         suspendedAt()
       }, checker = { it == stop })

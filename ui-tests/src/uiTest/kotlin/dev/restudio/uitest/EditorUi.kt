@@ -175,8 +175,8 @@ fun Driver.popupText(): String =
   ui.xx("//div[@class='HeavyWeightWindow']").list().joinToString(" ") { popup -> popup.getAllTexts().joinToString(" ") { it.text } }
 
 /** Clicks the first item of a menu or a list in a popup that [matches]. */
-fun Driver.clickInPopup(name: String, matches: (String) -> Boolean) {
-  waitFor("A popup has '$name'", 20.seconds, interval = 500.milliseconds, errorMessage = { "The popups: ${popupText()}" }, getter = {
+fun Driver.clickInPopup(name: String, timeout: Duration = 20.seconds, matches: (String) -> Boolean) {
+  waitFor("A popup has '$name'", timeout, interval = 500.milliseconds, errorMessage = { "The popups: ${popupText()}" }, getter = {
     // A popup can close while this reads it. Then the next round reads again.
     runCatching {
       val items = ui.xx("//div[@class='HeavyWeightWindow']//div[@class='MyList' or @class='ActionMenuItem' or @class='ActionMenu']").list()

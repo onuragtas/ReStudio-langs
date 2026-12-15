@@ -60,6 +60,11 @@ fun Driver.gutterIcons(name: String): List<Int> =
 
 /** Clicks the run icon on [line] and the item of the menu that starts with [item], for example "Debug". */
 fun Driver.clickRunIcon(line: Int, item: String) {
+  // A notification or a new highlighting can close the menu before the test reads it. Then this opens it again.
+  repeat(3) {
+    clickGutterIcon(line, "run")
+    if (runCatching { clickInPopup(item, 8.seconds) { it.startsWith(item) } }.isSuccess) return
+  }
   clickGutterIcon(line, "run")
   clickInPopup(item) { it.startsWith(item) }
 }
@@ -104,10 +109,18 @@ fun Driver.applyRename() {
 fun Driver.waitForStop(place: Place) =
   waitFor("The program stops at $place", 3.minutes, getter = { suspendedAt() }, checker = { it == place })
 
-/** The text of the balloons and the popups. */
-fun Driver.notifications(): String =
-  ui.xx("//div[contains(@class, 'Balloon') or contains(@class, 'NotificationsPanel') or @class='HeavyWeightWindow']").list()
-    .joinToString(" ") { runCatching { it.getAllTexts().joinToString(" ") { text -> text.text } }.getOrDefault("") }
+@Remote("com.intellij.notification.ActionCenter")
+private interface RemoteActionCenter {
+  fun getNotifications(project: Project): List<RemoteNotification>
+}
+
+@Remote("com.intellij.notification.Notification")
+private interface RemoteNotification {
+  fun getContent(): String
+}
+
+/** The texts of the notifications. A balloon breaks its lines and goes away, so this reads the list of the IDE. */
+fun Driver.notifications(): List<String> = utility(RemoteActionCenter::class).getNotifications(singleProject()).map { it.getContent() }
 
 /** The text of the consoles. */
 fun Driver.consoleText(): String =
