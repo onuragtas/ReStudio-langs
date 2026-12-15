@@ -54,6 +54,10 @@ jobs:
           java-version: '25'
 
       - uses: gradle/actions/setup-gradle@v5
+        with:
+          # A release of onuragtas/ReStudio also calls this workflow, and the caches go to the repository of the caller.
+          # There, 13 GB of Gradle caches removed the Bazel cache of the IDE build (the limit is 10 GB).
+          cache-disabled: ${{ github.repository != 'onuragtas/ReStudio-langs' }}
 
       # The plugins download the language servers and the debuggers. The SDKs come from here.
       - uses: shivammathur/setup-php@v2
