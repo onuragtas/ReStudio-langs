@@ -6,11 +6,14 @@ import com.intellij.model.psi.PsiSymbolDeclarationProvider
 import com.intellij.model.psi.PsiSymbolService
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.openapi.editor.Document
+import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.redhat.devtools.lsp4ij.LSPIJUtils
+import com.redhat.devtools.lsp4ij.features.highlight.LSPTargetElementEvaluator
 import com.redhat.devtools.lsp4ij.features.semanticTokens.viewProvider.LSPSemanticTokenPsiElement
 import com.redhat.devtools.lsp4ij.usages.LSPUsageTriggeredPsiElement
 import org.eclipse.lsp4j.Location
@@ -49,6 +52,13 @@ class LspDeclarations {
 
   companion object {
     fun getInstance(project: Project): LspDeclarations = project.service()
+
+    /** Returns the word at [offset] when it is the recorded declaration of [file], or null. */
+    fun wordAt(file: PsiFile, document: Document, offset: Int): TextRange? {
+      val position = file.virtualFile?.let { getInstance(file.project).declaration(it.path) } ?: return null
+      return LSPIJUtils.getWordRangeAt(document, file, offset)
+        ?.takeIf { it.containsOffset(LSPIJUtils.toOffset(position, document)) }
+    }
 
     /** Returns the ranges in [result] that are in the file [uri]. The result is a location, a list of them, or links. */
     fun ranges(result: Any?, uri: String): List<Range> {
@@ -89,7 +99,8 @@ class DefinitionTracker(private val record: (path: String, position: Position?) 
   fun hostUri(message: Message): String? = definitionParams(message)?.textDocument?.uri
 
   /**
-   * Reads [message] after the filters. [hostUri] is the result of [hostUri] for the message before the filters. A
+   * Reads [message] after the filters. It removes the result of a definition request that is the place of the request.
+   * [hostUri] is the result of [hostUri] for the message before the filters. A
    * filter can change the URI for the server, for example to the path in a Docker container.
    */
   fun observe(message: Message, hostUri: String?) {
@@ -101,8 +112,13 @@ class DefinitionTracker(private val record: (path: String, position: Position?) 
       }
       is ResponseMessage -> {
         val request = requests.remove(message.id) ?: return
-        val declaration = LspDeclarations.ranges(message.result, request.serverUri).any { with(LspDeclarations) { it.contains(request.position) } }
-        record(request.path, request.position.takeIf { declaration })
+        val declaration = LspDeclarations.ranges(message.result, request.serverUri)
+          .firstOrNull { with(LspDeclarations) { it.contains(request.position) } }
+        record(request.path, request.position.takeIf { declaration != null })
+        // LSP4IJ goes from the name to the same name when the server gives no "declaration" modifier in its semantic
+        // tokens (Roslyn LS). Without a target, the IDE asks LspDeclarationProvider and shows the usages. A range with
+        // more lines can be the body that has the use (Phpactor), so it stays.
+        if (declaration != null && declaration.start.line == declaration.end.line) message.result = null
       }
     }
   }
@@ -120,21 +136,20 @@ class DefinitionTracker(private val record: (path: String, position: Position?) 
 /**
  * Gives the IDE the declaration under the caret that [LspDeclarations] recorded.
  *
- * It acts only in the files without a PSI of their own (TextMate and plain text) and only when LSP4IJ has no semantic
- * token at the caret. Without it, a Cmd+click on a declaration does not show the usages.
+ * It acts only in the files without a PSI of their own (TextMate and plain text) and only when LSP4IJ has no
+ * declaration token at the caret. Without it, a Cmd+click on a declaration does not show the usages.
  */
 class LspDeclarationProvider : PsiSymbolDeclarationProvider {
   override fun getDeclarations(element: PsiElement, offsetInElement: Int): Collection<PsiSymbolDeclaration> {
-    if (offsetInElement < 0 || element is LSPSemanticTokenPsiElement) return emptyList()
+    if (offsetInElement < 0) return emptyList()
+    // LSP4IJ handles a token with the "declaration" modifier.
+    if (element is LSPSemanticTokenPsiElement && element.nameIdentifier != null) return emptyList()
     val file = element as? PsiFile ?: element.containingFile ?: return emptyList()
     if (file.language.id !in LANGUAGES) return emptyList()
     val virtualFile = file.virtualFile ?: return emptyList()
-    val position = LspDeclarations.getInstance(file.project).declaration(virtualFile.path) ?: return emptyList()
     val document = LSPIJUtils.getDocument(virtualFile) ?: return emptyList()
     val elementStart = element.textRange?.startOffset ?: return emptyList()
-    val offset = elementStart + offsetInElement
-    val word = LSPIJUtils.getWordRangeAt(document, file, offset) ?: return emptyList()
-    if (!word.containsOffset(LSPIJUtils.toOffset(position, document))) return emptyList()
+    val word = LspDeclarations.wordAt(file, document, elementStart + offsetInElement) ?: return emptyList()
     return listOf(Declaration(element, word.shiftLeft(elementStart), LSPUsageTriggeredPsiElement(file, word)))
   }
 
@@ -152,4 +167,23 @@ class LspDeclarationProvider : PsiSymbolDeclarationProvider {
     /** The languages that LSP4IJ gives a structureless PSI. Other languages have their own declarations. */
     val LANGUAGES = setOf("textmate", "TEXT")
   }
+}
+
+/**
+ * Removes the target of a semantic token that is its own declaration.
+ *
+ * [LSPTargetElementEvaluator] gives the token under the caret as the target of the token. For the IDE, this is a
+ * reference with the same range as the declaration from [LspDeclarationProvider]. A reference has priority, so a
+ * Cmd+click goes to the same name and does not show the usages (Roslyn LS).
+ */
+class LspDeclarationTargetEvaluator : LSPTargetElementEvaluator() {
+  override fun adjustReferenceOrReferencedElement(
+    file: PsiFile,
+    editor: Editor,
+    offset: Int,
+    flags: Int,
+    refElement: PsiElement?,
+  ): PsiElement? =
+    if (LspDeclarations.wordAt(file, editor.document, offset) != null) null
+    else super.adjustReferenceOrReferencedElement(file, editor, offset, flags, refElement)
 }

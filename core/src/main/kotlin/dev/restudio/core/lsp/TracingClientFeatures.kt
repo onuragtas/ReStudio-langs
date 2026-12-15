@@ -128,6 +128,7 @@ class FilteringLauncherBuilder<S : LanguageServer>(features: TracingClientFeatur
       val hostUri = definitions.hostUri(message)
       val filtered = features.filterMessage(message)
       definitions.observe(filtered, hostUri)
+      UnknownDiagnosticTags.removeFrom(filtered)
       features.diagnosticsBridge.onMessage(filtered)
       consumer.consume(filtered)
     }

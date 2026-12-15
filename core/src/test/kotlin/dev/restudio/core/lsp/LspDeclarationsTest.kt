@@ -28,6 +28,17 @@ class LspDeclarationsTest : BasePlatformTestCase() {
     assertNull(declarations.declaration("/p/a.go"))
   }
 
+  fun `test the name itself is no target, but a range with more lines stays`() {
+    val tracker = DefinitionTracker { _, _ -> }
+    fun resultOf(id: String, range: Range): Any? {
+      send(tracker, request(id, uri, Position(6, 24)))
+      return response(id, listOf(Location(uri, range))).also { send(tracker, it) }.result
+    }
+    assertNull(resultOf("1", Range(Position(6, 22), Position(6, 28))))
+    assertNotNull(resultOf("2", Range(Position(6, 4), Position(9, 5))))
+    assertNotNull(resultOf("3", Range(Position(2, 4), Position(2, 9))))
+  }
+
   fun `test a definition in an other file or no definition is not a declaration`() {
     val declarations = LspDeclarations()
     val tracker = DefinitionTracker(declarations::record)

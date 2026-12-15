@@ -42,6 +42,8 @@
                  description="Show the edits of a language server rename in a preview when the rename changes more than one file."/>
     <usageTypeProvider order="first" implementation="dev.restudio.core.lsp.ReadWriteUsageTypeProvider"/>
     <psi.declarationProvider implementation="dev.restudio.core.lsp.LspDeclarationProvider"/>
+    <!-- The semantic tokens of LSP4IJ have no language of their own. This one goes before the evaluator of LSP4IJ. -->
+    <targetElementEvaluator language="" order="first" implementationClass="dev.restudio.core.lsp.LspDeclarationTargetEvaluator"/>
     <statusBarWidgetFactory id="dev.restudio.LanguageServerStatus"
                             implementation="dev.restudio.core.lsp.LanguageServerStatusWidgetFactory"/>
   </extensions>
