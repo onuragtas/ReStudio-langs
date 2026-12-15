@@ -144,6 +144,15 @@ class VersionsUiTest {
         shows("No conflicts. Changed files: 1.")
         paintAndPress("undo-task", "Cancel")
       }
+      // A colleague released v1.0.5. Only the server has the tag, so the dialog must fetch it.
+      val release = git("commit-tree", "main^{tree}", "-p", "main", "-m", "Release")
+      git("push", "origin", "$release:refs/heads/main", "$release:refs/tags/v1.0.5")
+      git("update-ref", "refs/remotes/origin/main", "main")
+      run("StartHotfix")
+      ui.dialog(title = "Start Hotfix") {
+        shows("v1.0.6")
+        paintAndPress("start", "Cancel")
+      }
       versions.rightClickCell(titles().indexOfFirst { it.startsWith("v1.0.2") }, 0)
       ui.popupMenu().select("Go Back to This Version…")
       ui.dialog(title = "Go Back to v1.0.2") {

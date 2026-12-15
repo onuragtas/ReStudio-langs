@@ -67,6 +67,7 @@ class HotfixDialog(private val project: Project, private val git: IdeGit, privat
   private val preview = JBLabel()
   private val table = JBTable(Model())
   private var job: Job? = null
+  private var proposal: Job? = null
   private val modality = ModalityState.any().asContextElement()
 
   val version: String get() = versionField.text.trim()
@@ -104,10 +105,25 @@ class HotfixDialog(private val project: Project, private val git: IdeGit, privat
     row { cell(pushBox) }
   }.apply { if (request.rows.isNotEmpty()) preferredSize = JBUI.size(680, 420) else preferredSize = JBUI.size(460, 150) }
 
+  /** Proposes a version at once, and again after the fetch: a colleague can have a newer version. The text of the user stays. */
   private fun propose() {
-    FlowRunner.getInstance(project).scope.launch {
-      val next = runCatching { runInterruptible(Dispatchers.IO) { Branches(git, config).nextVersion() } }.getOrNull() ?: return@launch
-      withContext(Dispatchers.EDT + modality) { if (!isDisposed && versionField.text.isEmpty()) versionField.text = next }
+    val branches = Branches(git, config)
+    proposal = FlowRunner.getInstance(project).scope.launch {
+      var last = ""
+      for (fetch in listOf(false, true)) {
+        val next = runCatching {
+          runInterruptible(Dispatchers.IO) {
+            if (fetch) branches.fetch()
+            branches.nextVersion()
+          }
+        }.getOrNull() ?: continue
+        withContext(Dispatchers.EDT + modality) {
+          if (isDisposed || version != last || next == last) return@withContext
+          versionField.text = next
+          last = next
+          if (fetch) showPreview()
+        }
+      }
     }
   }
 
@@ -155,6 +171,7 @@ class HotfixDialog(private val project: Project, private val git: IdeGit, privat
 
   override fun dispose() {
     job?.cancel()
+    proposal?.cancel()
     super.dispose()
   }
 
