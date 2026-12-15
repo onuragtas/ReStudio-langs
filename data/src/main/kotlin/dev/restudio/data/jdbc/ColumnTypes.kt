@@ -5,6 +5,9 @@ import dev.restudio.data.types.ColumnType
 import dev.restudio.data.types.TextLength
 import java.math.BigInteger
 
+/** The size from which a driver means "no limit". SQLite gives 2,000,000,000 and other drivers give [Int.MAX_VALUE]. */
+internal const val UNLIMITED_SIZE: Int = 2_000_000_000
+
 /** Finds the [ColumnType] of a column from the metadata of the driver. The name decides, because the drivers give different type codes. */
 internal object ColumnTypes {
   private val INFINITY = setOf("infinity", "-infinity")

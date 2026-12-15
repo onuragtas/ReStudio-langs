@@ -245,7 +245,7 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
           val scale = rows.getInt("DECIMAL_DIGITS")
           val dataType = rows.getInt("DATA_TYPE")
           val sized = when {
-            dataType in SIZED_TYPES && size in 1 until Int.MAX_VALUE -> "$type($size)"
+            dataType in SIZED_TYPES && size in 1 until UNLIMITED_SIZE -> "$type($size)"
             // A number without a precision has a size that no column has, for example 131089 in PostgreSQL.
             (dataType == Types.DECIMAL || dataType == Types.NUMERIC) && size in 1..MAX_PRECISION && scale in 0..size && '(' !in type ->
               type.substringBefore(' ') + (if (scale > 0) "($size,$scale)" else "($size)") + type.removePrefix(type.substringBefore(' '))

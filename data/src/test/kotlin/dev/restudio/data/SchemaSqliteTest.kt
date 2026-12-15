@@ -24,6 +24,16 @@ class SchemaSqliteTest : BasePlatformTestCase() {
     session().use { SchemaScenario.check(it, emptyMap(), null, "INTEGER", "VARCHAR") }
   }
 
+  fun `test a text column without a limit has no size`() {
+    session().use { session ->
+      session.execute("CREATE TABLE note (id INTEGER PRIMARY KEY, body TEXT, code VARCHAR(20))")
+      val table = session.children(session.children(null).single { it.name == "tables" }).single { it.name == "note" }
+      assertEquals(listOf("INTEGER", "TEXT", "VARCHAR(20)"), SchemaReader(session.jdbc()!!).tables(emptyMap()).single { it.name == "note" }.columns.map { it.type })
+      val columns = session.children(session.children(table)[0])
+      assertFalse(columns.toString(), columns.any { "2000000000" in it.toString() })
+    }
+  }
+
   fun `test triggers in the tree with their DDL`() {
     session().use { session ->
       session.execute("CREATE TABLE log (id INTEGER PRIMARY KEY, text TEXT)")

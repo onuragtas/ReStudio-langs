@@ -1,5 +1,6 @@
 package dev.restudio.data.schema
 
+import dev.restudio.data.jdbc.UNLIMITED_SIZE
 import dev.restudio.data.jdbc.JdbcDialect
 import dev.restudio.data.jdbc.JdbcSession
 import java.sql.DatabaseMetaData
@@ -91,7 +92,7 @@ class SchemaReader(private val session: JdbcSession) {
     val sqlType = rows.getInt("DATA_TYPE")
     type = when {
       sqlType in SIZED_TYPES && dialect == JdbcDialect.SQLSERVER && size > SQLSERVER_MAX_SIZE -> "$type(max)"
-      sqlType in SIZED_TYPES && size in 1 until Int.MAX_VALUE && !type.contains('(') -> "$type($size)"
+      sqlType in SIZED_TYPES && size in 1 until UNLIMITED_SIZE && !type.contains('(') -> "$type($size)"
       sqlType in DECIMAL_TYPES && size in 1 until MAX_PRECISION && !type.contains('(') && !type.startsWith("serial") ->
         if (digits > 0) "$type($size,$digits)" else "$type($size)"
       else -> type
