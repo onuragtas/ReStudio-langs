@@ -72,9 +72,18 @@ fun JEditorUiComponent.linkClickAt(offset: Int) {
  */
 fun JEditorUiComponent.linkHoverAndClick(from: Int, to: Int) {
   val modifier = if (isMac) InputEvent.META_DOWN_MASK else InputEvent.CTRL_DOWN_MASK
-  val points = interact { (from..to).map { offsetToXY(it).let { point -> Point(point.x + 2, point.y + getLineHeight() / 2) } } }
-  for (point in points) postClick(point, times = 0, modifiers = modifier)
-  postClick(points.last(), modifiers = modifier)
+  fun points() = interact { (from..to).map { offsetToXY(it).let { point -> Point(point.x + 2, point.y + getLineHeight() / 2) } } }
+  // After the file opens, the "1 reference" lines come and move the code down. A click at the old place hits an other word.
+  repeat(5) {
+    val points = points()
+    for (point in points) postClick(point, times = 0, modifiers = modifier)
+    if (points() == points) {
+      postClick(points.last(), modifiers = modifier)
+      if (points() == points) return
+      escape()
+    }
+  }
+  error("The code in the editor does not stop moving")
 }
 
 /**
