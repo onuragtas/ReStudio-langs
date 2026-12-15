@@ -11,6 +11,7 @@ This repo holds the language plugins of ReStudio. The plan is in the fork repo: 
 - `php/`: Phpactor or Intelephense, Xdebug, composer roots, PHPUnit, Pest, php-cs-fixer or Pint and the New Project generator.
 - `data/`: the database tools, as the plugin `dev.restudio.data`. PostgreSQL, MySQL, SQLite, Oracle, SQL Server, Redis, MongoDB, Cassandra, Kafka and Elasticsearch, the console with completion, the editable result table, TLS and the SSH tunnel with a jump host. `./gradlew :data:test -Prestudio.data.docker=true` also runs the tests against real servers in Docker.
 - `gitflow/`: the Git Flow hotfix, the Versions tab and the undo of a version, as the plugin `dev.restudio.gitflow`. It depends only on the Git plugin of the IDE. The decisions are in `docs/gitflow.md`.
+- `ui-tests/`: the UI tests of the editor and of the language plugins, in a real IDE with the real language servers. Run `./gradlew :ui-tests:uiTest`. `tools/ui-test-ide.sh` makes the IDE for a local run on macOS. CI uses the newest release.
 - `testdata/`: one sample project for each language.
 - `tools/lsp-probe/`, `tools/dap-probe/`, `tools/test-probe/`: headless clients that record the real LSP, DAP and test runner traffic.
 

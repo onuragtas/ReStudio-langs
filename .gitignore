@@ -9,3 +9,4 @@ build/
 __debug_bin*
 testdata/real/
 .quality/
+allure-results/

@@ -1,0 +1,37 @@
+# Downloads the newest released ReStudio Linux build and sets RESTUDIO_IDE to its folder.
+name: Newest ReStudio
+description: Gets the newest released ReStudio Linux build for the UI tests
+inputs:
+  remove-plugins:
+    description: The ReStudio plugins to remove, with blanks between them. IDE Starter installs the ones of this commit.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REMOVE: ${{ inputs.remove-plugins }}
+      run: |
+        tag=$(gh api 'repos/onuragtas/ReStudio/releases?per_page=20' --jq '[.[] | select(.tag_name | startswith("restudio/v"))][0].tag_name')
+        echo "ReStudio release: $tag"
+        dir="$RUNNER_TEMP/restudio"
+        mkdir -p "$dir"
+        cd "$dir"
+        # The x86_64 archive has no architecture in its name, for example ReStudio-263.7307.1035.tar.gz.
+        name=$(gh api "repos/onuragtas/ReStudio/releases/tags/$tag" --jq '.assets[].name | select(test("^ReStudio-[0-9.]+\\.tar\\.gz$"))')
+        echo "Archive: $name"
+        gh release download "$tag" --repo onuragtas/ReStudio --pattern "$name" --pattern "$name.sha256"
+        sha256sum --check "$name.sha256"
+        tar -xzf "$name"
+        rm "$name"
+        ide=$(dirname "$(find "$dir" -maxdepth 3 -name product-info.json | head -1)")
+        echo "IDE folder: $ide"
+        test -f "$ide/build.txt"
+        # IDE Starter starts bin/idea or bin/idea.sh. The ReStudio launchers have the product name.
+        ln -sf restudio "$ide/bin/idea"
+        ln -sf restudio.sh "$ide/bin/idea.sh"
+        # The build loads its own plugins through plugin.path. Remove them, so that the IDE loads only the plugins of
+        # this commit.
+        for plugin in $REMOVE; do rm -rf "$ide/restudio-plugins/$plugin"; done
+        echo "RESTUDIO_IDE=$ide" >> "$GITHUB_ENV"

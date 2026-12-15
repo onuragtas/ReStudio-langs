@@ -1,0 +1,144 @@
+package dev.restudio.uitest
+
+import com.intellij.driver.client.Driver
+import com.intellij.driver.sdk.ui.components.common.JEditorUiComponent
+import com.intellij.driver.sdk.ui.ui
+import com.intellij.driver.sdk.waitFor
+import com.intellij.driver.sdk.waitForProjectOpen
+import dev.restudio.data.ui.UiTestIde
+import org.junit.jupiter.api.Test
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/** The editor functions that work the same in each language, with the real language server. */
+class EditorUiTest {
+  @Test
+  fun go() = run(EditorSamples.go)
+
+  @Test
+  fun php() = run(EditorSamples.php)
+
+  @Test
+  fun typescript() = run(EditorSamples.typescript)
+
+  @Test
+  fun csharp() = run(EditorSamples.csharp)
+
+  private fun run(sample: EditorSample) {
+    val project = UiTestIde.newProject("editor-${sample.name}").writeFiles(sample.files)
+    UiTestIde.run("editor-${sample.name}", project) {
+      waitForProjectOpen(3.minutes)
+      checks("editor-${sample.name}") { editorChecks(this@run, sample) }
+    }
+  }
+
+  private fun Checks.editorChecks(driver: Driver, sample: EditorSample) = with(driver) {
+    check("go to declaration") { waitForServer(sample.file, sample.use.context, sample.use.word, sample.declaration) }
+    val editor = open(sample.file)
+    val original = sample.files.getValue(sample.file).trim() + "\n"
+    // No step here changes the code. A click that changes it is a bug.
+    fun check(name: String, block: () -> Any?) = this@editorChecks.check(name) {
+      block()
+      expect(original, open(sample.file).text, "The code after the step")
+    }
+    fun middle(word: Word) = editor.offsetOf(word.context, word.word) + word.word.length / 2
+
+    check("no false problem") {
+      waitFor("The editor has no problem", 60.seconds, getter = { problems(editor) }, checker = { it.isEmpty() })
+    }
+    for (word in sample.words) check("double click selects '${word.word}' in '${word.context}'") {
+      editor.removeSelection()
+      editor.clickAt(middle(word), times = 2)
+      Thread.sleep(500)
+      expect(word.word, editor.getSelection(), "The selection")
+    }
+    check("triple click selects the line") {
+      editor.clickAt(middle(sample.declared), times = 3)
+      Thread.sleep(500)
+      val line = editor.getLineText(editor.getLineNumber(sample.declared.context))
+      expect(line.trim(), editor.getSelection()?.trim(), "The selection")
+    }
+    check("extend selection starts with the word") {
+      editor.removeSelection()
+      editor.pointAt(middle(sample.declared))
+      editor.action("EditorSelectWord")
+      waitFor("The word is selected", 10.seconds, getter = { editor.getSelection() }, checker = { it == sample.declared.word })
+      editor.action("EditorSelectWord")
+      waitFor("The selection is larger, and it is not the file", 10.seconds, getter = { editor.getSelection() }) {
+        it != null && it.length > sample.declared.word.length && it.length < editor.text.length - 1
+      }
+      editor.removeSelection()
+    }
+    check("link click on a use goes to the declaration") {
+      open(sample.file).linkClickAt(middle(sample.use))
+      waitFor("The editor is at ${sample.declaration}", 30.seconds, getter = { currentPlace() }, checker = { it == sample.declaration })
+    }
+    check("link click on a declaration shows the usages") {
+      val current = open(sample.file)
+      current.linkClickAt(middle(sample.declared))
+      expect(original, current.text, "The code after the click")
+      // The table paints a match in parts, so this compares without the blanks.
+      waitFor("The popup has the usages ${sample.usages}", 30.seconds, getter = { usagesInPopup() }) { rows ->
+        sample.usages.all { usage -> rows.any { usage.compact() in it.compact() } }
+      }
+      current.escape()
+      expect(Place(sample.file.substringAfterLast('/'), current.getLineNumber(sample.declared.context)), currentPlace(), "The place after the click")
+    }
+    check("the comments are rendered") {
+      waitFor("The comments are rendered", 30.seconds, getter = { editor.renderedComments().size }, checker = { it == sample.comments })
+    }
+    check("the breadcrumbs and the sticky lines show the block") {
+      editor.clickAt(editor.offsetOf(sample.inBlock))
+      waitFor("The breadcrumbs show ${sample.crumbs}", 30.seconds, getter = { breadcrumbs() }) { shown ->
+        sample.crumbs.all { name -> shown.any { name in it } }
+      }
+      waitFor("A sticky line shows", 30.seconds) { ui.xx("//div[@class='StickyLineComponent']").list().isNotEmpty() }
+    }
+    paintWindows("editor-${sample.name}")
+    editChecks(driver, sample)
+  }
+
+  /** The steps that change the code. Each one brings the code back at its end. */
+  private fun Checks.editChecks(driver: Driver, sample: EditorSample) = with(driver) {
+    fun edit(name: String, edit: Edit, active: Boolean = false, block: (JEditorUiComponent, Int) -> Any?) = checkIf(active, driver, name) {
+      val editor = open(sample.file)
+      val before = editor.text
+      val line = before.indexOf('\n', before.indexOf(edit.after)) + 1
+      try {
+        editor.text = before.substring(0, line) + edit.code + "\n" + before.substring(line)
+        editor.pointAt(line + edit.code.length)
+        runCatching { block(editor, line) }.onFailure { paintWindows("edit-${sample.name}-${edit.expected.trim().filter(Char::isLetter)}") }.getOrThrow()
+      }
+      finally {
+        editor.escape()
+        editor.text = before
+      }
+    }
+    this@editChecks.check("quick documentation shows the comment") {
+      val editor = open(sample.file)
+      editor.pointAt(editor.offsetOf(sample.use.context, sample.use.word) + 1)
+      editor.action("QuickJavaDoc")
+      waitFor("The documentation has '${sample.documentation}'", 30.seconds, getter = { popupText() }, checker = { sample.documentation.compact() in it.compact() })
+      editor.escape()
+    }
+    edit("completion offers '${sample.completion.expected}'", sample.completion, active = true) { editor, _ ->
+      waitFor("The list has '${sample.completion.expected}'", 60.seconds, interval = 3.seconds, getter = {
+        if (lookupItems().isEmpty()) editor.action("CodeCompletion")
+        Thread.sleep(1500)
+        lookupItems()
+      }) { items -> items.any { sample.completion.expected in it } }
+    }
+    edit("a wrong name is a problem", sample.problem) { editor, _ ->
+      waitFor("A problem names '${sample.problem.expected}'", 60.seconds, getter = { problems(editor) }) { found -> found.any { sample.problem.expected in it } }
+    }
+    sample.unformatted?.let { wrong ->
+      edit("reformat code", wrong) { editor, _ ->
+        editor.action("ReformatCode")
+        waitFor("The line has its indent", 30.seconds, getter = { editor.text.lines().filter { wrong.expected.trim().compact() in it.compact() } }, checker = { it == listOf(wrong.expected) })
+      }
+    }
+  }
+
+  private fun Checks.checkIf(active: Boolean, driver: Driver, name: String, block: () -> Any?) =
+    if (active) checkInActiveWindow(driver, name, block) else check(name, block)
+}

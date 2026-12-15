@@ -14,6 +14,7 @@ import com.intellij.ide.starter.runner.Starter
 import com.intellij.tools.ide.starter.product.idea.community.IdeaCommunity
 import org.kodein.di.DI
 import org.kodein.di.bindSingleton
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.Path
@@ -40,7 +41,9 @@ object UiTestIde {
     "Run the UI tests with ./gradlew :data:uiTest"
   })
 
-  private val pluginPath: Path = Path(requireNotNull(System.getProperty("path.to.build.plugin")))
+  /** The archives of the plugins of this commit. The path separator of the system is between them. */
+  private val pluginPaths: List<Path> =
+    requireNotNull(System.getProperty("path.to.build.plugin")).split(File.pathSeparator).map(::Path)
 
   init {
     val root = outDir
@@ -65,12 +68,17 @@ object UiTestIde {
   fun run(testName: String, projectDir: Path, connections: List<SeedConnection> = emptyList(), block: Driver.() -> Unit) {
     val ide = IdeInfo.IdeaCommunity.copy(getInstaller = { ExistingIdeInstaller(idePath) })
     val context = Starter.newContext(testName, TestCase(ide, LocalProjectInfo(projectDir)))
-    PluginConfigurator(context).installPluginFromPath(pluginPath)
+    pluginPaths.forEach { PluginConfigurator(context).installPluginFromPath(it) }
     SeedConnection.writeConfig(context.paths.configDir, connections)
     context.applyVMOptionsPatch {
       addSystemProperty("driver.robot.use.input.events", "true")
       addSystemProperty("ide.show.tips.on.startup.default.value", "false")
       addSystemProperty("idea.trust.all.projects", "true")
+      // In the integration test mode, a listener of the performance plugin reads under the lock of the highlighting. This
+      // stopped the IDE for ever (WaitForFinishedCodeAnalysisListener). The tests do not wait for the highlighting.
+      addSystemProperty("idea.is.integration.test", "false")
+      // The log has the messages of the language servers (restudio-lsp/ in the log folder).
+      addSystemProperty("idea.log.debug.categories", "dev.restudio")
     }
     context.runIdeWithDriver().useDriverAndCloseIde {
       try {
