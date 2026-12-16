@@ -33,8 +33,8 @@ object DotnetTools {
    */
   val NETCOREDBG_DOWNLOADS: Map<Platform, InstallRecipe.Download> = mapOf(
     Platform.MAC_ARM64 to netcoredbg("osx-arm64.zip", "06687888e96237608c6459ceac10cf168faf0c9d866fddd1453199918c7e50ee"),
-    Platform.LINUX_ARM64 to netcoredbg("linux-arm64.tar.gz", "065ff49badec8a695dbea2de6ab6a330c774a191e426a217ab8cc05250627ccb"),
-    Platform.LINUX_X64 to netcoredbg("linux-amd64.tar.gz", "080eb3b2d2152465f599d3b33d1ee6e747794e11cc0a3773ec689f5e5f2c5afa"),
+    Platform.LINUX_ARM64 to netcoredbg("linux-arm64.tar.gz", "5a0edc24e7832a36e9e2c6be35879e099b4760243ffe44fb1c4cb2a318aad586"),
+    Platform.LINUX_X64 to netcoredbg("linux-amd64.tar.gz", "d05834e25a6b3705a106f5b11472d38ac4c2f051d9971b37b09d08c2e7cf2a3d"),
   )
 
   val NETCOREDBG: Tool = Tool(
