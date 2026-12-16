@@ -1,0 +1,266 @@
+diff --git a/src/debugger/stepper_async.cpp b/src/debugger/stepper_async.cpp
+index 477425e..cfdfd82 100644
+--- a/src/debugger/stepper_async.cpp
++++ b/src/debugger/stepper_async.cpp
+@@ -157,6 +157,28 @@ static HRESULT GetAsyncIdReference(ICorDebugThread *pThread, ICorDebugFrame *pFr
+     return S_OK;
+ }
+ 
++// Create boolean value and set it to TRUE.
++static HRESULT CreateTrue(ICorDebugThread *pThread, ICorDebugValue **ppNewBoolean)
++{
++    HRESULT Status;
++    ToRelease<ICorDebugEval> pEval;
++    IfFailRet(pThread->CreateEval(&pEval));
++    IfFailRet(pEval->CreateValue(ELEMENT_TYPE_BOOLEAN, nullptr, ppNewBoolean));
++    ULONG32 cbSize;
++    IfFailRet((*ppNewBoolean)->GetSize(&cbSize));
++    std::unique_ptr<BYTE[]> rgbValue(new (std::nothrow) BYTE[cbSize]);
++    if (rgbValue == nullptr)
++        return E_OUTOFMEMORY;
++    memset(rgbValue.get(), 0, cbSize * sizeof(BYTE));
++    ToRelease<ICorDebugGenericValue> pGenericValue;
++    IfFailRet((*ppNewBoolean)->QueryInterface(IID_ICorDebugGenericValue, (LPVOID*) &pGenericValue));
++    IfFailRet(pGenericValue->GetValue((LPVOID) &(rgbValue[0])));
++    rgbValue[0] = 1; // TRUE
++    IfFailRet(pGenericValue->SetValue((LPVOID) &(rgbValue[0])));
++
++    return S_OK;
++}
++
+ // Set notification for wait completion - call SetNotificationForWaitCompletion() method for particular builder.
+ // [in] pThread - managed thread for evaluation (related to pFrame);
+ // [in] pFrame - frame that used for get all info needed (function, module, etc);
+@@ -209,22 +231,8 @@ static HRESULT SetNotificationForWaitCompletion(ICorDebugThread *pThread, ICorDe
+     if (setNotifDef == mdMethodDefNil)
+         return E_FAIL;
+ 
+-    // Create boolean argument and set it to TRUE.
+-    ToRelease<ICorDebugEval> pEval;
+-    IfFailRet(pThread->CreateEval(&pEval));
+     ToRelease<ICorDebugValue> pNewBoolean;
+-    IfFailRet(pEval->CreateValue(ELEMENT_TYPE_BOOLEAN, nullptr, &pNewBoolean));
+-    ULONG32 cbSize;
+-    IfFailRet(pNewBoolean->GetSize(&cbSize));
+-    std::unique_ptr<BYTE[]> rgbValue(new (std::nothrow) BYTE[cbSize]);
+-    if (rgbValue == nullptr)
+-        return E_OUTOFMEMORY;
+-    memset(rgbValue.get(), 0, cbSize * sizeof(BYTE));
+-    ToRelease<ICorDebugGenericValue> pGenericValue;
+-    IfFailRet(pNewBoolean->QueryInterface(IID_ICorDebugGenericValue, (LPVOID*) &pGenericValue));
+-    IfFailRet(pGenericValue->GetValue((LPVOID) &(rgbValue[0])));
+-    rgbValue[0] = 1; // TRUE
+-    IfFailRet(pGenericValue->SetValue((LPVOID) &(rgbValue[0])));
++    IfFailRet(CreateTrue(pThread, &pNewBoolean));
+ 
+     // Call this.<>t__builder.SetNotificationForWaitCompletion(TRUE).
+     ToRelease<ICorDebugFunction> pFunc;
+@@ -237,6 +245,176 @@ static HRESULT SetNotificationForWaitCompletion(ICorDebugThread *pThread, ICorDe
+     return S_OK;
+ }
+ 
++// Check that value is System.Threading.Tasks.Task or inherited from it.
++static bool IsTask(ICorDebugValue *pValue)
++{
++    ToRelease<ICorDebugValue2> pValue2;
++    ToRelease<ICorDebugType> pType;
++    if (FAILED(pValue->QueryInterface(IID_ICorDebugValue2, (LPVOID *) &pValue2)) ||
++        FAILED(pValue2->GetExactType(&pType)))
++        return false;
++
++    while (pType != nullptr)
++    {
++        std::string name;
++        if (FAILED(TypePrinter::GetTypeOfValue(pType, name)))
++            return false;
++        if (name == "System.Threading.Tasks.Task")
++            return true;
++        ToRelease<ICorDebugType> pBase;
++        if (FAILED(pType->GetBase(&pBase)))
++            return false;
++        pType = pBase.Detach();
++    }
++    return false;
++}
++
++// Enable NotifyDebuggerOfWaitCompletion() call at the moment when the caller of async method gets its result.
++// Note, builder of ValueTask don't have SetNotificationForWaitCompletion() method, but its state machine object is a Task.
++static HRESULT SetNotificationForFrame(ICorDebugThread *pThread, ICorDebugFrame *pFrame, EvalHelpers *pEvalHelpers)
++{
++    HRESULT Status;
++    ToRelease<ICorDebugValue> pBuilderValue;
++    IfFailRet(GetAsyncTBuilder(pFrame, &pBuilderValue));
++    if (SUCCEEDED(SetNotificationForWaitCompletion(pThread, pFrame, pBuilderValue, pEvalHelpers)))
++        return S_OK;
++
++    ToRelease<ICorDebugValue> pTaskRef;
++    IfFailRet(GetAsyncIdReference(pThread, pFrame, pEvalHelpers, &pTaskRef));
++    ToRelease<ICorDebugValue> pTask;
++    BOOL isNull = FALSE;
++    IfFailRet(DereferenceAndUnboxValue(pTaskRef, &pTask, &isNull));
++    if (isNull || !IsTask(pTask))
++        return E_FAIL;
++
++    static const WCHAR className[] = W("System.Threading.Tasks.Task");
++    static const WCHAR methodName[] = W("SetNotificationForWaitCompletion");
++    ToRelease<ICorDebugFunction> pFunc;
++    IfFailRet(pEvalHelpers->FindMethodInModule("System.Private.CoreLib.dll", className, methodName, &pFunc));
++    ToRelease<ICorDebugValue> pNewBoolean;
++    IfFailRet(CreateTrue(pThread, &pNewBoolean));
++    ICorDebugValue *ppArgsValue[] = {pTaskRef, pNewBoolean};
++    IfFailRet(pEvalHelpers->EvalFunction(pThread, pFunc, nullptr, 0, ppArgsValue, 2, nullptr, defaultEvalFlags));
++
++    return S_OK;
++}
++
++// Get field value by name, care about fields of base types.
++static HRESULT GetField(ICorDebugValue *pRefValue, const WCHAR *fieldName, ICorDebugValue **ppFieldValue)
++{
++    HRESULT Status;
++    ToRelease<ICorDebugValue> pValue;
++    BOOL isNull = FALSE;
++    IfFailRet(DereferenceAndUnboxValue(pRefValue, &pValue, &isNull));
++    if (isNull)
++        return E_FAIL;
++    ToRelease<ICorDebugObjectValue> pObjValue;
++    IfFailRet(pValue->QueryInterface(IID_ICorDebugObjectValue, (LPVOID*) &pObjValue));
++    ToRelease<ICorDebugValue2> pValue2;
++    IfFailRet(pValue->QueryInterface(IID_ICorDebugValue2, (LPVOID *) &pValue2));
++    ToRelease<ICorDebugType> pType;
++    IfFailRet(pValue2->GetExactType(&pType));
++
++    while (pType != nullptr)
++    {
++        ToRelease<ICorDebugClass> pClass;
++        IfFailRet(pType->GetClass(&pClass));
++        mdTypeDef typeDef;
++        IfFailRet(pClass->GetToken(&typeDef));
++        ToRelease<ICorDebugModule> pModule;
++        IfFailRet(pClass->GetModule(&pModule));
++        ToRelease<IUnknown> pMDUnknown;
++        IfFailRet(pModule->GetMetaDataInterface(IID_IMetaDataImport, &pMDUnknown));
++        ToRelease<IMetaDataImport> pMD;
++        IfFailRet(pMDUnknown->QueryInterface(IID_IMetaDataImport, (LPVOID*) &pMD));
++
++        mdFieldDef fieldDef = mdFieldDefNil;
++        if (SUCCEEDED(pMD->FindField(typeDef, fieldName, nullptr, 0, &fieldDef)) && fieldDef != mdFieldDefNil)
++        {
++            IfFailRet(pObjValue->GetFieldValue(pClass, fieldDef, ppFieldValue));
++            return S_OK;
++        }
++
++        ToRelease<ICorDebugType> pBase;
++        IfFailRet(pType->GetBase(&pBase));
++        pType = pBase.Detach();
++    }
++    return E_FAIL;
++}
++
++// Same as SetNotificationForFrame(), but for frame of optimized code, where runtime don't allow evaluation.
++// Task.SetNotificationForWaitCompletion() method only sets this flag, see TASK_STATE_WAIT_COMPLETION_NOTIFICATION in
++// https://github.com/dotnet/runtime/blob/main/src/libraries/System.Private.CoreLib/src/System/Threading/Tasks/Task.cs
++static HRESULT SetNotificationFlag(ICorDebugFrame *pFrame)
++{
++    static const int32_t waitCompletionNotification = 0x10000000;
++
++    HRESULT Status;
++    ToRelease<ICorDebugValue> pBuilderValue;
++    IfFailRet(GetAsyncTBuilder(pFrame, &pBuilderValue));
++    ToRelease<ICorDebugValue> pTask;
++    IfFailRet(GetField(pBuilderValue, W("m_task"), &pTask));
++    ToRelease<ICorDebugValue> pFlags;
++    IfFailRet(GetField(pTask, W("m_stateFlags"), &pFlags));
++
++    int32_t flags = 0;
++    ULONG32 cbSize = 0;
++    IfFailRet(pFlags->GetSize(&cbSize));
++    if (cbSize != sizeof(flags))
++        return E_FAIL;
++    ToRelease<ICorDebugGenericValue> pGenericValue;
++    IfFailRet(pFlags->QueryInterface(IID_ICorDebugGenericValue, (LPVOID*) &pGenericValue));
++    IfFailRet(pGenericValue->GetValue((LPVOID) &flags));
++    flags |= waitCompletionNotification;
++    IfFailRet(pGenericValue->SetValue((LPVOID) &flags));
++
++    return S_OK;
++}
++
++// Find the code that waits for the completed task. Provide frame only in case it is async method of not user code,
++// for example `await mediator.Send()` waits for library method and this library method waits for handler.
++// Note, WalkFrames() can't be used here, since it skips frames of optimized code without exact IL offset.
++static HRESULT FindNotUserAsyncFrame(ICorDebugThread *pThread, ICorDebugFrame **ppFrame)
++{
++    HRESULT Status;
++    ToRelease<ICorDebugChainEnum> pChains;
++    IfFailRet(pThread->EnumerateChains(&pChains));
++
++    ICorDebugChain *curChain;
++    ULONG chainsFetched;
++    while (SUCCEEDED(pChains->Next(1, &curChain, &chainsFetched)) && chainsFetched == 1)
++    {
++        ToRelease<ICorDebugChain> pChain(curChain);
++        ToRelease<ICorDebugFrameEnum> pFrames;
++        if (FAILED(pChain->EnumerateFrames(&pFrames)))
++            continue;
++
++        ICorDebugFrame *curFrame;
++        ULONG framesFetched;
++        while (SUCCEEDED(pFrames->Next(1, &curFrame, &framesFetched)) && framesFetched == 1)
++        {
++            ToRelease<ICorDebugFrame> pFrame(curFrame);
++            ToRelease<ICorDebugFunction> pFunction;
++            ToRelease<ICorDebugFunction2> pFunction2;
++            if (FAILED(pFrame->GetFunction(&pFunction)) ||
++                FAILED(pFunction->QueryInterface(IID_ICorDebugFunction2, (LPVOID*) &pFunction2)))
++                continue;
++
++            BOOL JMCStatus = FALSE;
++            if (SUCCEEDED(pFunction2->GetJMCStatus(&JMCStatus)) && JMCStatus == TRUE)
++                return S_FALSE; // User code, usual step-out will find it.
++
++            ToRelease<ICorDebugValue> pBuilderValue;
++            if (FAILED(GetAsyncTBuilder(pFrame, &pBuilderValue)))
++                continue;
++
++            *ppFrame = pFrame.Detach();
++            return S_OK;
++        }
++    }
++    return S_FALSE;
++}
++
+ HRESULT AsyncStepper::SetupStep(ICorDebugThread *pThread, IDebugger::StepType stepType)
+ {
+     HRESULT Status;
+@@ -291,10 +469,16 @@ HRESULT AsyncStepper::SetupStep(ICorDebugThread *pThread, IDebugger::StepType st
+         // https://github.com/dotnet/runtime/blob/32d0360b73bd77256cc9a9314a3c4280a61ea9bc/src/mono/mono/component/debugger-engine.c#L1350
+         std::string builderType;
+         IfFailRet(TypePrinter::GetTypeOfValue(pBuilderValue, builderType));
++        // Nobody waits for the task of async iterator. Its end calls the code of `await foreach`, so step into the next user code.
++        if (builderType == "System.Runtime.CompilerServices.AsyncIteratorMethodBuilder")
++            return m_simpleStepper->SetupStep(pThread, IDebugger::StepType::STEP_IN);
+         if (builderType == "System.Runtime.CompilerServices.AsyncVoidMethodBuilder")
+             return m_simpleStepper->SetupStep(pThread, IDebugger::StepType::STEP_OUT);
+ 
+-        IfFailRet(SetNotificationForWaitCompletion(pThread, pFrame, pBuilderValue, m_sharedEvalHelpers.get()));
++        // Pooled builders have no task, do normal step-out.
++        // In case there is no user code in the stack, it stops in the next called user code, that is the caller in most cases.
++        if (FAILED(SetNotificationForFrame(pThread, pFrame, m_sharedEvalHelpers.get())))
++            return m_simpleStepper->SetupStep(pThread, IDebugger::StepType::STEP_OUT);
+         IfFailRet(SetBreakpointIntoNotifyDebuggerOfWaitCompletion());
+         // Note, we don't create stepper here, since all we need in case of breakpoint is call Continue() from StepCommand().
+         return S_OK;
+@@ -426,6 +610,13 @@ HRESULT AsyncStepper::ManagedCallbackBreakpoint(ICorDebugThread *pThread)
+             methodToken != m_asyncStepNotifyDebuggerOfWaitCompletion->methodToken)
+             return S_FALSE;
+ 
++        // Not user code waits for this task. Wait for completion of its own task, until we reach user code.
++        // Note, breakpoint in NotifyDebuggerOfWaitCompletion() must be still active for this.
++        ToRelease<ICorDebugFrame> pWaitingFrame;
++        if (FindNotUserAsyncFrame(pThread, &pWaitingFrame) == S_OK &&
++            SUCCEEDED(SetNotificationFlag(pWaitingFrame)))
++            return S_OK;
++
+         m_asyncStepNotifyDebuggerOfWaitCompletion.reset(nullptr);
+         // Note, notification flag will be reseted automatically in NotifyDebuggerOfWaitCompletion() method,
+         // no need call SetNotificationForWaitCompletion() with FALSE arg (at least, mono acts in the same way).
