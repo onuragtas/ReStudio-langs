@@ -25,7 +25,16 @@ private const val DEBUGGER = "com.intellij/intellij.platform.debugger"
 interface XDebuggerManager {
   fun getCurrentSession(): XDebugSession?
   fun getDebugSessions(): Array<XDebugSession>
+  fun getBreakpointManager(): XBreakpointManager
 }
+
+@Remote("com.intellij.xdebugger.breakpoints.XBreakpointManager", plugin = DEBUGGER)
+interface XBreakpointManager {
+  fun getAllBreakpoints(): Array<XBreakpoint>
+}
+
+@Remote("com.intellij.xdebugger.breakpoints.XBreakpoint", plugin = DEBUGGER)
+interface XBreakpoint
 
 @Remote("com.intellij.xdebugger.XDebugSession", plugin = DEBUGGER)
 interface XDebugSession {
@@ -44,6 +53,10 @@ interface XSourcePosition {
 }
 
 fun Driver.debugSession(): XDebugSession? = service<XDebuggerManager>(singleProject()).getCurrentSession()
+
+/** The number of the breakpoints that the debugger knows. The editor shows a new breakpoint a moment before. */
+fun Driver.breakpointCount(): Int =
+  withContext(OnDispatcher.EDT) { service<XDebuggerManager>(singleProject()).getBreakpointManager().getAllBreakpoints().size }
 
 fun Driver.debugSessions(): List<XDebugSession> = service<XDebuggerManager>(singleProject()).getDebugSessions().toList()
 

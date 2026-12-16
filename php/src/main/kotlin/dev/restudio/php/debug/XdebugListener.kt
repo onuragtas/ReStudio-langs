@@ -208,29 +208,35 @@ class PhpDebugSessions(private val project: Project) : Disposable {
     when {
       // A script of this computer that is not in the project can be the target of a symbolic link. It needs a mapping too.
       server == null && !(isLocal && isInProject(request.script)) -> {
-        connection.detach()
+        detach(connection, request, "its server is not in the settings")
         if (!settings.ignoreUnregistered) offerServer(request)
         return
       }
-      script != null && settings.skippedPaths.any { PhpServer.isUnder(script, it) } -> return connection.detach()
+      script != null && settings.skippedPaths.any { PhpServer.isUnder(script, it) } -> return detach(connection, request, "its path is skipped")
       // Nothing can stop here. The request must not wait for a debug session.
-      !settings.breakAtFirstLine && !hasBreakpoints() -> return connection.detach()
+      !settings.breakAtFirstLine && !hasBreakpoints() -> return detach(connection, request, "the project has no PHP breakpoint")
     }
     if (server != null && !isLocal) warnMapping(server, request)
     if (connections.incrementAndGet() > settings.maxConnections) {
       connections.decrementAndGet()
-      return connection.detach()
+      return detach(connection, request, "too many requests are open")
     }
     val session = take(server?.name ?: request.displayName)
     try {
       val adapter = connect(session)
-      if (adapter == null) connection.detach()
+      if (adapter == null) detach(connection, request, "the debug session did not start")
       else connection.relay(adapter, settings.breakAtFirstLine) { task -> ApplicationManager.getApplication().executeOnPooledThread(task) }
     }
     finally {
       synchronized(sessions) { session.hasRequest = false }
       connections.decrementAndGet()
     }
+  }
+
+  /** Lets the request run. The log has the [reason], because the user sees only that the program does not stop. */
+  private fun detach(connection: XdebugConnection, request: XdebugRequest, reason: String) {
+    LOG.info("The request of ${request.displayName} runs without the debugger: $reason")
+    connection.detach()
   }
 
   /** The configuration [started] has a debug adapter on [port]. The user can start a configuration without a request. */

@@ -57,7 +57,10 @@ class PhpListenUiTest {
       checks("php-listen") {
         val line = open("public/index.php").getLineNumber("echo \$total")
         val stop = Place("index.php", line)
+        val before = breakpointCount()
         toggleLineBreakpoint("public/index.php", line - 1)
+        // Without a breakpoint, a request runs without the debugger.
+        waitFor("The debugger has the breakpoint", 30.seconds) { breakpointCount() > before }
         waitFor("The IDE listens", 1.minutes) { runCatching { java.net.Socket("127.0.0.1", port).close() }.isSuccess }
         // Two requests: the second one goes to the session of the first one.
         for (i in 1..2) check("request $i stops at the breakpoint of the project") {
