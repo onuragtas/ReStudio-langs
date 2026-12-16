@@ -111,7 +111,9 @@ class DailyWorkUiTest {
       val settings = "//div[@class='MyDialog' or @class='FloatDialog']"
       val pages = ui.tree("$settings//div[@class='MyTree']")
       waitFor("The settings open", 60.seconds) { pages.present() }
-      pages.expandPath("ReStudio", fullMatch = true)
+      // The core plugin defines the group ReStudio, and this IDE has only the data plugin. Then the page is in Tools.
+      // WorkspaceUiTest looks in the group.
+      pages.expandPath("Tools", fullMatch = true)
       pages.clickRow { "Data AI" in it }
       val server = "$settings//div[@class='JBCheckBox' and @visible_text='Start the MCP server']"
       waitFor("The AI page opens", 60.seconds) { ui.xx(server).list().isNotEmpty() }

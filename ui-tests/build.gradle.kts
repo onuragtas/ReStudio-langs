@@ -48,7 +48,7 @@ kotlin {
 // A ReStudio without its own plugins (restudio-plugins/core, go, ...). It keeps LSP4IJ, Dart and Flutter. tools/ui-test-ide.sh
 // makes it from a local build. On macOS, a released build does not work: Gatekeeper stops a signed app after a change of its files.
 val defaultIde = "${System.getProperty("user.home")}/.restudio-dev/ui-test-ide/ReStudio.app"
-val testedPlugins = listOf("core", "go", "dotnet", "php", "web", "spring")
+val testedPlugins = listOf("core", "go", "dotnet", "php", "web", "spring", "data")
 
 tasks.register<Test>("uiTest") {
   description = "Starts an IDE with the language plugins and drives its UI (IDE Starter and UI Driver)."

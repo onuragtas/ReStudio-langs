@@ -72,6 +72,10 @@ class WorkspaceUiTest {
             for (tool in listOf("gopls", "Delve", "Roslyn LS", "vtsls", "vscode-php-debug", "netcoredbg")) {
               waitFor("The page has $tool", 10.seconds) { ui.xx("$DIALOG//div[contains(@text, '$tool')]").list().isNotEmpty() }
             }
+            for ((page, text) in mapOf("Data AI" to "Start the MCP server", ".NET" to "", "Go" to "", "PHP" to "", "Web" to "")) {
+              tree.clickPath("ReStudio", page, fullMatch = true)
+              if (text.isNotEmpty()) waitFor("The page $page has '$text'", 30.seconds) { ui.xx("$DIALOG//div[contains(@visible_text, '$text')]").list().isNotEmpty() }
+            }
             paintWindows("workspace-settings")
           }
           finally {
