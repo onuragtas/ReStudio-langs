@@ -93,6 +93,25 @@ class DebugUiTest {
       start("Debug")
       waitForStop(stop)
     }
+    check("step over at the end of a function goes back to the caller") {
+      val inside = Place(fileName, line(sample.inFunction))
+      toggleLineBreakpoint(sample.file, inside.line - 1)
+      // Without this, a program that runs away stops at the same line in the next round.
+      toggleLineBreakpoint(sample.file, stop.line - 1)
+      clickDebugButton("Resume Program")
+      waitForStop(inside)
+      val places = mutableListOf(inside)
+      while (places.last() !in listOf(stop, stop.copy(line = stop.line + 1))) {
+        if (places.size > 4) error("The program does not go back to $stop: $places")
+        clickDebugButton("Step Over")
+        waitFor("The program stops after ${places.last()}", 15.seconds, getter = { suspendedAt() }) { it != null && it != places.last() }
+        places += suspendedAt()!!
+      }
+      toggleLineBreakpoint(sample.file, inside.line - 1)
+      toggleLineBreakpoint(sample.file, stop.line - 1)
+      clickDebugButton("Resume Program")
+      waitForStop(stop)
+    }
     check("a removed breakpoint does not stop the program") {
       toggleLineBreakpoint(sample.file, stop.line - 1)
       clickDebugButton("Resume Program")
@@ -127,6 +146,8 @@ class DebugSample(
   val startFile: String = file,
   /** False when the debugger reads a new breakpoint only while the program stands (Xdebug). */
   val breakpointsWhileRunning: Boolean = true,
+  /** The last statement of the function that [breakpoint] calls. Only the test of the steps needs it. */
+  val inFunction: String = "",
 )
 
 object DebugSamples {
@@ -142,10 +163,14 @@ import (
 	"time"
 )
 
+func describe(round int, answer int) string {
+	return fmt.Sprintf("round %d of %d", round, answer)
+}
+
 func main() {
 	answer := 42
 	for round := 1; round < 1000; round++ {
-		text := fmt.Sprintf("round %d of %d", round, answer)
+		text := describe(round, answer)
 		fmt.Println(text)
 		time.Sleep(300 * time.Millisecond)
 	}
@@ -154,7 +179,8 @@ func main() {
     ),
     file = "main.go",
     start = "func main()",
-    breakpoint = "text := fmt.Sprintf",
+    breakpoint = "text := describe",
+    inFunction = "return fmt.Sprintf",
     variable = "answer = 42",
   )
 
@@ -171,17 +197,34 @@ func main() {
   </PropertyGroup>
 </Project>
 """,
+      // The code between the function and its caller is not the code of the user, as in a library.
       "Program.cs" to """
+using System.Diagnostics;
 namespace Rounds;
+
+[DebuggerNonUserCode]
+public static class Mediator
+{
+    public static async ValueTask<string> Send(Func<int, int, Task<string>> handler, int round, int answer)
+    {
+        return await handler(round, answer).ConfigureAwait(false);
+    }
+}
 
 public static class Program
 {
-    public static void Main()
+    private static async Task<string> Describe(int round, int answer)
+    {
+        await Task.Delay(1);
+        return "round " + round + " of " + answer;
+    }
+
+    public static async Task Main()
     {
         var answer = 42;
         for (var round = 1; round < 1000; round++)
         {
-            var text = "round " + round + " of " + answer;
+            var text = await Mediator.Send(Describe, round, answer);
             Console.WriteLine(text);
             Thread.Sleep(300);
         }
@@ -190,8 +233,9 @@ public static class Program
 """,
     ),
     file = "Program.cs",
-    start = "public static void Main()",
+    start = "public static async Task Main()",
     breakpoint = "var text = ",
+    inFunction = "return \"round ",
     variable = "answer = 42",
   )
 
@@ -202,9 +246,14 @@ public static class Program
       "rounds.php" to """
 <?php
 
+function describe(int ${'$'}round, int ${'$'}answer): string
+{
+    return "round ${'$'}round of ${'$'}answer";
+}
+
 ${'$'}answer = 42;
 for (${'$'}round = 1; ${'$'}round < 1000; ${'$'}round++) {
-    ${'$'}text = "round ${'$'}round of ${'$'}answer";
+    ${'$'}text = describe(${'$'}round, ${'$'}answer);
     echo ${'$'}text, "\n";
     usleep(300000);
 }
@@ -213,6 +262,7 @@ for (${'$'}round = 1; ${'$'}round < 1000; ${'$'}round++) {
     file = "rounds.php",
     start = "<?php",
     breakpoint = "\$text = ",
+    inFunction = "return \"round ",
     variable = "\$answer = 42",
     breakpointsWhileRunning = false,
   )
@@ -232,9 +282,14 @@ for (${'$'}round = 1; ${'$'}round < 1000; ${'$'}round++) {
 """,
       "tsconfig.json" to """{"compilerOptions": {"target": "ES2022", "module": "ESNext", "moduleResolution": "bundler", "strict": true}, "include": ["src"]}""",
       "src/main.ts" to """
+async function describe(round: number, answer: number): Promise<string> {
+  await new Promise(resolve => setTimeout(resolve, 1))
+  return `round ${'$'}{round} of ${'$'}{answer}`
+}
+
 const answer: number = 42
 for (let round = 1; round < 1000; round++) {
-  const text = `round ${'$'}{round} of ${'$'}{answer}`
+  const text = await describe(round, answer)
   console.log(text)
   await new Promise(resolve => setTimeout(resolve, 300))
 }
@@ -243,6 +298,7 @@ for (let round = 1; round < 1000; round++) {
     file = "src/main.ts",
     start = "\"start\"",
     breakpoint = "const text = ",
+    inFunction = "return `round",
     variable = "answer = 42",
     startFile = "package.json",
   )

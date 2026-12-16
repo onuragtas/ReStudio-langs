@@ -13,7 +13,7 @@ import dev.restudio.dotnet.DotnetBundle
  * The IDE downloads the netcoredbg release for this platform.
  */
 object DotnetTools {
-  private const val NETCOREDBG_VERSION = "3.2.0-1092-restudio.1"
+  private const val NETCOREDBG_VERSION = "3.2.0-1092-restudio.2"
 
   val ROSLYN: Tool = Tool(
     "roslyn-language-server",
@@ -28,13 +28,14 @@ object DotnetTools {
   )
 
   /**
-   * The netcoredbg of Samsung with the patches in `tools/netcoredbg`, so that the Evaluate window can change each variable.
+   * The netcoredbg of Samsung with the patches in `tools/netcoredbg`, so that the Evaluate window can change each
+   * variable, and a step out of an async method stops in its caller.
    * Samsung has no build for macOS on Intel.
    */
   val NETCOREDBG_DOWNLOADS: Map<Platform, InstallRecipe.Download> = mapOf(
-    Platform.MAC_ARM64 to netcoredbg("osx-arm64.zip", "06687888e96237608c6459ceac10cf168faf0c9d866fddd1453199918c7e50ee"),
-    Platform.LINUX_ARM64 to netcoredbg("linux-arm64.tar.gz", "5a0edc24e7832a36e9e2c6be35879e099b4760243ffe44fb1c4cb2a318aad586"),
-    Platform.LINUX_X64 to netcoredbg("linux-amd64.tar.gz", "d05834e25a6b3705a106f5b11472d38ac4c2f051d9971b37b09d08c2e7cf2a3d"),
+    Platform.MAC_ARM64 to netcoredbg("osx-arm64.zip", "ec28aa152fb9c0fde58d46016103487e3b3e57430505c09e3e3683c9e6281673"),
+    Platform.LINUX_ARM64 to netcoredbg("linux-arm64.tar.gz", "b77250cd2a8b3fa98c091ec3422b347d9b91e0fb8db4692096dee96d3d09a973"),
+    Platform.LINUX_X64 to netcoredbg("linux-amd64.tar.gz", "856f1c8aee75ed78d84c356be73ebd79e5490684bdc63a05bfba155e98b51d20"),
   )
 
   val NETCOREDBG: Tool = Tool(
