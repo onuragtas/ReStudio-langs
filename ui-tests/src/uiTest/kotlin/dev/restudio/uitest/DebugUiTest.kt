@@ -102,10 +102,11 @@ class DebugUiTest {
       waitForStop(inside)
       val places = mutableListOf(inside)
       while (places.last() !in listOf(stop, stop.copy(line = stop.line + 1))) {
-        if (places.size > 4) error("The program does not go back to $stop: $places")
+        if (places.size > 5) error("The program does not go back to $stop: $places")
         clickDebugButton("Step Over")
-        waitFor("The program stops after ${places.last()}", 15.seconds, getter = { suspendedAt() }) { it != null && it != places.last() }
-        places += suspendedAt()!!
+        // JavaScript stops two times in the line of a `return`: before the value and at the end of the function.
+        runCatching { waitFor("The program stops after ${places.last()}", 5.seconds) { suspendedAt().let { it != null && it != places.last() } } }
+        places += suspendedAt() ?: error("The program runs away after $places")
       }
       toggleLineBreakpoint(sample.file, inside.line - 1)
       toggleLineBreakpoint(sample.file, stop.line - 1)
