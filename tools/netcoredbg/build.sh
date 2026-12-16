@@ -9,7 +9,7 @@
 set -euo pipefail
 
 VERSION=3.2.0-1092
-REVISION=restudio.2
+REVISION=restudio.3
 RUNTIME_BRANCH=release/10.0
 
 here=$(cd "$(dirname "$0")" && pwd)

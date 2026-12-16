@@ -1,0 +1,72 @@
+netcoredbg reads the exit code of the program with a hook of waitpid, which does not work on macOS. It always gave 0. This asks kqueue.
+
+diff --git a/src/debugger/waitpid.cpp b/src/debugger/waitpid.cpp
+index da27b8a..b9e9a1b 100644
+--- a/src/debugger/waitpid.cpp
++++ b/src/debugger/waitpid.cpp
+@@ -9,6 +9,10 @@
+ #include <stdlib.h>
+ #include <sys/types.h>
+ #include <sys/wait.h>
++#ifdef __APPLE__
++#include <sys/event.h>
++#include <unistd.h>
++#endif
+ 
+ #include "utils/logger.h"
+ 
+@@ -43,11 +47,40 @@ void waitpid_t::SetupTrackingPID(pid_t PID)
+     std::lock_guard<std::recursive_mutex> mutex_guard(interlock);
+     trackPID = PID;
+     exitCode = 0; // same behaviour as CoreCLR have, by default exit code is 0
++
++#ifdef __APPLE__
++    // ReStudio: macOS binds the `waitpid()` calls of dbgshim to the system library, and the hook below never runs.
++    if (exitQueue != -1)
++        close(exitQueue);
++    exitQueue = kqueue();
++    struct kevent change;
++    EV_SET(&change, PID, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT | NOTE_EXITSTATUS, 0, nullptr);
++    if (exitQueue != -1 && kevent(exitQueue, &change, 1, nullptr, 0, nullptr) == -1)
++    {
++        close(exitQueue);
++        exitQueue = -1;
++    }
++#endif
+ }
+ 
+ int waitpid_t::GetExitCode()
+ {
+     std::lock_guard<std::recursive_mutex> mutex_guard(interlock);
++#ifdef __APPLE__
++    if (exitQueue != -1)
++    {
++        // The runtime reports the end shortly before the process ends.
++        const struct timespec timeout = {3, 0};
++        struct kevent event;
++        if (kevent(exitQueue, nullptr, 0, &event, 1, &timeout) == 1 && !(event.flags & EV_ERROR))
++        {
++            const int status = static_cast<int>(event.data);
++            exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : EXIT_FAILURE;
++        }
++        close(exitQueue);
++        exitQueue = -1;
++    }
++#endif
+     return exitCode;
+ }
+ 
+diff --git a/src/debugger/waitpid.h b/src/debugger/waitpid.h
+index 942697f..357c379 100644
+--- a/src/debugger/waitpid.h
++++ b/src/debugger/waitpid.h
+@@ -22,6 +22,9 @@ private:
+     static constexpr pid_t notConfigured = -1;
+     pid_t trackPID = notConfigured;
+     int exitCode = 0; // same behaviour as CoreCLR have, by default exit code is 0
++#ifdef __APPLE__
++    int exitQueue = -1;
++#endif
+     std::recursive_mutex interlock;
+ 
+ #ifdef INTEROP_DEBUGGING
