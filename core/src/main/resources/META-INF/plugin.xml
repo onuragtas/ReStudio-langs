@@ -44,6 +44,12 @@
     <psi.declarationProvider implementation="dev.restudio.core.lsp.LspDeclarationProvider"/>
     <!-- The semantic tokens of LSP4IJ have no language of their own. This one goes before the evaluator of LSP4IJ. -->
     <targetElementEvaluator language="" order="first" implementationClass="dev.restudio.core.lsp.LspDeclarationTargetEvaluator"/>
+    <!-- The completion of the Evaluate window. The adapters of most languages have no completion of their own. -->
+    <completion.contributor language="any" order="first" implementationClass="dev.restudio.core.dap.FrameCompletionContributor"/>
+    <typedHandler implementation="dev.restudio.core.dap.FrameCompletionTypedHandler"/>
+    <!-- The link "View" next to a byte array or a long string of the debugger. -->
+    <xdebugger.nodeLinkActionProvider implementation="dev.restudio.core.dap.ValueViewLink"/>
+    <uiDataRule implementation="dev.restudio.core.dap.EvaluateWindowSession"/>
     <statusBarWidgetFactory id="dev.restudio.LanguageServerStatus"
                             implementation="dev.restudio.core.lsp.LanguageServerStatusWidgetFactory"/>
   </extensions>

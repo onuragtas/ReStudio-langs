@@ -24,6 +24,7 @@ import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
 import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor
 import com.redhat.devtools.lsp4ij.settings.ServerTrace
+import dev.restudio.core.dap.ExpressionClient
 import dev.restudio.core.dap.FileBreakpointHandler
 import dev.restudio.dotnet.DotnetBundle
 
@@ -68,7 +69,7 @@ object NetcoredbgAttachState {
         debugMode: DebugMode,
         serverTrace: ServerTrace,
         parentClient: DAPClient?,
-      ): DAPClient = super.createClient(debugProcess, dapParameters, isDebug, DebugMode.ATTACH, serverTrace, parentClient)
+      ): DAPClient = ExpressionClient(debugProcess, dapParameters, isDebug, DebugMode.ATTACH, serverTrace, parentClient, CSharpEvaluation())
 
       override fun isDebuggableFile(file: VirtualFile, project: Project): Boolean = file.extension == "cs"
 

@@ -29,6 +29,10 @@ dependencies {
     bundledModule("intellij.platform.testRunner")
     bundledModule("intellij.libraries.teamcity.service.messages")
     bundledModule("intellij.platform.debugger")
+    bundledModule("intellij.platform.debugger.impl")
+    bundledModule("intellij.platform.debugger.impl.shared")
+    bundledModule("intellij.platform.debugger.impl.rpc")
+    bundledModule("intellij.platform.debugger.impl.ui")
     testBundledPlugin("org.editorconfig.editorconfigjetbrains")
     testFramework(TestFrameworkType.Platform)
   }

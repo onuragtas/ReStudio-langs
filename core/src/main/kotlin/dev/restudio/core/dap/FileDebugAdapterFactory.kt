@@ -6,10 +6,14 @@ import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.xdebugger.XDebugSession
+import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess
+import com.redhat.devtools.lsp4ij.dap.DebugMode
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointHandlerBase
+import com.redhat.devtools.lsp4ij.dap.client.DAPClient
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptorFactory
 import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor
+import com.redhat.devtools.lsp4ij.settings.ServerTrace
 
 /**
  * Registers a debug adapter for the files with one of [extensions].
@@ -33,7 +37,22 @@ abstract class FileDebugAdapterFactory(private val extensions: Set<String>) : De
 
       override fun createBreakpointHandler(session: XDebugSession, project: Project): DAPBreakpointHandlerBase<*> =
         FileBreakpointHandler(session, this, project)
+
+      override fun createClient(
+        debugProcess: DAPDebugProcess,
+        dapParameters: Map<String, Any>,
+        isDebug: Boolean,
+        debugMode: DebugMode,
+        serverTrace: ServerTrace,
+        parentClient: DAPClient?,
+      ): DAPClient = ExpressionClient(debugProcess, dapParameters, isDebug, debugMode, serverTrace, parentClient, createEvaluation(), escapesText)
     }
+
+  /** Makes the help for the expressions that the adapter cannot evaluate. Most adapters need none. */
+  protected open fun createEvaluation(): ExpressionEvaluation? = null
+
+  /** See [ExpressionClient.escapesText]. */
+  protected open val escapesText: Boolean get() = true
 
   private fun accepts(file: VirtualFile) = file.extension in extensions
 }

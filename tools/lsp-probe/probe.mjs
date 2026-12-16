@@ -240,24 +240,30 @@ try {
   // completions: type a text into the open file, ask for completion at its end, and record the size and time of the list.
   // With "expect", find the item with this label, resolve it when it has no import edit, and record the edits that
   // the item adds on accept. The file on the disk does not change. The probe restores the text after each entry.
+  // "after" is the text after the caret.
+  // With "burst", the probe restores the text right after the request and does not wait for the answer. A debugger
+  // completion does this, so that no other change comes between. "diagnostics" counts the diagnostics that the server
+  // pushes for the open file in the next 2 seconds.
   let version = 1;
   for (const [i, e] of (c.completions ?? []).entries()) await run(`completion:${e.name ?? i}`, async () => {
     const at = positionOf(e.insertAt.find, e.insertAt.occurrence, e.insertAt.offset);
     const lines = text.split('\n');
     const line = lines[at.line];
-    lines[at.line] = line.slice(0, at.character) + e.text + line.slice(at.character);
+    lines[at.line] = line.slice(0, at.character) + e.text + (e.after ?? '') + line.slice(at.character);
     const edited = lines.join('\n');
     const typed = e.text.split('\n');
     const p = { line: at.line + typed.length - 1, character: (typed.length === 1 ? at.character : 0) + typed[typed.length - 1].length };
-    notify('textDocument/didChange', { textDocument: { uri: fileUri, version: ++version }, contentChanges: [{ text: edited }] });
+    notify('textDocument/didChange', { textDocument: { uri: fileUri, version: e.burst ? 1 : ++version }, contentChanges: [{ text: edited }] });
     const attempts = [];
     let items = [], item = null, raw = 0;
     try {
       for (let a = 0; a < (e.retries ?? 1); a++) {
         if (a > 0) await sleep(e.retryMs ?? 2000);
         const t = Date.now();
-        const r = await request('textDocument/completion', { textDocument: td, position: p, context: { triggerKind: 1 } });
-        const result = ok(r);
+        if (e.burst && a > 0) notify('textDocument/didChange', { textDocument: { uri: fileUri, version: e.burst ? 1 : ++version }, contentChanges: [{ text: edited }] });
+        const answer = request('textDocument/completion', { textDocument: td, position: p, context: { triggerKind: 1 } });
+        if (e.burst) notify('textDocument/didChange', { textDocument: { uri: fileUri, version: 1 }, contentChanges: [{ text }] });
+        const result = ok(await answer);
         raw = JSON.stringify(result ?? null).length;
         items = Array.isArray(result) ? result : result?.items ?? [];
         item = e.expect ? items.find(x => (x.label?.label ?? x.label) === e.expect && (!e.expectDetail || JSON.stringify(x).includes(e.expectDetail))) : null;
@@ -265,6 +271,11 @@ try {
         if (!e.expect || item) break;
       }
       const res = { position: p, attempts, count: items.length, bytes: raw, sample: items.slice(0, 5).map(x => x.label?.label ?? x.label) };
+      if (e.burst) {
+        diagnostics.delete(fileUri);
+        await sleep(2000);
+        res.diagnostics = diagnostics.get(fileUri)?.length ?? null;
+      }
       if (e.expect) {
         res.matches = items.filter(x => (x.label?.label ?? x.label) === e.expect).slice(0, 5)
           .map(x => ({ detail: x.detail, labelDetails: x.labelDetails, hasEdits: !!x.additionalTextEdits?.length, data: !!x.data }));

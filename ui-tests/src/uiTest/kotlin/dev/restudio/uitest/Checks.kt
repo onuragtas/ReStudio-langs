@@ -57,9 +57,10 @@ private fun Driver.hasActiveWindow(): Boolean =
 /** Runs [block] and fails at its end when one of its checks failed. Each failed check saves a picture of the windows. */
 fun Driver.checks(run: String, block: Checks.() -> Unit) = Checks { name -> paintWindows("$run-$name") }.apply(block).finish()
 
-/** Saves the picture of the IDE window, and of each popup. This does not need the screen recording permission of macOS. */
+/** Saves the picture of the IDE window, and of each popup and dialog. This does not need the screen recording permission of macOS. */
 fun Driver.paintWindows(name: String) {
-  val panes = listOf(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']")) + ui.xx("//div[@class='HeavyWeightWindow']//div[@class='JRootPane']").list()
+  val panes = listOf(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']")) + ui.xx("//div[@class='HeavyWeightWindow']//div[@class='JRootPane']").list() +
+              ui.xx("//div[@class='MyDialog']//div[@class='DialogRootPane']").list()
   panes.forEachIndexed { i, pane -> runCatching { ScreenReference.paint(pane, UiTestIde.screenshotDir.resolve("$name-$i.png")) } }
 }
 

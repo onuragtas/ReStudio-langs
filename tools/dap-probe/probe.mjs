@@ -8,13 +8,14 @@ import { spawn } from 'node:child_process';
 import { readFileSync, writeFileSync, appendFileSync, mkdirSync } from 'node:fs';
 import { createConnection, createServer } from 'node:net';
 import { resolve, dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
 
 const [casesPath, caseName, traceDir] = process.argv.slice(2);
 const cases = JSON.parse(readFileSync(casesPath, 'utf8'));
 const c = cases[caseName];
 if (!c) throw new Error(`unknown case ${caseName}`);
 
-const testdata = resolve(dirname(casesPath), '../../testdata');
+const testdata = resolve(dirname(casesPath), process.env.PROBE_TESTDATA ?? '../../testdata');
 const root = resolve(testdata, c.root);
 const bpFile = resolve(root, c.breakpoint.file);
 const bpText = readFileSync(bpFile, 'utf8').split('\n');
@@ -26,6 +27,30 @@ const tracePath = join(traceDir, `${caseName}.jsonl`);
 writeFileSync(tracePath, '');
 const trace = (session, dir, msg) => appendFileSync(tracePath, JSON.stringify({ t: Date.now(), session, dir, msg }) + '\n');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Starts the C# expression compiler of the dotnet plugin (Evaluator.cs). `command` gives its command and its output directory.
+function csharpEvaluator({ command, output }) {
+  const child = spawn(command[0], command.slice(1), { stdio: ['pipe', 'pipe', 'inherit'] });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  process.on('exit', () => child.kill());
+  let count = 0;
+  return async (expression, line, ask) => {
+    const modules = readFileSync(tracePath, 'utf8').trim().split('\n').map(l => JSON.parse(l).msg).filter(m => m.event === 'module').map(m => m.body.module.path);
+    const name = `RsEvalP${process.pid}N${++count}`;
+    const request = { source: bpText.join('\n'), file: bpFile, line, expression, modules, output, name, values: {} };
+    let answer;
+    do {
+      child.stdin.write(JSON.stringify(request) + '\n');
+      answer = JSON.parse((await lines.next()).value);
+      for (const needed of answer.needs ?? []) {
+        const r = await ask(needed);
+        if (!r.success) return { error: r.message };
+        request.values[needed] = { type: r.body.type, isNull: r.body.result === 'null', text: r.body.result };
+      }
+    } while (answer.needs);
+    return { ...answer, library: join(output, `${name}.dll`) };
+  };
+}
 
 async function freePort() {
   return new Promise(res => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
@@ -213,6 +238,27 @@ try {
   await step('evaluate', async () => {
     const r = await s.request('evaluate', { expression: c.expectVariable, frameId: top.frame.id, context: 'watch' });
     return r.success ? { result: String(r.body.result).slice(0, 40) } : { error: r.message };
+  });
+  // evaluations: more expressions to evaluate in the top frame, with the result or the error of each.
+  if (c.evaluations) await step('evaluations', async () => {
+    const items = [];
+    const compile = c.evaluator && csharpEvaluator(c.evaluator);
+    for (const expression of c.evaluations) {
+      const ask = text => s.request('evaluate', { expression: text, frameId: top.frame.id, context: 'watch' });
+      let r;
+      if (compile) {
+        const answer = await compile(expression, top.info.line, ask);
+        if (answer.error) { items.push({ expression, refused: answer.error }); continue; }
+        r = await ask(`System.Reflection.Assembly.LoadFrom("${answer.library}")`);
+        if (r.success) r = await ask(answer.call);
+      } else r = await ask(expression);
+      const children = r.success && r.body.variablesReference ? await s.request('variables', { variablesReference: r.body.variablesReference, start: 1, count: 2 }) : null;
+      const clipboard = c.clipboard && await s.request('evaluate', { expression, frameId: top.frame.id, context: 'clipboard' });
+      items.push({ expression, ...(r.success ? { result: String(r.body.result).slice(0, 80), type: r.body.type, indexed: r.body.indexedVariables } : { error: r.message }),
+        ...(children && { children: children.body?.variables.slice(0, 4).map(v => `${v.name}=${v.value} (${v.type}) <- ${v.evaluateName}`) }),
+        ...(clipboard && { clipboard: (clipboard.body?.result ?? clipboard.message)?.slice(0, 120), clipboardLength: clipboard.body?.result?.length }) });
+    }
+    return { items };
   });
   await step('stepOver', async () => {
     const r = await s.request(c.stepCommand ?? 'next', { threadId });

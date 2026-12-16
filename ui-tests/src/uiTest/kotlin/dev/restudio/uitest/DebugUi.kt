@@ -24,12 +24,15 @@ private const val DEBUGGER = "com.intellij/intellij.platform.debugger"
 @Remote("com.intellij.xdebugger.XDebuggerManager", plugin = DEBUGGER)
 interface XDebuggerManager {
   fun getCurrentSession(): XDebugSession?
+  fun getDebugSessions(): Array<XDebugSession>
 }
 
 @Remote("com.intellij.xdebugger.XDebugSession", plugin = DEBUGGER)
 interface XDebugSession {
   fun isSuspended(): Boolean
   fun isStopped(): Boolean
+  fun getSessionName(): String
+  fun resume()
   fun areBreakpointsMuted(): Boolean
   fun getCurrentPosition(): XSourcePosition?
 }
@@ -41,6 +44,8 @@ interface XSourcePosition {
 }
 
 fun Driver.debugSession(): XDebugSession? = service<XDebuggerManager>(singleProject()).getCurrentSession()
+
+fun Driver.debugSessions(): List<XDebugSession> = service<XDebuggerManager>(singleProject()).getDebugSessions().toList()
 
 /** The place where the program stands, or null while it runs. */
 fun Driver.suspendedAt(): Place? = withContext(OnDispatcher.EDT) {
@@ -71,10 +76,12 @@ fun Driver.clickRunIcon(line: Int, item: String) {
 
 fun Driver.clickGutterIcon(line: Int, name: String) {
   val gutter = editorGutter()
-  val icon = waitFor("Line $line has the icon '$name'", 2.minutes, getter = {
-    runCatching { gutter.icons.firstOrNull { it.line + 1 == line && name in it.fileName() } }.getOrNull()
+  fun location() = runCatching { gutter.icons.firstOrNull { it.line + 1 == line && name in it.fileName() }?.location }.getOrNull()
+  // A code lens above the line moves the icon down. A click at the old place would toggle a breakpoint.
+  val place = waitFor("Line $line has the icon '$name' at one place", 2.minutes, getter = {
+    location()?.also { Thread.sleep(700) }?.takeIf { it == location() }
   }, checker = { it != null })!!
-  gutter.postClick(icon.location)
+  gutter.postClick(place)
 }
 
 @Remote("com.intellij.ide.ActivityTracker")
