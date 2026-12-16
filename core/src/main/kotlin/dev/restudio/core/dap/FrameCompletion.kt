@@ -22,7 +22,7 @@ import com.intellij.psi.PsiManager
 import com.redhat.devtools.lsp4ij.LSPIJUtils
 import com.redhat.devtools.lsp4ij.dap.client.DAPStackFrame
 import com.redhat.devtools.lsp4ij.dap.evaluation.DAPExpressionCodeFragment
-import org.eclipse.lsp4j.CompletionItem
+import org.eclipse.lsp4j.CompletionItemKind
 import org.eclipse.lsp4j.debug.Variable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -48,8 +48,10 @@ class FrameCompletionContributor : CompletionContributor() {
     val values = FrameValues.names(frame, expression.substring(0, caret - word.length))
     val added = HashSet<String>()
     for (answer in answers(parameters, frame, expression, caret)) addItems(answer, expression, caret, result, added)
+    // The server gives the members that the code can use. The debugger also has the private ones, so these go to the end.
+    val priority = if (isMemberAccess(expression, caret - word.length)) 0.0 else VALUE_PRIORITY
     for (value in await(values).orEmpty()) {
-      if (added.add(value.name)) result.withPrefixMatcher(word).caseInsensitive().addElement(PrioritizedLookupElement.withPriority(element(value), VALUE_PRIORITY))
+      if (added.add(value.name)) result.withPrefixMatcher(word).caseInsensitive().addElement(PrioritizedLookupElement.withPriority(element(value), priority))
     }
     // The words of the expression itself are not useful here.
     result.stopHere()
@@ -79,7 +81,7 @@ class FrameCompletionContributor : CompletionContributor() {
           override fun renderElement(element: LookupElement, presentation: LookupElementPresentation) = feature.renderLookupElement(presentation, item)
         })
         .withInsertHandler(parentheses(inExpression.call))
-      val priority = (items.size - index).toDouble() + if (isLocal(item)) LOCAL_PRIORITY else 0.0
+      val priority = (items.size - index).toDouble() + if (item.kind in VALUE_KINDS) LOCAL_PRIORITY else 0.0
       result.withPrefixMatcher(inExpression.prefix).caseInsensitive().addElement(PrioritizedLookupElement.withPriority(element, priority))
     }
   }
@@ -117,7 +119,8 @@ class FrameCompletionContributor : CompletionContributor() {
       return (before.endsWith(".") && before.dropLast(1).lastOrNull()?.isWhitespace() != true) || before.endsWith("->") || before.endsWith("::")
     }
 
-    private fun isLocal(item: CompletionItem): Boolean = item.kind == org.eclipse.lsp4j.CompletionItemKind.Variable
+    /** The values stand before the functions and the types. A list of Roslyn starts with the extension methods of LINQ. */
+    private val VALUE_KINDS = setOf(CompletionItemKind.Variable, CompletionItemKind.Field, CompletionItemKind.Property)
 
     private fun parentheses(call: ExpressionCompletionItem.Call): InsertHandler<LookupElement>? {
       if (call == ExpressionCompletionItem.Call.NONE) return null

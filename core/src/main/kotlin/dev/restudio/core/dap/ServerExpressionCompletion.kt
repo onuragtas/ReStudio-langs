@@ -4,6 +4,7 @@ import com.intellij.openapi.editor.Document
 import com.intellij.openapi.util.Key
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiFile
+import com.redhat.devtools.lsp4ij.DocumentContentSynchronizer
 import com.redhat.devtools.lsp4ij.LSPIJUtils
 import com.redhat.devtools.lsp4ij.LanguageServerItem
 import com.redhat.devtools.lsp4ij.LanguageServiceAccessor
@@ -38,8 +39,17 @@ object ServerExpressionCompletion {
   /** Two completions at the same time must not mix their messages. */
   private val SENDING = Key.create<Any>("dev.restudio.expression.completion")
 
-  /** The servers of a file do not read the version, and the next real change of the editor has a higher one. */
-  private const val VERSION = 0
+  /**
+   * The version of [file] that the [server] has. The text with the expression goes with the same version. Phpactor gives
+   * no methods for a text with an older version, and a newer one would be higher than the next real change.
+   */
+  private fun version(server: LanguageServerItem, file: VirtualFile): Int {
+    val synchronizer = server.serverWrapper.getOpenedDocument(LSPIJUtils.toUri(file))?.synchronizer ?: return 1
+    // LSP4IJ does not make it public.
+    return VERSION.invoke(synchronizer) as Int
+  }
+
+  private val VERSION = DocumentContentSynchronizer::class.java.getDeclaredMethod("getVersion").apply { isAccessible = true }
 
   fun servers(file: PsiFile): CompletableFuture<List<LanguageServerItem>> =
     LanguageServiceAccessor.getInstance(file.project).getLanguageServers(file, null, null)
@@ -64,12 +74,13 @@ object ServerExpressionCompletion {
     val params = CompletionParams(TextDocumentIdentifier(uri), advance(start, expression.substring(0, caret)), CompletionContext(CompletionTriggerKind.Invoked))
     val documents = server.textDocumentService
     val answer = synchronized(lock(file)) {
-      documents.didChange(change(uri, withExpression))
+      val version = version(server, file)
+      documents.didChange(change(uri, version, withExpression))
       try {
         documents.completion(params)
       }
       finally {
-        documents.didChange(change(uri, text))
+        documents.didChange(change(uri, version, text))
       }
     }
     return answer.thenApply { result -> Answer(server, start, result?.map({ it }, { it.items }).orEmpty()) }
@@ -87,6 +98,6 @@ object ServerExpressionCompletion {
 
   private fun takesFullText(server: LanguageServerItem): Boolean = server.serverWrapper.syncOptions.change.let { it != null && it != TextDocumentSyncKind.None }
 
-  private fun change(uri: String, text: String) =
-    DidChangeTextDocumentParams(VersionedTextDocumentIdentifier(uri, VERSION), listOf(TextDocumentContentChangeEvent(text)))
+  private fun change(uri: String, version: Int, text: String) =
+    DidChangeTextDocumentParams(VersionedTextDocumentIdentifier(uri, version), listOf(TextDocumentContentChangeEvent(text)))
 }

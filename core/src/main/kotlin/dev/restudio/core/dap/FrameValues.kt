@@ -12,6 +12,9 @@ import java.util.concurrent.CompletableFuture
 /** Reads the names that the debugger itself knows at a frame. They are there also when no language server helps. */
 object FrameValues {
   private val RECEIVER = Regex("""([$\p{L}_][$\p{L}\p{N}_]*(?:(?:\.|->)[\p{L}_][\p{L}\p{N}_]*)*)(?:\.|->)$""")
+
+  /** netcoredbg shows an indexer as the property `Item`, with this error as its value. */
+  private const val INDEXER = "System.Reflection.TargetParameterCountException"
   private val NAME = Regex("""[$\p{L}_][$\p{L}\p{N}_]*""")
 
   /**
@@ -33,7 +36,7 @@ object FrameValues {
       beforeWord.endsWith(":") -> CompletableFuture.completedFuture(emptyList())
       else -> variables(server, frame)
     }
-    return values.thenApply { all -> all.filter { it.name != null && NAME.matches(it.name) }.distinctBy { it.name } }
+    return values.thenApply { all -> all.filter { it.name != null && NAME.matches(it.name) && it.type != INDEXER }.distinctBy { it.name } }
   }
 
   private fun variables(server: IDebugProtocolServer, frame: DAPStackFrame): CompletableFuture<List<Variable>> =

@@ -142,7 +142,7 @@ private interface RemoteDataContext
 
 class EvaluateSample(
   val program: DebugSample,
-  /** A typed text, and names that the list must have. */
+  /** A typed text, and names that the visible rows of the list must have. */
   val completions: List<Pair<String, List<String>>>,
   /** An expression and a part of its result. */
   val results: List<Pair<String, String>>,
@@ -253,10 +253,12 @@ public static class Program
       variable = "",
     ),
     completions = listOf(
-      "own" to listOf("memberCode"),
-      "memberCode." to listOf("Length", "Substring"),
+      "mem" to listOf("memberCode"),
+      "memberCode." to listOf("Length"),
+      "memberCode.Sub" to listOf("Substring"),
       "MemberRules." to listOf("IsMember"),
-      "prices." to listOf("Count", "Where"),
+      "prices." to listOf("Count"),
+      "prices.Whe" to listOf("Where"),
     ),
     results = listOf(
       "memberCode" to "4020117",
@@ -339,7 +341,7 @@ console.log(owner, prices.length)
       variable = "",
       startFile = "package.json",
     ),
-    completions = listOf("pri" to listOf("prices"), "owner." to listOf("length", "toUpperCase")),
+    completions = listOf("pri" to listOf("prices"), "owner." to listOf("length"), "owner.toU" to listOf("toUpperCase")),
     results = listOf("prices.filter(p => p > 4).length" to "2", "owner.toUpperCase()" to "ALICE"),
     view = "payload" to "\"city\": \"Bursa\"",
   )
