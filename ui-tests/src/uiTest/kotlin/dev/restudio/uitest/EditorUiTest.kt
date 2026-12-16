@@ -137,6 +137,11 @@ public static class Program
       open(sample.file).linkClickAt(middle(sample.use))
       waitFor("The editor is at ${sample.declaration}", 30.seconds, getter = { currentPlace() }, checker = { it == sample.declaration })
     }
+    for (link in sample.paths) check("link click on the path '${link.text.context}' opens ${link.target}") {
+      val source = open(link.file)
+      source.linkClickAt(source.offsetOf(link.text.context, link.text.word) + link.text.word.length / 2)
+      waitFor("The editor has ${link.target}", 30.seconds, getter = { currentPlace()?.file }, checker = { it == link.target })
+    }
     check("link click on a declaration shows the usages") {
       val current = open(sample.file)
       current.linkClickAt(middle(sample.declared))

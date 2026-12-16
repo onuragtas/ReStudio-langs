@@ -47,6 +47,8 @@
     <fileBreadcrumbsCollector order="first" implementation="dev.restudio.php.ide.PhpBreadcrumbsCollector"/>
     <!-- PHP CS Fixer or Pint comes before the language server formatting, but only when the project has one. -->
     <formattingService order="first" implementation="dev.restudio.php.ide.PhpFormattingService"/>
+    <!-- A Cmd+click on the path of an include. It knows __DIR__ and the constants, so it comes before the one of all languages. -->
+    <psi.implicitReferenceProvider order="first" implementation="dev.restudio.php.navigation.PhpPathReferenceProvider"/>
     <!-- The includes of the PHP files. An included file gets the variables of its includer. -->
     <fileBasedIndex implementation="dev.restudio.php.include.PhpIncludeIndex"/>
     <notificationGroup id="ReStudio PHP" displayType="BALLOON" key="notification.group.name"/>

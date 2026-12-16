@@ -61,6 +61,45 @@ class PhpIncludePaths(private val constant: (name: String) -> PhpSourceFile? = {
       PhpPathPattern(normalize(pattern.removePrefix("./")))
     }.distinct()
 
+  /**
+   * Returns the text literal at [offset] and the possible paths of its expression: the path of an include, or the parts that a
+   * `.` joins around the literal.
+   */
+  fun at(file: PhpSourceFile, offset: Int): Pair<PhpToken, List<PhpPathPattern>>? {
+    val script = file.script
+    val tokens = script.tokens
+    val index = tokens.indexOfFirst { it.kind == PhpTokenKind.STRING && offset > it.start && offset < it.end }
+    val literal = tokens.getOrNull(index)?.takeIf { !it.text.startsWith("<<<") && it.text.length > 2 } ?: return null
+    for (scope in script.scopes) scope.includes.firstOrNull { index in it.from until it.to }?.let { return literal to of(file, scope, it) }
+    val (from, to) = concatenation(script, index)
+    // The expression has the scope that uses one of its variables.
+    val range = tokens[from].start until tokens[to - 1].end
+    val scope = script.scopes.firstOrNull { scope -> scope.uses.any { it.second in range } } ?: script.top
+    val paths = path(file, scope, from, to, tokens[from].start, 0).map { PhpPathPattern(normalize(it.removePrefix("./"))) }.distinct()
+    return (literal to paths).takeIf { paths.any { it.text.contains('/') || it.text.contains('.') } }
+  }
+
+  /** The tokens of `a . b . c` around the token [index], the end exclusive. */
+  private fun concatenation(script: PhpScript, index: Int): Pair<Int, Int> {
+    val tokens = script.tokens
+    var from = index
+    while (from >= 2 && tokens[from - 1].isOperator(".")) {
+      var start = from - 2
+      if (tokens[start].isOperator(")")) {
+        start = (start downTo 0).firstOrNull { tokens[it].isOperator("(") && script.closing(it) == from - 2 } ?: break
+        if (start > 0 && tokens[start - 1].kind == PhpTokenKind.NAME) start--
+      }
+      from = start
+    }
+    var to = index + 1
+    while (to < tokens.size - 1 && tokens[to].isOperator(".")) {
+      to++
+      if (tokens.getOrNull(to + 1)?.isOperator("(") == true) to++
+      to = (if (tokens[to].isOperator("(")) script.closing(to) else to) + 1
+    }
+    return from to minOf(to, tokens.size)
+  }
+
   /** The possible texts of the expression from the token [from] to the token [to] (exclusive). */
   private fun path(file: PhpSourceFile, scope: PhpScope, from: Int, to: Int, offset: Int, depth: Int): List<String> {
     if (depth > MAX_DEPTH || from >= to) return listOf(ANY)

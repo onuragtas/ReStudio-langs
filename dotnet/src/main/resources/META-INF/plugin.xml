@@ -56,6 +56,8 @@
     <notificationGroup id="ReStudio .NET" displayType="BALLOON"/>
     <pluginAdvertiserSuppressor implementation="dev.restudio.dotnet.ide.DotnetAdvertiserSuppressor"/>
     <!-- The breadcrumbs and the sticky lines come from the blocks, also the closures and the statements. -->
+    <!-- Roslyn goes from each text literal to the class String. A path to a file comes before that. -->
+    <gotoDeclarationHandler order="first, before LSPGotoDeclarationHandler" implementation="dev.restudio.dotnet.ide.CSharpFilePathHandler"/>
     <fileBreadcrumbsCollector order="first" implementation="dev.restudio.dotnet.ide.CSharpBreadcrumbsCollector"/>
     <consoleFilterProvider implementation="dev.restudio.dotnet.run.DotnetBuildErrorFilterProvider"/>
     <postStartupActivity implementation="dev.restudio.dotnet.project.DotnetModuleSyncActivity"/>

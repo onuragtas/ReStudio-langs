@@ -28,7 +28,11 @@ class EditorSample(
   val documentation: String,
   /** A line with a wrong indent, and the same line after "Reformat Code". */
   val unformatted: Edit?,
+  /** The files with a path in a text, the text to click, and the name of the file that opens. */
+  val paths: List<PathLink>,
 )
+
+class PathLink(val file: String, val text: Word, val target: String)
 
 /** Writes [code] after the line that contains [after]. [expected] is the result. */
 class Edit(val after: String, val code: String, val expected: String)
@@ -39,6 +43,22 @@ object EditorSamples {
   val go = EditorSample(
     name = "go",
     files = mapOf(
+      "cities.go" to """
+package main
+
+import (
+	"os"
+	"path/filepath"
+)
+
+func cities() ([]byte, error) {
+	if text, err := os.ReadFile("data/cities.json"); err == nil {
+		return text, nil
+	}
+	return os.ReadFile(filepath.Join("data", "cities.json"))
+}
+""",
+      "data/cities.json" to """["Ankara"]""",
       "go.mod" to "module example.com/shop\n\ngo 1.25",
       "catalog.go" to """
 package main
@@ -98,12 +118,25 @@ func main() {
     problem = Edit("catalog := Catalog", "\tcatalog.Missing()", "Missing"),
     documentation = "Version returns the version of the catalog",
     unformatted = Edit("catalog := Catalog", "fmt.Println(  1  )", "\tfmt.Println(1)"),
+    paths = listOf(
+      PathLink("cities.go", Word("ReadFile(\"data/cities.json", "cities"), "cities.json"),
+      PathLink("cities.go", Word("Join(\"data\", \"cities.json", "cities"), "cities.json"),
+    ),
   )
 
   /** index.php makes `$app` and includes routes.php. The file of the checks uses a variable of the file that includes it. */
   val php = EditorSample(
     name = "php",
     files = mapOf(
+      "config.catalog.php" to "<?php\n\nreturn ['version' => '1'];",
+      "bootstrap.php" to """
+<?php
+
+define('ROOT', __DIR__);
+include __DIR__ . '/config.catalog.php';
+echo file_get_contents(ROOT . '/data/cities.json');
+""",
+      "data/cities.json" to """["Ankara"]""",
       "composer.json" to """{"name": "example/shop", "autoload": {"psr-4": {"Shop\\": "src/"}}}""",
       "src/Catalog.php" to """
 <?php
@@ -170,11 +203,22 @@ echo sumAll(2);
     problem = Edit("echo \$app->version()", "echo \$missing;", "missing"),
     documentation = "Returns the version of the catalog",
     unformatted = null,
+    paths = listOf(
+      PathLink("bootstrap.php", Word("/config.catalog.php", "catalog"), "config.catalog.php"),
+      PathLink("bootstrap.php", Word("/data/cities.json", "cities"), "cities.json"),
+    ),
   )
 
   val typescript = EditorSample(
     name = "typescript",
     files = mapOf(
+      "src/cities.js" to """
+import { readFileSync } from 'node:fs'
+
+export const local = readFileSync('data/cities.json', 'utf8')
+export const other = readFileSync(`${'$'}{import.meta.dirname}/../data/cities.json`, 'utf8')
+""",
+      "data/cities.json" to """["Ankara"]""",
       "package.json" to """{"name": "shop", "private": true, "type": "module"}""",
       // Reformat Code uses the code style and not the indent of the file, as in each IDE of the platform.
       ".editorconfig" to "root = true\n\n[*]\nindent_style = space\nindent_size = 2",
@@ -226,11 +270,25 @@ console.log(sumAll(2))
     problem = Edit("const catalog = new", "catalog.missing()", "missing"),
     documentation = "Returns the version of the catalog",
     unformatted = Edit("let total = start", "      console.log(  1  )", "  console.log(1)"),
+    paths = listOf(
+      PathLink("src/cities.js", Word("'data/cities.json'", "cities"), "cities.json"),
+      PathLink("src/cities.js", Word("/../data/cities.json", "cities"), "cities.json"),
+    ),
   )
 
   val csharp = EditorSample(
     name = "csharp",
     files = mapOf(
+      "Cities.cs" to """
+namespace Shop;
+
+public static class Cities
+{
+    public static string Read() => File.ReadAllText("data/cities.json");
+    public static string Join() => File.ReadAllText(Path.Combine("data", "cities.json"));
+}
+""",
+      "data/cities.json" to """["Ankara"]""",
       "Shop.csproj" to """
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
@@ -297,5 +355,9 @@ ${body { "        total += $it;" }}
     problem = Edit("var catalog = new", "        catalog.Missing();", "Missing"),
     documentation = "Returns the version of the catalog",
     unformatted = Edit("var catalog = new", "   Console.WriteLine(  1  );", "        Console.WriteLine(1);"),
+    paths = listOf(
+      PathLink("Cities.cs", Word("(\"data/cities.json", "cities"), "cities.json"),
+      PathLink("Cities.cs", Word("\"data\", \"cities.json", "cities"), "cities.json"),
+    ),
   )
 }
