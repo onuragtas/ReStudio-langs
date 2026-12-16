@@ -1,0 +1,36 @@
+diff --git a/src/debugger/evalstackmachine.cpp b/src/debugger/evalstackmachine.cpp
+index 06b02ed..37a8254 100644
+--- a/src/debugger/evalstackmachine.cpp
++++ b/src/debugger/evalstackmachine.cpp
+@@ -2078,14 +2078,30 @@ HRESULT EvalStackMachine::SetValueByExpression(ICorDebugThread *pThread, FrameLe
+                                                const std::string &expression, std::string &output)
+ {
+     HRESULT Status;
++    // ReStudio: `ref <expression>` assigns the reference without a look at the types. The caller checked them.
++    // The usual way has no assignment for an array, for a value in an object, and for an `object` with null.
++    static const std::string refPrefix("ref ");
++    const bool isRef = expression.compare(0, refPrefix.size(), refPrefix) == 0;
+     std::list<EvalStackEntry> evalStack;
+-    IfFailRet(Run(pThread, frameLevel, evalFlags, expression, evalStack, output));
++    IfFailRet(Run(pThread, frameLevel, evalFlags, isRef ? expression.substr(refPrefix.size()) : expression, evalStack, output));
+ 
+     assert(evalStack.size() == 1);
+ 
+     ToRelease<ICorDebugValue> iCorValue;
+     IfFailRet(GetFrontStackEntryValue(&iCorValue, nullptr, evalStack, m_evalData, output));
+ 
++    if (isRef)
++    {
++        ToRelease<ICorDebugReferenceValue> pRefNew;
++        IfFailRet(iCorValue->QueryInterface(IID_ICorDebugReferenceValue, (LPVOID *) &pRefNew));
++        ToRelease<ICorDebugReferenceValue> pRefOld;
++        IfFailRet(pValue->QueryInterface(IID_ICorDebugReferenceValue, (LPVOID *) &pRefOld));
++
++        CORDB_ADDRESS addr;
++        IfFailRet(pRefNew->GetValue(&addr));
++        return pRefOld->SetValue(addr);
++    }
++
+     return ImplicitCast(iCorValue, pValue, evalStack.front().literal, m_evalData);
+ }
+ 

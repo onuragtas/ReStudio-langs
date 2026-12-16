@@ -77,6 +77,9 @@ class EvaluateUiTest {
       clickEvaluate()
       waitFor("The result has $expected", 40.seconds, interval = 500.milliseconds, getter = { evaluateResult() }, checker = { expected.compact() in it.compact() })
     }
+    check("the variables of the frame have the new value ${sample.changed}") {
+      waitFor("The variables have ${sample.changed}", 30.seconds, interval = 500.milliseconds, getter = { firstVariables() }, checker = { sample.changed.compact() in it.compact() })
+    }
     sample.view?.let { (expression, expected) ->
       check("the link View of '$expression' opens $expected") {
         field.escape()
@@ -146,6 +149,8 @@ class EvaluateSample(
   val completions: List<Pair<String, List<String>>>,
   /** An expression and a part of its result. */
   val results: List<Pair<String, String>>,
+  /** A variable and its value after [results]. */
+  val changed: String,
   /** A variable whose value has the link "View", and a part of the text that the link opens. */
   val view: Pair<String, String>? = null,
 )
@@ -183,7 +188,11 @@ func main() {
 	basket := &rules.Basket{Owner: "alice", Count: 2}
 	fmt.Println(basket.Label(), basket.HasItems(), rules.IsMember(basket.Owner))
 	payload := []byte("{\"city\": \"Bursa\"}")
-	fmt.Println(basket.Count, len(payload))
+	count := 1
+	name := "alice"
+	var limit any = 40
+	double := func(n int) int { return n * 2 }
+	fmt.Println(basket.Count, len(payload), count, name, limit, double(4))
 }
 """,
       ),
@@ -202,7 +211,20 @@ func main() {
       "rules.IsMember(basket.Owner)" to "true",
       "basket.Label()" to "basket of alice",
       "basket.Wrong" to "has no member Wrong",
+      "count = 5" to "5",
+      "count += 70" to "75",
+      "count++" to "76",
+      "name = basket.Owner + \"-new\"" to "alice-new",
+      "name + \"-again\"" to "alice-new-again",
+      "basket.Owner = name" to "alice-new",
+      "basket.Label()" to "basket of alice-new",
+      "limit.(int) + 2" to "42",
+      "double(60)" to "120",
+      "rules.IsMember(\"a\" + \"b\") == false && rules.IsMember(name + \"b\")" to "true",
+      "panic(\"stop\")" to "cannot start a panic",
+      "func() int { return 1 }()" to "cannot run a new function",
     ),
+    changed = "count = 76",
     view = "payload" to "\"city\": \"Bursa\"",
   )
 
@@ -242,7 +264,13 @@ public static class Program
         var prices = new List<int> { 10, 2, 5 };
         Console.WriteLine(MemberRules.IsMember(memberCode));
         var payload = System.Text.Encoding.UTF8.GetBytes("{\"city\": \"Bursa\"}");
-        Console.WriteLine(prices.Count + payload.Length);
+        var count = 1;
+        object limit = 40;
+        object ratio = 1.25;
+        string[] names = { "a", "b" };
+        int Double(int n) => n * 2;
+        Console.WriteLine(prices.Count + payload.Length + count + Double(4));
+        Console.WriteLine($"{limit} {ratio} {names.Length}");
     }
 }
 """,
@@ -267,7 +295,24 @@ public static class Program
       "long.TryParse(memberCode, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0" to "true",
       "prices.Where(p => p > 4).Sum()" to "15",
       "wrongName" to "wrongName",
+      "count = 5" to "5",
+      "count += 70" to "75",
+      "count++; count" to "76",
+      "memberCode = memberCode + \"-new\"" to "4020117-new",
+      "memberCode.Length * 3" to "33",
+      "prices = new List<int> { 400, 44 }; prices.Sum()" to "444",
+      "throw new InvalidOperationException(\"stop\")" to "InvalidOperationException",
+      "int Triple(int n) => n * 3; Triple(count)" to "228",
+      "Double(60)" to "120",
+      "(int)limit + 2" to "42",
+      "(double)ratio * 2" to "2.5",
+      "limit.Equals(40)" to "true",
+      "limit = 7; (int)limit + 2" to "9",
+      "limit = \"text\"" to "text",
+      "names = new[] { \"one\" }; names.Length + 10" to "11",
+      "names[0] + names.Length" to "one1",
     ),
+    changed = "count = 76",
     view = "payload" to "\"city\": \"Bursa\"",
   )
 
@@ -296,6 +341,7 @@ require __DIR__ . "/Basket.php";
 
 ${'$'}basket = new Basket("alice", 2);
 ${'$'}payload = "{\"city\":\n\"Bursa\"}";
+${'$'}count = 1;
 echo ${'$'}basket->count, "\n";
 """,
       ),
@@ -309,7 +355,19 @@ echo ${'$'}basket->count, "\n";
       "\$bas" to listOf("basket"),
       "\$basket->" to listOf("owner", "count", "hasItems"),
     ),
-    results = listOf("\$basket->hasItems()" to "true", "\$basket->count + 1" to "3"),
+    results = listOf(
+      "\$basket->hasItems()" to "true",
+      "\$basket->count + 1" to "3",
+      "\$count = 5" to "5",
+      "\$count += 70; \$count + 100" to "175",
+      "function triple(\$n) { return \$n * 3; } triple(\$count)" to "225",
+      // A second declaration of one name would end the PHP process.
+      "function triple(\$n) { return \$n * 3; } triple(\$count + 1)" to "228",
+      "\$half = fn(\$n) => \$n / 2; \$half(84)" to "42",
+      "throw new RuntimeException('stop now')" to "stop now",
+      "foreach ([1, 2] as \$n) { \$count += \$n; } \$count" to "78",
+    ),
+    changed = "\$count = 78",
     view = "\$payload" to "\"city\": \"Bursa\"",
   )
 
@@ -332,7 +390,8 @@ echo ${'$'}basket->count, "\n";
 const prices: number[] = [10, 2, 5]
 const owner = 'alice'
 const payload = '{"city": "Bursa"}'
-console.log(owner, prices.length)
+let count = 1
+console.log(owner, prices.length, count)
 """,
       ),
       file = "src/main.ts",
@@ -342,7 +401,18 @@ console.log(owner, prices.length)
       startFile = "package.json",
     ),
     completions = listOf("pri" to listOf("prices"), "owner." to listOf("length"), "owner.toU" to listOf("toUpperCase")),
-    results = listOf("prices.filter(p => p > 4).length" to "2", "owner.toUpperCase()" to "ALICE"),
+    results = listOf(
+      "prices.filter(p => p > 4).length" to "2",
+      "owner.toUpperCase()" to "ALICE",
+      "count = 5" to "5",
+      "count += 70" to "75",
+      "function triple(n) { return n * 3 } triple(count)" to "225",
+      "function triple(n: number): number { return n * 3 } count = 76; triple(count)" to "228",
+      "const half: number = count / 2; half as number" to "38",
+      "new Number(40) + 2" to "42",
+      "throw new Error('stop now')" to "stop now",
+    ),
+    changed = "count = 76",
     view = "payload" to "\"city\": \"Bursa\"",
   )
 }

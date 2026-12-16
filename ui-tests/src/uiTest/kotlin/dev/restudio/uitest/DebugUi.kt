@@ -154,5 +154,14 @@ fun Driver.variables(): String =
     tree.getAllTexts().joinToString(" ") { it.text }
   }
 
+/** Like [variables], but it opens only the first group. The prototypes of an object of JavaScript have no end. */
+fun Driver.firstVariables(): String =
+  ui.xx("//div[@class='XDebuggerTree']", JTreeUiComponent::class.java).list().joinToString(" ") { tree ->
+    runCatching { tree.getAllTexts().firstOrNull { it.text in FIRST_GROUPS }?.let { tree.expandPath(it.text, fullMatch = true) } }
+    tree.getAllTexts().joinToString(" ") { it.text }
+  }
+
+private val FIRST_GROUPS = setOf("Locals", "Module")
+
 /** The file name of the icon. It is empty for an icon without a file. */
 private fun GutterUiComponent.GutterIcon.fileName(): String = runCatching { getIconPath() }.getOrDefault("").substringAfterLast('/').lowercase()

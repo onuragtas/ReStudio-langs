@@ -18,7 +18,7 @@ class DotnetToolsTest : BasePlatformTestCase() {
     assertEquals(setOf(Platform.MAC_ARM64, Platform.LINUX_ARM64, Platform.LINUX_X64), downloads.keys)
     assertEquals(InstallRecipe.Archive.ZIP, downloads.getValue(Platform.MAC_ARM64).archive)
     assertEquals(InstallRecipe.Archive.TAR, downloads.getValue(Platform.LINUX_X64).archive)
-    assertTrue(downloads.getValue(Platform.LINUX_X64).url.endsWith("/netcoredbg-linux-amd64.tar.gz"))
+    assertTrue(downloads.getValue(Platform.LINUX_X64).url.endsWith("-linux-amd64.tar.gz"))
     downloads.values.forEach { assertEquals("netcoredbg/netcoredbg", it.executable) }
   }
 

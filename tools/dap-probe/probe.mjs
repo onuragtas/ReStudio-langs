@@ -45,7 +45,7 @@ function csharpEvaluator({ command, output }) {
       for (const needed of answer.needs ?? []) {
         const r = await ask(needed);
         if (!r.success) return { error: r.message };
-        request.values[needed] = { type: r.body.type, isNull: r.body.result === 'null', text: r.body.result };
+        request.values[needed] = { type: r.body.type, isNull: r.body.result === 'null' };
       }
     } while (answer.needs);
     return { ...answer, library: join(output, `${name}.dll`) };
@@ -150,6 +150,7 @@ async function configure(s, launch) {
   }
   const bp = await s.request('setBreakpoints', { source: { path: bpFile }, breakpoints: [{ line: bpLine }], lines: [bpLine] });
   s.breakpoints = bp.body?.breakpoints ?? [];
+  if (c.exceptionFilters) await s.request('setExceptionBreakpoints', { filters: c.exceptionFilters });
   if (init.body?.supportsConfigurationDoneRequest !== false) await s.request('configurationDone', {});
   s.launchResponse = launchP.then(l => ({ success: l.success, message: l.message }));
   return init.body ?? {};
@@ -236,7 +237,7 @@ try {
     return { scopes: scopes.map(x => x.name), found: found ?? null, sample: names.slice(0, 6) };
   });
   await step('evaluate', async () => {
-    const r = await s.request('evaluate', { expression: c.expectVariable, frameId: top.frame.id, context: 'watch' });
+    const r = await s.request('evaluate', { expression: c.expectVariable, frameId: top.frame.id, context: c.context ?? 'watch' });
     return r.success ? { result: String(r.body.result).slice(0, 40) } : { error: r.message };
   });
   // evaluations: more expressions to evaluate in the top frame, with the result or the error of each.
@@ -244,13 +245,38 @@ try {
     const items = [];
     const compile = c.evaluator && csharpEvaluator(c.evaluator);
     for (const expression of c.evaluations) {
-      const ask = text => s.request('evaluate', { expression: text, frameId: top.frame.id, context: 'watch' });
+      // { variables: true } shows the first scope of the frame.
+      if (expression.variables) {
+        const scopes = (await s.request('scopes', { frameId: top.frame.id })).body.scopes;
+        const r = await s.request('variables', { variablesReference: scopes[0].variablesReference });
+        items.push({ expression: scopes[0].name, result: r.body.variables.map(v => `${v.name}=${v.value}`).join(' ') });
+        continue;
+      }
+      // { expression, value } changes the expression. { name, value } changes a variable of the frame.
+      if (expression.value !== undefined) {
+        const scopes = expression.name && (await s.request('scopes', { frameId: top.frame.id })).body.scopes;
+        const r = expression.name
+          ? await s.request('setVariable', { variablesReference: scopes[0].variablesReference, name: expression.name, value: expression.value })
+          : await s.request('setExpression', { frameId: top.frame.id, ...expression });
+        items.push({ expression: `${expression.name ?? expression.expression} := ${expression.value}`, ...(r.success ? { result: r.body.value } : { error: r.message }) });
+        continue;
+      }
+      const ask = text => s.request('evaluate', { expression: text, frameId: top.frame.id, context: c.context ?? 'watch' });
       let r;
       if (compile) {
         const answer = await compile(expression, top.info.line, ask);
         if (answer.error) { items.push({ expression, refused: answer.error }); continue; }
         r = await ask(`System.Reflection.Assembly.LoadFrom("${answer.library}")`);
+        const assign = async list => {
+          for (const { target, value, has: flag } of list) {
+            const has = !flag || (await ask(flag)).body?.result === 'true';
+            const set = await s.request('setExpression', { frameId: top.frame.id, expression: target, value: has ? value : 'null' });
+            if (!set.success) items.push({ expression: `  ${target} := ${value}`, error: set.message });
+          }
+        };
+        if (r.success) await assign(answer.before);
         if (r.success) r = await ask(answer.call);
+        if (answer.ready && (await ask(answer.ready)).body?.result === 'true') await assign(answer.after);
       } else r = await ask(expression);
       const children = r.success && r.body.variablesReference ? await s.request('variables', { variablesReference: r.body.variablesReference, start: 1, count: 2 }) : null;
       const clipboard = c.clipboard && await s.request('evaluate', { expression, frameId: top.frame.id, context: 'clipboard' });

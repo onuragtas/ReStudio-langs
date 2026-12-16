@@ -26,7 +26,7 @@
   "netcoredbg": {
     "root": "dotnet",
     "command": [
-      "${home}/.restudio-dev/tools/netcoredbg/3.2.0-1092/netcoredbg/netcoredbg",
+      "${home}/.restudio-dev/tools/netcoredbg/3.2.0-1092-restudio.1/netcoredbg/netcoredbg",
       "--interpreter=vscode",
       "--log=${home}/.restudio-dev/logs/netcoredbg.log"
     ],
@@ -57,7 +57,7 @@
   "netcoredbg-async": {
     "root": "dotnet",
     "command": [
-      "${home}/.restudio-dev/tools/netcoredbg/3.2.0-1092/netcoredbg/netcoredbg",
+      "${home}/.restudio-dev/tools/netcoredbg/3.2.0-1092-restudio.1/netcoredbg/netcoredbg",
       "--interpreter=vscode",
       "--log=${home}/.restudio-dev/logs/netcoredbg-async.log"
     ],
@@ -214,7 +214,7 @@
   "netcoredbg-attach-test": {
     "root": "dotnet",
     "command": [
-      "${home}/.restudio-dev/tools/netcoredbg/3.2.0-1092/netcoredbg/netcoredbg",
+      "${home}/.restudio-dev/tools/netcoredbg/3.2.0-1092-restudio.1/netcoredbg/netcoredbg",
       "--interpreter=vscode",
       "--log=${home}/.restudio-dev/logs/netcoredbg-attach.log"
     ],

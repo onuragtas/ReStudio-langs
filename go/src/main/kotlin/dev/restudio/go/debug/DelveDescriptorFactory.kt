@@ -5,7 +5,7 @@ import dev.restudio.core.dap.FileDebugAdapterFactory
 
 /** Registers Delve as the LSP4IJ debug adapter for Go files. The Go launches set [SERVER_ID]. */
 class DelveDescriptorFactory : FileDebugAdapterFactory(setOf("go")) {
-  override fun createEvaluation(): ExpressionEvaluation = DelveCalls
+  override fun createEvaluation(): ExpressionEvaluation = DelveEvaluation
 
   companion object {
     /** The `id` of the `debugAdapterServer` entry in `plugin.xml`. */

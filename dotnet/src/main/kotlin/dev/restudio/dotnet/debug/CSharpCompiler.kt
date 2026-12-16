@@ -34,10 +34,22 @@ import kotlin.io.path.writeText
  */
 @Service(Service.Level.APP)
 class CSharpCompiler : Disposable {
-  data class Value(val type: String, val isNull: Boolean, val text: String)
+  data class Value(val type: String, val isNull: Boolean)
 
   /** One of these is there: [needs], or [call] with [library], or [error]. */
-  class Answer(val needs: List<String>? = null, val call: String? = null, val error: String? = null, val library: String? = null)
+  class Answer(
+    val needs: List<String>? = null,
+    val call: String? = null,
+    val error: String? = null,
+    val library: String? = null,
+    /** The debugger makes the assignments of [before] first. It makes those of [after] when [ready] is true after the call. */
+    val before: List<Assignment>? = null,
+    val ready: String? = null,
+    val after: List<Assignment>? = null,
+  )
+
+  /** Gives [target] the value of the expression [value]. When the expression [has] is false, the value is `null`. */
+  class Assignment(val target: String, val value: String, val has: String? = null)
 
   @Suppress("unused")
   private class Request(
@@ -62,7 +74,9 @@ class CSharpCompiler : Disposable {
     try {
       running.outputStream.apply { write((request + "\n").toByteArray()); flush() }
       val answer = running.inputReader().readLine() ?: throw IOException("The compiler stopped")
-      gson.fromJson(answer, Answer::class.java).let { Answer(it.needs, it.call, it.error, output.resolve("$name.dll").toString()) }
+      gson.fromJson(answer, Answer::class.java).let {
+        Answer(it.needs, it.call, it.error, output.resolve("$name.dll").toString(), it.before, it.ready, it.after)
+      }
     }
     finally {
       timeout.cancel(false)

@@ -45,7 +45,7 @@ abstract class FileDebugAdapterFactory(private val extensions: Set<String>) : De
         debugMode: DebugMode,
         serverTrace: ServerTrace,
         parentClient: DAPClient?,
-      ): DAPClient = ExpressionClient(debugProcess, dapParameters, isDebug, debugMode, serverTrace, parentClient, createEvaluation(), escapesText)
+      ): DAPClient = ExpressionClient(debugProcess, dapParameters, isDebug, debugMode, serverTrace, parentClient, createEvaluation(), escapesText, copiesVariables)
     }
 
   /** Makes the help for the expressions that the adapter cannot evaluate. Most adapters need none. */
@@ -53,6 +53,9 @@ abstract class FileDebugAdapterFactory(private val extensions: Set<String>) : De
 
   /** See [ExpressionClient.escapesText]. */
   protected open val escapesText: Boolean get() = true
+
+  /** See [FreshVariables]. */
+  protected open val copiesVariables: Boolean get() = false
 
   private fun accepts(file: VirtualFile) = file.extension in extensions
 }

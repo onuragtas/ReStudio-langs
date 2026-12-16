@@ -1,0 +1,31 @@
+# Builds the .NET debugger of ReStudio when its patches change. See tools/netcoredbg/build.sh.
+# The archives are the artifacts of the run. A person publishes them as the release netcoredbg-<version>.
+name: netcoredbg
+
+on:
+  push:
+    paths:
+      - 'tools/netcoredbg/**'
+      - '.github/workflows/netcoredbg.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        # The oldest Linux runners, so that the program also starts on an older Linux.
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install the build tools
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install ninja; else sudo apt-get update -q && sudo apt-get install -qy clang cmake ninja-build libunwind-dev; fi
+      - name: Build
+        run: tools/netcoredbg/build.sh dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: netcoredbg-${{ matrix.os }}
+          path: dist/*
