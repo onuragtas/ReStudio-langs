@@ -10,7 +10,7 @@ import dev.restudio.core.lsp.ManagedServers
 import dev.restudio.php.PhpBundle
 import dev.restudio.php.lsp.PhpServerFactory
 
-/** Settings > Languages & Frameworks > PHP > Docker: the container that runs Phpactor for this project. */
+/** Settings > ReStudio > PHP > Docker: the container that runs Phpactor for this project. */
 class PhpDockerConfigurable(private val project: Project) : BoundConfigurable(PhpBundle.message("docker.settings.display.name")) {
   private val settings = PhpDockerSettings.getInstance(project)
 

@@ -18,7 +18,7 @@ import dev.restudio.php.analysis.PhpStan
 import dev.restudio.php.analysis.PhpStanCommand
 import dev.restudio.php.lsp.PhpServerFactory
 
-/** Settings > Languages & Frameworks > PHP: the language server, the Intelephense licence, PHPStan and the ignored diagnostics. */
+/** Settings > ReStudio > PHP: the language server, the Intelephense licence, PHPStan and the ignored diagnostics. */
 class PhpConfigurable : BoundConfigurable(PhpBundle.message("settings.display.name")) {
   private val settings = PhpSettings.getInstance()
   private val licenceField = JBPasswordField()

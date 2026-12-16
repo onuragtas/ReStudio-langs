@@ -37,7 +37,8 @@ jobs:
           - { name: data, tasks: ':data:uiTest -Prestudio.data.docker=true' }
           - { name: gitflow, tasks: ':gitflow:uiTest' }
           - { name: editor, tasks: ":ui-tests:uiTest --tests '*EditorUiTest*'", languages: true }
-          - { name: debug, tasks: ":ui-tests:uiTest --tests '*DebugUiTest*'", languages: true }
+          - { name: debug, tasks: ":ui-tests:uiTest --tests '*DebugUiTest*' --tests '*PhpListenUiTest*'", languages: true }
+          - { name: evaluate, tasks: ":ui-tests:uiTest --tests '*EvaluateUiTest*'", languages: true }
           - { name: dotnet, tasks: ":ui-tests:uiTest --tests '*DotnetUiTest*'", languages: true }
           - { name: spring, tasks: ":ui-tests:uiTest --tests '*SpringUiTest*'", languages: true }
           - { name: tools, tasks: ":ui-tests:uiTest --tests '*ToolsUiTest*'", languages: true }

@@ -4,22 +4,25 @@ import dev.restudio.core.dap.DapLaunch
 import dev.restudio.core.dap.jsonObject
 import dev.restudio.core.sdk.SdkTools
 import dev.restudio.core.sdk.Tool
+import dev.restudio.php.debug.PathMapping
 import dev.restudio.php.debug.PhpDebugDescriptorFactory
+import dev.restudio.php.debug.PhpDebugSessions
 import dev.restudio.php.sdk.PhpSdk
 import dev.restudio.php.sdk.PhpTools
 
 /**
  * Builds the vscode-php-debug launches.
  *
- * php-debug listens for Xdebug on [XDEBUG_PORT] and starts PHP. It does not turn Xdebug on by itself, so the launch
+ * php-debug listens for Xdebug and starts PHP. The port is a free one, because the IDE itself can
+ * listen on the ports of the settings ([dev.restudio.php.debug.XdebugListener]). It does not turn Xdebug on by itself, so the launch
  * gives the Xdebug settings as PHP arguments (recorded with the DAP probe, case php-debug).
  * The adapter speaks DAP on its standard streams, so the launch has no ready pattern.
  */
 object PhpLaunches {
-  const val XDEBUG_PORT: Int = 9003
-
   /** The tools that a launch needs. */
   val TOOLS: Array<Tool> = arrayOf(PhpTools.PHP_DEBUG, SdkTools.NODE, SdkTools.PHP)
+
+  val LISTEN_TOOLS: Array<Tool> = arrayOf(PhpTools.PHP_DEBUG, SdkTools.NODE)
 
   /**
    * Debugs `php [phpArgs] [program] [args]` in [workingDirectory]. [file] is the source file of the configuration.
@@ -31,6 +34,7 @@ object PhpLaunches {
     val adapter = PhpSdk.phpDebugAdapter() ?: return null
     val node = PhpSdk.node() ?: return null
     val php = PhpSdk.php() ?: return null
+    val port = PhpDebugSessions.freePort()
     return DapLaunch(
       adapterName = ADAPTER_NAME,
       command = "$node $adapter",
@@ -45,9 +49,10 @@ object PhpLaunches {
           program?.let { "program" to it },
           "args" to args,
           "cwd" to workingDirectory,
-          "port" to XDEBUG_PORT,
+          "hostname" to LOOPBACK,
+          "port" to port,
           "runtimeExecutable" to php.toString(),
-          "runtimeArgs" to listOf("-dxdebug.mode=debug", "-dxdebug.start_with_request=yes", "-dxdebug.client_port=$XDEBUG_PORT") + phpArgs,
+          "runtimeArgs" to listOf("-dxdebug.mode=debug", "-dxdebug.start_with_request=yes", "-dxdebug.client_host=$LOOPBACK", "-dxdebug.client_port=$port") + phpArgs,
           "externalConsole" to false,
         ).toTypedArray()
       ),
@@ -56,5 +61,29 @@ object PhpLaunches {
     )
   }
 
+  /** Waits for the connections that the IDE gives on [port]. It starts no PHP, so it needs none on this computer. */
+  fun listen(port: Int, mappings: List<PathMapping>, workingDirectory: String, name: String): DapLaunch? {
+    val adapter = PhpSdk.phpDebugAdapter() ?: return null
+    val node = PhpSdk.node() ?: return null
+    return DapLaunch(
+      adapterName = ADAPTER_NAME,
+      command = "$node $adapter",
+      readyPattern = null,
+      workingDirectory = workingDirectory,
+      file = workingDirectory,
+      launch = jsonObject(
+        "type" to "php",
+        "name" to name,
+        "request" to "launch",
+        "hostname" to LOOPBACK,
+        "port" to port,
+        "pathMappings" to mappings.associate { it.remote to it.local },
+      ),
+      environment = PhpSdk.environment(),
+      serverId = PhpDebugDescriptorFactory.SERVER_ID,
+    )
+  }
+
+  private const val LOOPBACK = "127.0.0.1"
   private const val ADAPTER_NAME = "php-debug"
 }

@@ -72,7 +72,7 @@ object PhpTools {
   )
 }
 
-/** Registers [PhpTools] on the ReStudio Tools settings page. */
+/** Registers [PhpTools] on the settings page ReStudio > Tools. */
 class PhpToolProvider : ToolProvider {
   override fun tools(): List<Tool> = listOf(PhpTools.PHPACTOR, PhpTools.COMPOSER, PhpTools.INTELEPHENSE, PhpTools.PHPSTAN, PhpTools.PHP_DEBUG)
 }

@@ -58,6 +58,15 @@
                          id="dev.restudio.php.docker"
                          instance="dev.restudio.php.docker.PhpDockerConfigurable"
                          key="docker.settings.display.name"/>
+    <projectConfigurable parentId="dev.restudio.php"
+                         id="dev.restudio.php.debug"
+                         instance="dev.restudio.php.debug.PhpDebugConfigurable"
+                         key="debug.settings.display.name"/>
+    <projectConfigurable parentId="dev.restudio.php"
+                         id="dev.restudio.php.servers"
+                         instance="dev.restudio.php.debug.PhpServersConfigurable"
+                         key="servers.settings.display.name"/>
+    <postStartupActivity implementation="dev.restudio.php.debug.XdebugListenerActivity"/>
     <newProjectWizard.generator implementation="dev.restudio.php.wizard.PhpNewProjectWizard"/>
 
     <postStartupActivity implementation="dev.restudio.php.project.ComposerRootsActivity"/>
@@ -72,6 +81,7 @@
     <configurationType implementation="dev.restudio.php.run.ArtisanConfigurationType"/>
     <configurationType implementation="dev.restudio.php.test.PhpUnitConfigurationType"/>
     <configurationType implementation="dev.restudio.php.test.PestConfigurationType"/>
+    <configurationType implementation="dev.restudio.php.debug.PhpRemoteDebugConfigurationType"/>
     <runConfigurationProducer implementation="dev.restudio.php.run.PhpScriptRunConfigurationProducer"/>
     <runConfigurationProducer implementation="dev.restudio.php.run.PhpServerRunConfigurationProducer"/>
     <runConfigurationProducer implementation="dev.restudio.php.run.ArtisanRunConfigurationProducer"/>
@@ -90,6 +100,10 @@
     </action>
     <action id="RestudioPhp.GenerateIdeHelper" class="dev.restudio.php.laravel.GenerateIdeHelperAction">
       <add-to-group group-id="ToolsMenu" anchor="last"/>
+    </action>
+    <action id="RestudioPhp.ListenForXdebug" class="dev.restudio.php.debug.ListenForXdebugAction">
+      <add-to-group group-id="RunMenu" anchor="last"/>
+      <add-to-group group-id="MainToolbarRight" anchor="after" relative-to-action="NewUiRunWidget"/>
     </action>
   </actions>
 
