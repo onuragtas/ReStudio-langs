@@ -9,7 +9,7 @@ import dev.restudio.go.GoBundle
 import dev.restudio.go.lint.GolangciLint
 import dev.restudio.go.lsp.GoplsLanguageClient
 
-/** Settings > Languages & Frameworks > Go. */
+/** Settings > ReStudio > Go. */
 class GoSettingsConfigurable(private val project: Project) : BoundConfigurable(GoBundle.message("settings.name")) {
   private val settings = GoSettings.getInstance(project)
 

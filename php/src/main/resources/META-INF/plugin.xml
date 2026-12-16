@@ -50,7 +50,7 @@
     <!-- The includes of the PHP files. An included file gets the variables of its includer. -->
     <fileBasedIndex implementation="dev.restudio.php.include.PhpIncludeIndex"/>
     <notificationGroup id="ReStudio PHP" displayType="BALLOON" key="notification.group.name"/>
-    <applicationConfigurable parentId="language"
+    <applicationConfigurable parentId="dev.restudio"
                              id="dev.restudio.php"
                              instance="dev.restudio.php.settings.PhpConfigurable"
                              key="settings.display.name"/>

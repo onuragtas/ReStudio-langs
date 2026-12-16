@@ -30,7 +30,7 @@
     <typedHandler implementation="dev.restudio.data.completion.DataConsoleTypedHandler" order="first"/>
     <searchEverywhereContributor implementation="dev.restudio.data.search.DataSearchContributorFactory"/>
     <projectCloseHandler implementation="dev.restudio.data.grid.PendingTransactionsCloseHandler"/>
-    <applicationConfigurable parentId="tools" instance="dev.restudio.data.ai.AiConfigurable"
+    <applicationConfigurable parentId="dev.restudio" instance="dev.restudio.data.ai.AiConfigurable"
                              id="dev.restudio.data.ai" key="ai.settings.title"/>
     <externalAnnotator language="" implementationClass="dev.restudio.data.discover.ConnectionAnnotator"/>
     <editorNotificationProvider implementation="dev.restudio.data.discover.ConnectionBanner"/>

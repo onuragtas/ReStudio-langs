@@ -182,7 +182,7 @@ class McpTools(
   }
 
   private fun checkWrite(config: ConnectionConfig) {
-    if (!allowWrites()) throw McpToolError("The statement changes data or schema. Writes from MCP are off in the ReStudio Data AI settings.")
+    if (!allowWrites()) throw McpToolError("The statement changes data or schema. Writes from MCP are off in the ReStudio | Data AI settings.")
     when (WriteGuard.decide(config, write = true)) {
       WriteDecision.DENY -> throw McpToolError("The connection is read-only.")
       WriteDecision.CONFIRM -> throw McpToolError("The connection asks the user to confirm each change. The MCP server cannot ask, so it refuses the change.")

@@ -9,7 +9,7 @@ import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
 import java.nio.file.Path
 
-/** Keeps the tool paths that the user sets on the ReStudio Tools settings page. */
+/** Keeps the tool paths that the user sets on the settings page ReStudio > Tools. */
 @Service(Service.Level.APP)
 @State(name = "ReStudioTools", storages = [Storage("restudio-tools.xml")])
 class ToolSettings : SimplePersistentStateComponent<ToolSettings.Options>(Options()) {

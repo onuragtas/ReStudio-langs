@@ -77,7 +77,7 @@ internal class AiCommand(
   fun arguments(request: AiRequest): List<String> {
     val words = ParametersListUtil.parse(endpoint.command)
     if (endpoint.provider == AiProvider.COMMAND) {
-      if (words.isEmpty()) throw AiException("The command is empty. Set it in Settings | Tools | ReStudio Data AI.")
+      if (words.isEmpty()) throw AiException("The command is empty. Set it in Settings | ReStudio | Data AI.")
       return listOf(find(words.first()) ?: throw missing(words.first())) + words.drop(1)
     }
     // A path can contain spaces, so the field of Claude Code is one path.
@@ -91,7 +91,7 @@ internal class AiCommand(
     }
   }
 
-  private fun missing(name: String) = AiException("Cannot find the command \"$name\". Install it, or set its full path in Settings | Tools | ReStudio Data AI.")
+  private fun missing(name: String) = AiException("Cannot find the command \"$name\". Install it, or set its full path in Settings | ReStudio | Data AI.")
 
   /** The full path of the program [name]. An IDE that starts from the desktop can have a short `PATH`, so the usual folders are also searched. */
   private fun find(name: String): String? {

@@ -75,7 +75,7 @@ object WebTools {
     tool.recipe?.let { ToolInstaller.installedPath(tool, it) }?.resolveSibling(command)
 }
 
-/** Registers [WebTools] on the ReStudio Tools settings page. */
+/** Registers [WebTools] on the settings page ReStudio > Tools. */
 class WebToolProvider : ToolProvider {
   override fun tools(): List<Tool> = WebTools.ALL
 }

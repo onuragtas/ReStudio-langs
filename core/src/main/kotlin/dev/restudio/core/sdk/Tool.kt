@@ -32,7 +32,7 @@ class Tool(
 )
 
 /**
- * Gives the tools of a plugin to the ReStudio Tools settings page and to [ToolLocator].
+ * Gives the tools of a plugin to the settings page ReStudio > Tools and to [ToolLocator].
  *
  * Register an implementation as `<toolProvider implementation="..."/>` in the `dev.restudio.core` namespace.
  * Return the same [Tool] objects on each call.

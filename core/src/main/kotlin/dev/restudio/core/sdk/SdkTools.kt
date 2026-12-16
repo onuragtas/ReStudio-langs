@@ -235,7 +235,7 @@ object SdkTools {
       .filter { it.isDirectory() }
 }
 
-/** Registers [SdkTools] on the ReStudio Tools settings page. */
+/** Registers [SdkTools] on the settings page ReStudio > Tools. */
 class SdkToolProvider : ToolProvider {
   override fun tools(): List<Tool> = SdkTools.ALL
 }

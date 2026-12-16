@@ -48,7 +48,7 @@
     <lang.importOptimizer language="textmate" implementationClass="dev.restudio.go.format.GoImportOptimizer"/>
     <actionOnSave implementation="dev.restudio.go.format.GoOrganizeImportsOnSave"/>
     <externalAnnotator language="textmate" implementationClass="dev.restudio.go.lint.GolangciLintAnnotator"/>
-    <projectConfigurable parentId="language"
+    <projectConfigurable parentId="dev.restudio"
                          id="restudio.go.settings"
                          instance="dev.restudio.go.settings.GoSettingsConfigurable"
                          key="settings.name"

@@ -52,7 +52,7 @@ object GoTools {
   }
 }
 
-/** Registers [GoTools] on the ReStudio Tools settings page. */
+/** Registers [GoTools] on the settings page ReStudio > Tools. */
 class GoToolProvider : ToolProvider {
   override fun tools(): List<Tool> = listOf(GoTools.GOPLS, GoTools.DLV, GoTools.GOLANGCI_LINT)
 }

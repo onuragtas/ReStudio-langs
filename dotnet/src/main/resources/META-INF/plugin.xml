@@ -59,7 +59,7 @@
     <fileBreadcrumbsCollector order="first" implementation="dev.restudio.dotnet.ide.CSharpBreadcrumbsCollector"/>
     <consoleFilterProvider implementation="dev.restudio.dotnet.run.DotnetBuildErrorFilterProvider"/>
     <postStartupActivity implementation="dev.restudio.dotnet.project.DotnetModuleSyncActivity"/>
-    <applicationConfigurable parentId="tools"
+    <applicationConfigurable parentId="dev.restudio"
                              instance="dev.restudio.dotnet.settings.DotnetSettingsConfigurable"
                              id="restudio.dotnet.settings"
                              key="settings.display.name"/>

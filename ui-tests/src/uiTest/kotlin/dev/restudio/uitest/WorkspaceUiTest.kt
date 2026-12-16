@@ -66,8 +66,7 @@ class WorkspaceUiTest {
           val tree = ui.x("$DIALOG//div[@class='MyTree']", JTreeUiComponent::class.java)
           try {
             waitFor("The settings open", 60.seconds) { tree.present() }
-            tree.expandPath("Tools", fullMatch = false)
-            tree.clickRow { "ReStudio Tools" in it }
+            tree.clickPath("ReStudio", "Tools", fullMatch = true)
             waitForText(DIALOG, "Found:")
             // The page scrolls, so these look at the labels and not at the painted text.
             for (tool in listOf("gopls", "Delve", "Roslyn LS", "vtsls", "vscode-php-debug", "netcoredbg")) {

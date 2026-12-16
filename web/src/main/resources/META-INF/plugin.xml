@@ -82,7 +82,7 @@
 
   <extensions defaultExtensionNs="com.intellij">
     <nonProjectFileWritingAccessExtension implementation="dev.restudio.web.ide.WebLibraryWritingAccess"/>
-    <applicationConfigurable parentId="language"
+    <applicationConfigurable parentId="dev.restudio"
                              id="dev.restudio.web"
                              key="settings.display.name"
                              instance="dev.restudio.web.settings.WebSettingsConfigurable"/>

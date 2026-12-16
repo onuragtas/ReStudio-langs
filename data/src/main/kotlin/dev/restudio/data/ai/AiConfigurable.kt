@@ -24,7 +24,7 @@ import dev.restudio.data.ai.mcp.McpService
 import java.awt.datatransfer.StringSelection
 import javax.swing.JLabel
 
-/** The settings page Settings | Tools | ReStudio Data AI. */
+/** The settings page Settings | ReStudio | Data AI. */
 class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")) {
   private val keyField = JBPasswordField()
 

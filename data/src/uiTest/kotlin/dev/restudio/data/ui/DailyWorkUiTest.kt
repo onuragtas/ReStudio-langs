@@ -111,8 +111,8 @@ class DailyWorkUiTest {
       val settings = "//div[@class='MyDialog' or @class='FloatDialog']"
       val pages = ui.tree("$settings//div[@class='MyTree']")
       waitFor("The settings open", 60.seconds) { pages.present() }
-      pages.expandPath("Tools", fullMatch = false)
-      pages.clickRow { "ReStudio Data AI" in it }
+      pages.expandPath("ReStudio", fullMatch = true)
+      pages.clickRow { "Data AI" in it }
       val server = "$settings//div[@class='JBCheckBox' and @visible_text='Start the MCP server']"
       waitFor("The AI page opens", 60.seconds) { ui.xx(server).list().isNotEmpty() }
       ScreenReference.paint(ui.x("$settings//div[@class='JRootPane' or @class='DialogRootPane']"), UiTestIde.screenshotDir.resolve("ai-settings.png"))

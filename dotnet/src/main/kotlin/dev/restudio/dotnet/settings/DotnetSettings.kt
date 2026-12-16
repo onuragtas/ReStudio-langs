@@ -75,7 +75,7 @@ class DotnetSettings : SimplePersistentStateComponent<DotnetSettings.Options>(Op
   }
 }
 
-/** The settings page Tools > ReStudio .NET. */
+/** The settings page ReStudio > .NET. */
 class DotnetSettingsConfigurable : BoundConfigurable(DotnetBundle.message("settings.display.name")) {
   override fun createPanel(): DialogPanel {
     val settings = service<DotnetSettings>()

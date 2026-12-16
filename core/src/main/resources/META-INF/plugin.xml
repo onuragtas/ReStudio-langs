@@ -30,7 +30,9 @@
     <extendWordSelectionHandler order="last" implementation="dev.restudio.core.editor.WordAtCaretSelectioner"/>
     <editorNotificationProvider implementation="dev.restudio.core.ide.FilteredLanguageServerSuggestionProvider"/>
     <postStartupActivity implementation="dev.restudio.core.ide.LanguageServerSuggestionFilterActivity"/>
-    <applicationConfigurable parentId="tools"
+    <groupConfigurable id="dev.restudio" weight="5" bundle="messages.ReStudioCoreBundle"
+                       displayNameKey="settings.group.name" descriptionKey="settings.group.description"/>
+    <applicationConfigurable parentId="dev.restudio" groupWeight="10"
                              id="dev.restudio.tools"
                              key="tools.settings.title"
                              instance="dev.restudio.core.sdk.ToolsConfigurable"/>

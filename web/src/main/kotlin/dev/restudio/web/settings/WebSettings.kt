@@ -39,7 +39,7 @@ class WebSettings : SimplePersistentStateComponent<WebSettings.Options>(Options(
   }
 }
 
-/** Settings > Languages & Frameworks > ReStudio Web. */
+/** Settings > ReStudio > Web. */
 class WebSettingsConfigurable : BoundConfigurable(WebBundle.message("settings.display.name")) {
   private val settings = service<WebSettings>()
 

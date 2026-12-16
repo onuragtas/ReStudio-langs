@@ -49,7 +49,7 @@ object DotnetTools {
   )
 }
 
-/** Registers [DotnetTools] on the ReStudio Tools settings page. */
+/** Registers [DotnetTools] on the settings page ReStudio > Tools. */
 class DotnetToolProvider : ToolProvider {
   override fun tools(): List<Tool> = listOf(DotnetTools.ROSLYN, DotnetTools.CSHARP_LS, DotnetTools.NETCOREDBG) + DotnetRuntimes.TOOLS.values
 }
