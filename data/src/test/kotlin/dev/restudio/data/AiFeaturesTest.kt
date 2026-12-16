@@ -295,7 +295,7 @@ class AiFeaturesTest : BasePlatformTestCase() {
       assertEquals(202, post("""{"jsonrpc":"2.0","method":"notifications/initialized"}""").statusCode())
 
       val tools = rpc("tools/list").getAsJsonObject("result").getAsJsonArray("tools").map { it.asJsonObject.get("name").asString }
-      assertEquals(listOf("list_connections", "list_objects", "describe_table", "run_query"), tools)
+      assertEquals(listOf("list_connections", "list_objects", "describe_table", "run_query", "read_key"), tools)
 
       val (connections, _) = tool("list_connections", "{}")
       assertTrue(connections, connections.contains("mcp shop"))

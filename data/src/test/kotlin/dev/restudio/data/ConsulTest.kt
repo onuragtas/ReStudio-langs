@@ -1,10 +1,12 @@
 package dev.restudio.data
 
+import com.google.gson.JsonObject
 import com.intellij.ide.util.PropertiesComponent
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.sun.net.httpserver.HttpServer
 import dev.restudio.data.ai.AiAccess
-import dev.restudio.data.ai.effectiveAiAccess
+import dev.restudio.data.ai.mcp.McpToolError
+import dev.restudio.data.ai.mcp.McpTools
 import dev.restudio.data.api.NodeKind
 import dev.restudio.data.consul.ApplyTargets
 import dev.restudio.data.consul.ConsulAddress
@@ -166,10 +168,42 @@ class ConsulTest : HeavyPlatformTestCase() {
     assertEquals(outside.toString(), ApplyTargets.show(base, outside))
   }
 
-  fun `test the AI does not see Consul by default`() {
-    val config = ConnectionConfig().apply { kind = DataKind.CONSUL }
-    assertEquals(AiAccess.NONE, config.effectiveAiAccess)
-    config.aiAccess = AiAccess.SAMPLE_ROWS
-    assertEquals(AiAccess.SAMPLE_ROWS, config.effectiveAiAccess)
+  fun `test the MCP server reads the keys of Consul`() {
+    val store = mapOf("app/test/a.json" to "ş".toByteArray(), "app/test/b.bin" to byteArrayOf(-1, 0))
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext("/v1/kv/") { exchange ->
+      val prefix = exchange.requestURI.path.removePrefix("/v1/kv/")
+      val query = exchange.requestURI.rawQuery
+      val found = store.filterKeys { it.startsWith(prefix) }
+      val answer = when {
+        query == "raw" -> store[prefix]
+        found.isEmpty() -> null
+        query == "recurse" -> found.entries.joinToString(",", "[", "]") { """{"Key": "${it.key}", "Value": "${Base64.getEncoder().encodeToString(it.value)}"}""" }.toByteArray()
+        query.startsWith("keys&") -> """["app/"]""".toByteArray()
+        else -> found.keys.joinToString(",", "[", "]") { "\"$it\"" }.toByteArray()
+      }
+      exchange.sendResponseHeaders(if (answer == null) 404 else 200, answer?.size?.toLong() ?: -1)
+      exchange.responseBody.use { if (answer != null) it.write(answer) }
+    }
+    server.start()
+    try {
+      val config = ConnectionConfig().apply { name = "settings"; kind = DataKind.CONSUL; host = "http://127.0.0.1:${server.address.port}" }
+      McpTools({ listOf(config) }, { false }, { null }, { null }).use { tools ->
+        fun call(tool: String, key: String) = tools.call(tool, JsonObject().apply { addProperty("connection", "settings"); addProperty("key", key); addProperty("sql", "x") }).toString()
+        assertTrue(call("list_objects", "").contains("\"app\""))
+        assertEquals("""[{"key":"app/test/a.json","value":"ş"}]""", call("read_key", "app/test/a.json"))
+        assertEquals("""[{"key":"app/test/a.json","value":"ş"},{"key":"app/test/b.bin","base64":"/wA="}]""", call("read_key", "app/"))
+        assertTrue(runCatching { call("read_key", "none") }.exceptionOrNull() is McpToolError)
+        assertTrue(runCatching { call("run_query", "") }.exceptionOrNull()!!.message!!.contains("read_key"))
+        // Only the highest level gives the values.
+        config.aiAccess = AiAccess.COLUMNS
+        assertTrue(runCatching { call("read_key", "app/test/a.json") }.exceptionOrNull() is McpToolError)
+        config.aiAccess = AiAccess.NONE
+        assertTrue(tools.call("list_connections", JsonObject()).toString().contains("\"hidden\":1"))
+      }
+    }
+    finally {
+      server.stop(0)
+    }
   }
 }

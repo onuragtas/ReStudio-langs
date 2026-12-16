@@ -12,11 +12,14 @@ import dev.restudio.data.api.DataSession
 import dev.restudio.data.api.NodeKind
 import dev.restudio.data.schema.SchemaObjects
 import dev.restudio.data.api.QueryResult
+import dev.restudio.data.consul.consul
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.ConnectionType
 import dev.restudio.data.model.DataConnector
+import dev.restudio.data.model.DataKind
 import dev.restudio.data.model.WriteDecision
 import dev.restudio.data.model.WriteGuard
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
 /** An error that a tool gives to the MCP client as an error result. */
@@ -76,6 +79,17 @@ class McpTools(
       ),
       "connection", "sql",
     ))
+    add(tool(
+      "read_key",
+      "Reads the value of a key of a Consul connection. Consul has no query language, so run_query does not work there. " +
+      "A key with a / at the end is a folder: the tool gives all the values below it, for at most $MAX_KEYS keys. " +
+      "A value that is not text comes as base64.",
+      props(
+        "connection" to string("The id or the name of the connection."),
+        "key" to string("The full key, for example team/app/test/appsettings.json. It is the path of list_objects with / between the names."),
+      ),
+      "connection", "key",
+    ))
   }
 
   /** Runs the tool [name] with [arguments]. It gives the JSON result, or throws [McpToolError]. */
@@ -84,6 +98,7 @@ class McpTools(
     "list_objects" -> listObjects(find(arguments.text("connection")), arguments.getAsJsonArray("path")?.map { it.asString }.orEmpty())
     "describe_table" -> describeTable(find(arguments.text("connection")), arguments.text("table"), arguments.optionalText("schema"))
     "run_query" -> runQuery(find(arguments.text("connection")), arguments.text("sql"), arguments.get("limit")?.asInt ?: DEFAULT_LIMIT)
+    "read_key" -> readKey(find(arguments.text("connection")), arguments.text("key"))
     else -> throw McpToolError("Unknown tool: $name")
   }
 
@@ -160,9 +175,8 @@ class McpTools(
   }
 
   private fun runQuery(config: ConnectionConfig, sql: String, limit: Int): JsonElement {
-    if (!config.effectiveAiAccess.allows(AiAccess.SAMPLE_ROWS)) {
-      throw McpToolError("The access level of the connection does not allow row values. Set it to \"Schema and sample rows\" in the connection settings.")
-    }
+    if (config.kind == DataKind.CONSUL) throw McpToolError("Consul has no query language. Use read_key.")
+    checkValues(config)
     if (sql.isBlank()) throw McpToolError("The statement is empty.")
     val rows = limit.coerceIn(1, MAX_LIMIT)
     val result = withSession(config) { session ->
@@ -178,6 +192,35 @@ class McpTools(
         })
         addProperty("truncated", result.truncated || result.rows.size > rows)
       }
+    }
+  }
+
+  private fun readKey(config: ConnectionConfig, key: String): JsonElement {
+    if (config.kind != DataKind.CONSUL) throw McpToolError("read_key is only for Consul. Use run_query for ${config.kind.displayName}.")
+    checkValues(config)
+    val values = withSession(config) { session ->
+      val consul = session.consul() ?: throw McpToolError("The connection is not a Consul connection.")
+      if (key.isNotEmpty() && !key.endsWith("/")) return@withSession mapOf(key to consul.value(key))
+      // Consul gives all the values of a folder in one answer, so the number of keys comes first.
+      val count = consul.keys(key).size
+      if (count == 0) throw McpToolError("No keys below \"$key\".")
+      if (count > MAX_KEYS) throw McpToolError("\"$key\" has $count keys, and the limit is $MAX_KEYS. Use a deeper folder.")
+      consul.values(key)
+    }
+    return JsonArray().apply {
+      for ((name, bytes) in values) {
+        add(JsonObject().apply {
+          addProperty("key", name)
+          val text = runCatching { bytes.decodeToString(throwOnInvalidSequence = true) }.getOrNull()
+          if (text != null) addProperty("value", text) else addProperty("base64", Base64.getEncoder().encodeToString(bytes))
+        })
+      }
+    }
+  }
+
+  private fun checkValues(config: ConnectionConfig) {
+    if (!config.effectiveAiAccess.allows(AiAccess.SAMPLE_ROWS)) {
+      throw McpToolError("The access level of the connection does not allow row values. Set it to \"Schema and sample rows\" in the connection settings.")
     }
   }
 
@@ -245,6 +288,7 @@ class McpTools(
     const val DEFAULT_LIMIT = 100
     private const val UNKNOWN = "unknown"
     const val MAX_LIMIT = 1000
+    private const val MAX_KEYS = 200
     private val LOG = logger<McpTools>()
 
     private fun tool(name: String, description: String, properties: JsonObject, vararg required: String) = JsonObject().apply {
