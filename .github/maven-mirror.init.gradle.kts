@@ -10,6 +10,8 @@ fun RepositoryHandler.useMirror() {
 }
 
 beforeSettings {
+  // The plugin portal sends Gradle to Maven Central for the files that it does not have. So the mirror comes first.
+  pluginManagement.repositories.maven(mirror)
   pluginManagement.repositories.useMirror()
   dependencyResolutionManagement.repositories.useMirror()
 }
