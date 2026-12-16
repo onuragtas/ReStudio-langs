@@ -1,10 +1,17 @@
 # Builds the plugin zips and publishes them as a GitHub release.
 # The ReStudio build downloads the zips from this release (fork/bundled-plugins.tsv in onuragtas/ReStudio).
 #
-# Start it with a tag push, for example v0.1.0. The tag gives the plugin version.
+# test.yml calls it after the tests of a push to main, with the tag of .github/plan-release.sh. A tag push by hand also
+# starts it, without the tests. The tag gives the plugin version.
 name: Release
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag, for example v0.1.0. It must exist.
+        type: string
+        required: true
   push:
     tags:
       - 'v*'
@@ -12,11 +19,16 @@ on:
 permissions:
   contents: write
 
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -29,7 +41,7 @@ jobs:
 
       - name: Build the plugins
         shell: bash
-        run: .github/gradle.sh buildPlugin -Prestudio.version="${GITHUB_REF_NAME#v}"
+        run: .github/gradle.sh buildPlugin -Prestudio.version="${TAG#v}"
 
       - name: Publish the release
         shell: bash
@@ -40,6 +52,6 @@ jobs:
           for zip in */build/distributions/*.zip; do
             shasum --algorithm 256 "$zip"
           done
-          gh release create "$GITHUB_REF_NAME" */build/distributions/*.zip \
-            --repo "$GITHUB_REPOSITORY" --title "ReStudio language plugins ${GITHUB_REF_NAME}" \
+          gh release create "$TAG" */build/distributions/*.zip \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "ReStudio language plugins $TAG" \
             --notes "The language plugins of ReStudio: core, Go, .NET, web and PHP. The ReStudio installers contain them."

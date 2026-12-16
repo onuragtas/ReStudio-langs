@@ -1,4 +1,6 @@
 # Runs the unit and platform tests of all plugins on each pull request, on main and by hand.
+# A push to main is the approval of a release: when the plugins changed and all the tests pass, the workflow publishes
+# the next version. onuragtas/ReStudio looks for it and makes an IDE release.
 # One job also runs the data plugin tests against real servers in Docker (-Prestudio.data.docker=true). The UI tests are in ui-tests.yml.
 name: Test
 
@@ -12,7 +14,32 @@ on:
 permissions:
   contents: read
 
+# One run of main at a time. GitHub keeps only the newest waiting run, so the pushes during a run join in one release.
+concurrency:
+  group: test-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # The name of the release job shows the version.
+  plan:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          .github/plan-release.sh | tee "$RUNNER_TEMP/plan.txt" >> "$GITHUB_OUTPUT"
+          tag="$(sed -n 's/^tag=//p' "$RUNNER_TEMP/plan.txt")"
+          echo "### ${tag:-No release: the plugins have no change after the last release.}" >> "$GITHUB_STEP_SUMMARY"
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -105,3 +132,21 @@ jobs:
   # The UI tests of all the plugins with the newest released IDE.
   ui:
     uses: ./.github/workflows/ui-tests.yml
+    with:
+      # Before a release, a failed part runs one more time, the same as in the release of the IDE.
+      attempts: ${{ github.event_name == 'push' && 2 || 1 }}
+
+  release:
+    name: Publish ${{ needs.plan.outputs.tag }}
+    needs: [plan, test, data-docker, ui]
+    if: needs.plan.outputs.tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+
+  # A tag of a workflow starts no other workflow, so quality.yml does not see it.
+  quality:
+    needs: release
+    uses: ./.github/workflows/quality.yml

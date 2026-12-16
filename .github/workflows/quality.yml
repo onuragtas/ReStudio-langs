@@ -1,10 +1,11 @@
-# Runs the quality cases (tools/quality) against the language servers on each tag, and by hand.
+# Runs the quality cases (tools/quality) against the language servers after each release, and by hand.
 # The job fails when a case fails that tools/quality/baseline.json does not list (a regression).
 # The servers are the pinned versions of the plugins (GoTools, DotnetTools, PhpTools, WebTools).
 # The job does not change the release. See docs/quality.md.
 name: Quality
 
 on:
+  workflow_call:
   push:
     tags:
       - 'v*'
