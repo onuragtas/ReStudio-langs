@@ -1,14 +1,17 @@
 package dev.restudio.core.dap
 
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.XDebugSessionListener
+import com.intellij.xdebugger.XSourcePosition
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointHandler
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointProperties
 import com.redhat.devtools.lsp4ij.dap.descriptors.DebugAdapterDescriptor
 import org.eclipse.lsp4j.debug.ExceptionBreakpointsFilter
 import org.eclipse.lsp4j.debug.SetExceptionBreakpointsArguments
+import org.eclipse.lsp4j.debug.StackFrame
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer
 import java.util.concurrent.CompletableFuture
 
@@ -30,6 +33,29 @@ class FileBreakpointHandler(session: XDebugSession, descriptor: DebugAdapterDesc
         if (exceptionBreakpointsPanel.applicableFilters.isNotEmpty()) sendExceptionBreakpointFilters()
       }
     })
+  }
+
+  /** The place of "Run to Cursor". The breakpoint stays there until the program stops. */
+  @Volatile
+  private var cursor: TemporaryBreakpoint? = null
+
+  /** [frame] is at the cursor of "Run to Cursor". */
+  fun isCursor(frame: StackFrame?): Boolean {
+    val position = cursor?.sourcePosition ?: return false
+    return frame?.line == position.line + 1 && frame.source?.path?.let { FileUtil.pathsEqual(it, position.file.path) } == true
+  }
+
+  /** The user sees a stop of the program. This ends "Run to Cursor", also when the program stopped at an other place. */
+  fun stopped() {
+    val position = cursor?.sourcePosition ?: return
+    cursor = null
+    unregisterTemporaryBreakpoint(position)
+  }
+
+  /** Each request replaces the breakpoints of a file, so it also needs the one at the cursor. */
+  override fun sendBreakpoints(server: IDebugProtocolServer?, temporary: TemporaryBreakpoint?): CompletableFuture<Void?> {
+    if (temporary?.add() == true) cursor = temporary
+    return super.sendBreakpoints(server, temporary ?: cursor)
   }
 
   override fun unregisterBreakpoint(breakpoint: XLineBreakpoint<DAPBreakpointProperties>, temporary: Boolean) {

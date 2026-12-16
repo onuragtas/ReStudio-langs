@@ -26,7 +26,13 @@ object JsDebugLaunches {
   fun node(name: String, workingDirectory: String, file: String, launch: Map<String, Any>): DapLaunch? {
     val server = NodeSdk.jsDebugServer() ?: return null
     val node = NodeSdk.node() ?: return null
-    val entries = mapOf("type" to "pwa-node", "name" to name, "request" to "launch", "cwd" to workingDirectory, "console" to "internalConsole") + launch
+    val entries = mapOf(
+      "type" to "pwa-node", "name" to name, "request" to "launch", "cwd" to workingDirectory, "console" to "internalConsole",
+      // The default shows only `console.log`, and not `process.stdout.write`, for example the question of `readline`.
+      "outputCapture" to "std",
+      // The default looks for the source maps of npm too, and writes an error for each missing one.
+      "resolveSourceMapLocations" to listOf("**", "!**/node_modules/**"),
+    ) + launch
     return DapLaunch(
       adapterName = ADAPTER_NAME,
       command = "$node $server \${port} 127.0.0.1",

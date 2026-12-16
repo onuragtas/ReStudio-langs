@@ -54,6 +54,7 @@ object PhpLaunches {
           "runtimeExecutable" to php.toString(),
           "runtimeArgs" to listOf("-dxdebug.mode=debug", "-dxdebug.start_with_request=yes", "-dxdebug.client_host=$LOOPBACK", "-dxdebug.client_port=$port") + phpArgs,
           "externalConsole" to false,
+          "xdebugSettings" to XDEBUG_SETTINGS,
         ).toTypedArray()
       ),
       environment = PhpSdk.environment(),
@@ -78,11 +79,15 @@ object PhpLaunches {
         "hostname" to LOOPBACK,
         "port" to port,
         "pathMappings" to mappings.associate { it.remote to it.local },
+        "xdebugSettings" to XDEBUG_SETTINGS,
       ),
       environment = PhpSdk.environment(),
       serverId = PhpDebugDescriptorFactory.SERVER_ID,
     )
   }
+
+  /** Without this, a step stops a second time on each `return`, and "Step Over" and "Step Out" stay on the line. */
+  private val XDEBUG_SETTINGS = mapOf("breakpoint_include_return_value" to 0)
 
   private const val LOOPBACK = "127.0.0.1"
   private const val ADAPTER_NAME = "php-debug"

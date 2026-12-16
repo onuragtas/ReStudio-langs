@@ -3,10 +3,12 @@ package dev.restudio.uitest
 import com.intellij.driver.client.Driver
 import com.intellij.driver.client.Remote
 import com.intellij.driver.client.service
+import com.intellij.driver.client.utility
 import com.intellij.driver.model.OnDispatcher
 import com.intellij.driver.sdk.Project
 import com.intellij.driver.sdk.VirtualFile
 import com.intellij.driver.sdk.singleProject
+import com.intellij.driver.sdk.toggleLineBreakpoint
 import com.intellij.driver.sdk.ui.components.common.GutterUiComponent
 import com.intellij.driver.sdk.ui.components.common.gutter
 import com.intellij.driver.sdk.ui.components.common.JEditorUiComponent
@@ -36,6 +38,19 @@ interface XBreakpointManager {
 @Remote("com.intellij.xdebugger.breakpoints.XBreakpoint", plugin = DEBUGGER)
 interface XBreakpoint
 
+@Remote("com.intellij.xdebugger.breakpoints.XLineBreakpoint", plugin = DEBUGGER)
+interface XLineBreakpoint {
+  fun getLine(): Int
+  fun setCondition(condition: String?)
+  fun setLogExpression(expression: String?)
+  fun setSuspendPolicy(policy: SuspendPolicy)
+}
+
+@Remote("com.intellij.xdebugger.breakpoints.SuspendPolicy", plugin = DEBUGGER)
+interface SuspendPolicy {
+  fun valueOf(name: String): SuspendPolicy
+}
+
 @Remote("com.intellij.xdebugger.XDebugSession", plugin = DEBUGGER)
 interface XDebugSession {
   fun isSuspended(): Boolean
@@ -44,6 +59,16 @@ interface XDebugSession {
   fun resume()
   fun areBreakpointsMuted(): Boolean
   fun getCurrentPosition(): XSourcePosition?
+  fun getConsoleView(): SessionConsole?
+}
+
+@Remote("com.intellij.execution.ui.ConsoleView")
+interface SessionConsole
+
+@Remote("com.intellij.execution.impl.ConsoleViewImpl")
+private interface ConsoleText {
+  fun flushDeferredText()
+  fun getText(): String
 }
 
 @Remote("com.intellij.xdebugger.XSourcePosition", plugin = DEBUGGER)
@@ -57,6 +82,23 @@ fun Driver.debugSession(): XDebugSession? = service<XDebuggerManager>(singleProj
 /** The number of the breakpoints that the debugger knows. The editor shows a new breakpoint a moment before. */
 fun Driver.breakpointCount(): Int =
   withContext(OnDispatcher.EDT) { service<XDebuggerManager>(singleProject()).getBreakpointManager().getAllBreakpoints().size }
+
+/** Adds a breakpoint on [line] (from 1). With [log], it writes the value of this expression and does not stop the program. */
+fun Driver.addBreakpoint(file: String, line: Int, condition: String? = null, log: String? = null) {
+  val count = breakpointCount()
+  toggleLineBreakpoint(file, line - 1)
+  waitFor("The breakpoint is there", 10.seconds) { breakpointCount() == count + 1 }
+  withContext(OnDispatcher.EDT) {
+    val breakpoint = service<XDebuggerManager>(singleProject()).getBreakpointManager().getAllBreakpoints().mapNotNull {
+      runCatching { cast(it, XLineBreakpoint::class).takeIf { it.getLine() == line - 1 } }.getOrNull()
+    }.single()
+    if (condition != null) breakpoint.setCondition(condition)
+    if (log != null) {
+      breakpoint.setLogExpression(log)
+      breakpoint.setSuspendPolicy(utility(SuspendPolicy::class).valueOf("NONE"))
+    }
+  }
+}
 
 fun Driver.debugSessions(): List<XDebugSession> = service<XDebuggerManager>(singleProject()).getDebugSessions().toList()
 
@@ -146,6 +188,15 @@ fun Driver.notifications(): List<String> = utility(RemoteActionCenter::class).ge
 fun Driver.consoleText(): String =
   ui.xx("//div[@class='ConsoleViewImpl' or @class='DAPConsoleView' or contains(@class, 'ConsoleView')]//div[@class='EditorComponentImpl']", JEditorUiComponent::class.java)
     .list().joinToString("\n") { it.text }
+
+/** The text of the console of the debug session, also when an other tab hides it. */
+fun Driver.sessionText(session: XDebugSession? = debugSession()): String = withContext(OnDispatcher.EDT) {
+  session?.getConsoleView()?.let { cast(it, ConsoleText::class) }?.run { flushDeferredText(); getText() }.orEmpty()
+}
+
+/** All names and values of the open variables, also the ones that the tree does not show now. */
+fun Driver.openVariables(): String =
+  ui.xx("//div[@class='XDebuggerTree']", JTreeUiComponent::class.java).list().joinToString(" ") { tree -> tree.collectExpandedPaths().joinToString(" ") { it.path.last() } }
 
 /** Opens the groups of the variables, for example "Locals", and gives the variables and their values. */
 fun Driver.variables(): String =

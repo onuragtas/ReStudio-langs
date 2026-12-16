@@ -11,21 +11,12 @@ import com.intellij.execution.runners.ExecutionEnvironment
 import com.intellij.execution.runners.ProgramRunner
 import com.intellij.execution.ui.ConsoleView
 import com.intellij.execution.ui.ConsoleViewContentType
-import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Key
-import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.xdebugger.XDebugSession
-import com.redhat.devtools.lsp4ij.dap.DAPDebugProcess
 import com.redhat.devtools.lsp4ij.dap.DebugAdapterManager
 import com.redhat.devtools.lsp4ij.dap.DebugMode
-import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointHandlerBase
-import com.redhat.devtools.lsp4ij.dap.client.DAPClient
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPCommandLineState
 import com.redhat.devtools.lsp4ij.dap.configurations.DAPRunConfiguration
-import com.redhat.devtools.lsp4ij.dap.descriptors.DefaultDebugAdapterDescriptor
-import com.redhat.devtools.lsp4ij.settings.ServerTrace
-import dev.restudio.core.dap.ExpressionClient
-import dev.restudio.core.dap.FileBreakpointHandler
+import dev.restudio.core.dap.FileDebugAdapterDescriptor
 import dev.restudio.dotnet.DotnetBundle
 
 /**
@@ -57,24 +48,12 @@ object NetcoredbgAttachState {
     val resolved = lazy(target)
     val definition = DebugAdapterManager.getInstance().getDebugAdapterServerById(configuration.serverId)
                      ?: throw ExecutionException(DotnetBundle.message("netcoredbg.not.registered"))
-    val descriptor = object : DefaultDebugAdapterDescriptor(options, environment, definition) {
+    val descriptor = object : FileDebugAdapterDescriptor(options, environment, definition, NetcoredbgDescriptorFactory.EXTENSIONS, NetcoredbgDescriptorFactory.TRAITS) {
       override fun getDapParameters(): Map<String, Any> = mapOf("type" to "coreclr", "request" to "attach", "processId" to resolved.value.processId)
 
       override fun getDebugMode(): DebugMode = DebugMode.LAUNCH
 
-      override fun createClient(
-        debugProcess: DAPDebugProcess,
-        dapParameters: Map<String, Any>,
-        isDebug: Boolean,
-        debugMode: DebugMode,
-        serverTrace: ServerTrace,
-        parentClient: DAPClient?,
-      ): DAPClient = ExpressionClient(debugProcess, dapParameters, isDebug, DebugMode.ATTACH, serverTrace, parentClient, CSharpEvaluation())
-
-      override fun isDebuggableFile(file: VirtualFile, project: Project): Boolean = file.extension == "cs"
-
-      override fun createBreakpointHandler(session: XDebugSession, project: Project): DAPBreakpointHandlerBase<*> =
-        FileBreakpointHandler(session, this, project)
+      override fun clientMode(mode: DebugMode): DebugMode = DebugMode.ATTACH
     }
     return object : DAPCommandLineState(descriptor, options, environment) {
       override fun startProcess(): ProcessHandler {

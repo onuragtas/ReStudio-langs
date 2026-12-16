@@ -1,5 +1,6 @@
 package dev.restudio.core.sdk.install
 
+import com.google.gson.JsonParser
 import com.intellij.execution.configurations.GeneralCommandLine
 import com.intellij.execution.process.CapturingProcessHandler
 import com.intellij.notification.NotificationAction
@@ -32,13 +33,16 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * The install runs in a background task with a progress indicator. A missing tool installs without a question.
  * When the install needs another tool, for example `dotnet` for a .NET tool, that tool installs first.
- * The installer never updates a tool by itself. A new pinned version of an installed tool installs only when the user
+ * The installer updates only a tool of which ReStudio has an [own build][InstallRecipe.isOwnBuild] by itself. A new pinned version of an installed tool installs only when the user
  * clicks "Install", in a notification or on the settings page.
  */
 object ToolInstaller {
   /** The marker file in a version directory while an install runs. [ToolLocator] skips such a directory. */
   private const val INSTALLING_MARKER = ".restudio-installing"
   private const val NOTIFICATION_GROUP = "ReStudio"
+
+  /** A build outside the workspace of the user. */
+  private val GO_ENVIRONMENT = mapOf("GOWORK" to "off", "GOFLAGS" to "")
 
   private val running = ConcurrentHashMap.newKeySet<String>()
   private val offered = ConcurrentHashMap.newKeySet<String>()
@@ -75,6 +79,7 @@ object ToolInstaller {
    * A missing tool without an install gives a notification one time for each tool in an IDE session.
    * [onInstalled] runs after a successful install. Until then, the function returns `null`.
    * The user override and a tool on the PATH stop the install.
+   * When ReStudio has an own build of the tool, it installs in the background, and this returns the other version until then.
    * An older managed version gives a notification with an "Install" action. It shows one time for each tool in an IDE session.
    */
   fun findOrInstall(project: Project?, tool: Tool, onInstalled: (Path) -> Unit = {}): Path? {
@@ -87,6 +92,11 @@ object ToolInstaller {
     val recipe = tool.recipe ?: return found
     if (ToolSettings.getInstanceOrNull()?.override(tool.id) != null) return found
     if (installedPath(tool, recipe) == found) return found
+    if (recipe.isOwnBuild) {
+      // The own build has corrections that no other version has. This session uses the version that is there.
+      if (offered.add(tool.id)) install(project, tool)
+      return found
+    }
     if (!found.startsWith(ToolLocator.TOOLS_DIRECTORY.resolve(tool.id))) return found
     if (offered.add(tool.id)) {
       notify(
@@ -170,10 +180,13 @@ object ToolInstaller {
           indicator, directory, required(recipe, indicator), "install", "--prefix", directory.toString(), "--no-save", "--no-audit", "--no-fund",
           "${recipe.packageName}@${recipe.version}", *recipe.extraPackages.toTypedArray(),
         )
-        is InstallRecipe.GoInstall -> run(
-          indicator, directory, required(recipe, indicator), "install", "${recipe.module}@${recipe.version}",
-          environment = mapOf("GOBIN" to directory.toString()),
-        )
+        is InstallRecipe.GoInstall -> {
+          val go = required(recipe, indicator)
+          if (recipe.patch == null) {
+            run(indicator, directory, go, "install", "${recipe.module}@${recipe.version}", environment = mapOf("GOBIN" to directory.toString()))
+          }
+          else buildPatched(indicator, directory, go, recipe, recipe.patch)
+        }
         is InstallRecipe.DotnetTool -> run(
           indicator, directory, required(recipe, indicator), "tool", "install", recipe.packageId, "--version", recipe.version,
           "--tool-path", directory.toString(), environment = mapOf("DOTNET_CLI_UI_LANGUAGE" to "en"),
@@ -190,6 +203,29 @@ object ToolInstaller {
       runCatching { NioFiles.deleteRecursively(directory) }
       throw e
     }
+  }
+
+  /** `go install` takes no changed source, also not with `-overlay`. So this builds a copy of the module. */
+  private fun buildPatched(indicator: ProgressIndicator, directory: Path, go: Path, recipe: InstallRecipe.GoInstall, patch: InstallRecipe.GoPatch) {
+    val source = directory.resolve("source")
+    val answer = run(indicator, directory, go, "mod", "download", "-json", "${patch.root}@${patch.release}", environment = GO_ENVIRONMENT)
+    val module = Path.of(JsonParser.parseString(answer).asJsonObject.get("Dir").asString)
+    // The files of the module cache are read-only, so this makes new ones.
+    Files.walk(module).use { files ->
+      for (file in files) {
+        val target = source.resolve(module.relativize(file).toString())
+        if (Files.isDirectory(file)) Files.createDirectories(target) else Files.newInputStream(file).use { Files.copy(it, target) }
+      }
+    }
+    val file = source.resolve(patch.file)
+    val text = Files.readString(file)
+    if (text.split(patch.old).size != 2) throw ToolInstallException(CoreBundle.message("tool.install.patch", patch.file))
+    Files.writeString(file, text.replace(patch.old, patch.new))
+    run(
+      indicator, source, go, "build", "-o", directory.resolve(recipe.executable).toString(), "." + recipe.module.removePrefix(patch.root),
+      environment = GO_ENVIRONMENT,
+    )
+    NioFiles.deleteRecursively(source)
   }
 
   /** Returns the tool that [recipe] needs. When that tool is missing and has an install, it installs the tool first. */
@@ -213,7 +249,7 @@ object ToolInstaller {
     executable: Path,
     vararg arguments: String,
     environment: Map<String, String> = emptyMap(),
-  ) {
+  ): String {
     val commandLine = GeneralCommandLine(listOf(executable.toString()) + arguments)
       .withWorkingDirectory(directory)
       .withParentEnvironmentType(GeneralCommandLine.ParentEnvironmentType.CONSOLE)
@@ -225,6 +261,7 @@ object ToolInstaller {
       val text = (output.stderr.ifBlank { output.stdout }).trim().takeLast(1000)
       throw ToolInstallException(CoreBundle.message("tool.install.exit.code", executable.fileName.toString(), output.exitCode, text))
     }
+    return output.stdout
   }
 
   private fun download(recipe: InstallRecipe.Download, directory: Path, indicator: ProgressIndicator) {

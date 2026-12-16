@@ -30,7 +30,17 @@ object GoTools {
   val DLV: Tool = Tool(
     "dlv",
     GoBundle.message("tool.dlv"),
-    recipe = InstallRecipe.GoInstall("github.com/go-delve/delve/cmd/dlv", "v1.27.2"),
+    recipe = InstallRecipe.GoInstall(
+      "github.com/go-delve/delve/cmd/dlv", "v1.27.2-restudio.1",
+      // After a breakpoint of an other goroutine interrupts a step, Delve 1.27.2 refuses each further step. It waits for "Continue".
+      patch = InstallRecipe.GoPatch(
+        root = "github.com/go-delve/delve",
+        release = "v1.27.2",
+        file = "service/dap/server.go",
+        old = "if stopReason == proc.StopManual {\n\t\t\tif err := s.debugger.CancelNext()",
+        new = "if stopReason == proc.StopManual || state.NextInProgress {\n\t\t\tif err := s.debugger.CancelNext()",
+      ),
+    ),
   )
 
   val GOLANGCI_LINT: Tool = Tool(

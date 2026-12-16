@@ -51,6 +51,8 @@
     <!-- The completion of the Evaluate window. The adapters of most languages have no completion of their own. -->
     <completion.contributor language="any" order="first" implementationClass="dev.restudio.core.dap.FrameCompletionContributor"/>
     <typedHandler implementation="dev.restudio.core.dap.FrameCompletionTypedHandler"/>
+    <!-- Before the runner of LSP4IJ, which has no "Pause" and no console input. -->
+    <programRunner order="first" implementation="dev.restudio.core.dap.AdapterDebugRunner"/>
     <!-- The link "View" next to a byte array or a long string of the debugger. -->
     <xdebugger.nodeLinkActionProvider implementation="dev.restudio.core.dap.ValueViewLink"/>
     <uiDataRule implementation="dev.restudio.core.dap.EvaluateWindowSession"/>

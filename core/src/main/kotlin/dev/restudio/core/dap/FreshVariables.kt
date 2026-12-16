@@ -9,8 +9,6 @@ import org.eclipse.lsp4j.debug.Variable
 import org.eclipse.lsp4j.debug.VariablesArguments
 import org.eclipse.lsp4j.debug.VariablesResponse
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer
-import java.lang.reflect.InvocationTargetException
-import java.lang.reflect.Proxy
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletableFuture.completedFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -30,19 +28,13 @@ internal class FreshVariables(private val server: IDebugProtocolServer) {
   private var changed = false
 
   /** The same server, with the present values in the answer to `variables`. */
-  val proxy: IDebugProtocolServer = Proxy.newProxyInstance(javaClass.classLoader, server.javaClass.interfaces) { _, method, arguments ->
-    val argument = arguments?.singleOrNull()
+  val proxy: IDebugProtocolServer = server.intercept { method, argument ->
     when {
-      method.name == "scopes" && argument is ScopesArguments -> scopes(argument)
-      method.name == "variables" && argument is VariablesArguments -> variables(argument)
-      else -> try {
-        method.invoke(server, *arguments.orEmpty())
-      }
-      catch (e: InvocationTargetException) {
-        throw e.targetException
-      }
+      method == "scopes" && argument is ScopesArguments -> scopes(argument)
+      method == "variables" && argument is VariablesArguments -> variables(argument)
+      else -> null
     }
-  } as IDebugProtocolServer
+  }
 
   /** The user evaluated an expression or changed a value. Each expression can change the variables. */
   fun changed() {

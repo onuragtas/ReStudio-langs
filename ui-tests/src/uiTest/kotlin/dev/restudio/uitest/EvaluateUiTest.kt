@@ -114,8 +114,8 @@ private fun Driver.evaluateResult(): String =
   ui.xx("$EVALUATE//div[@class='XDebuggerTree']").list().joinToString(" ") { tree -> tree.getAllTexts().joinToString(" ") { it.text } }
 
 /** Types [text] through the handlers of the editor, one character after the other. The window does not need the focus. */
-private fun JEditorUiComponent.type(text: String) {
-  this.text = ""
+fun JEditorUiComponent.type(text: String, clear: Boolean = true) {
+  if (clear) this.text = ""
   text.forEach { c ->
     driver.withContext(OnDispatcher.EDT) {
       val context = driver.utility(RemoteDataManager::class).getInstance().getDataContext(component)

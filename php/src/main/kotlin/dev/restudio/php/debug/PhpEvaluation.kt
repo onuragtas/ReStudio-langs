@@ -1,7 +1,13 @@
 package dev.restudio.php.debug
 
+import dev.restudio.core.dap.ExpressionClient
 import dev.restudio.core.dap.ExpressionEvaluation
+import dev.restudio.php.PhpBundle
+import org.eclipse.lsp4j.debug.EvaluateArgumentsContext
+import org.eclipse.lsp4j.debug.EvaluateResponse
 import java.util.Base64
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletableFuture.completedFuture
 
 /**
  * Evaluates statements, not only an expression.
@@ -19,6 +25,9 @@ object PhpEvaluation : ExpressionEvaluation {
     return "eval(base64_decode('${Base64.getEncoder().encodeToString(uniqueNames(code, statements).toByteArray())}'))"
   }
 
+  override fun evaluateInCaller(client: ExpressionClient, expression: String, frameId: Int, context: String): CompletableFuture<EvaluateResponse> =
+    PhpCallerExpression { client.ask(it, frameId, EvaluateArgumentsContext.HOVER) }.evaluate(expression) { client.ask(prepare(it), frameId, context) }
+
   /**
    * Gives each new function and class an own name. A second declaration of a name is a fatal error in PHP, and it would end the
    * request when the user evaluates the same text again.
@@ -28,6 +37,64 @@ object PhpEvaluation : ExpressionEvaluation {
     return statements.mapNotNull { PhpStatements.declaredName(it) }.distinct().fold(code) { text, name ->
       Regex("""(?<![\w$\\>:])${Regex.escape(name)}(?!\w)""").replace(text, name + suffix)
     }
+  }
+}
+
+/**
+ * Evaluates an expression in the frame of a caller. Xdebug runs code only in the top frame. There, the same names are other
+ * variables or none, and the result was wrong without an error. But Xdebug can read a variable of each frame. So this puts the
+ * values into the expression.
+ *
+ * [read] reads a variable, an element or a property in the frame.
+ */
+internal class PhpCallerExpression(private val read: (String) -> CompletableFuture<EvaluateResponse>) {
+  fun evaluate(expression: String, run: (String) -> CompletableFuture<EvaluateResponse>): CompletableFuture<EvaluateResponse> {
+    val text = expression.trim()
+    if (PLACE.matches(text)) return read(text)
+    // First the variables in an index, because they are a part of the place of an other value.
+    return replace(text, INDEX) { "[$it]" }.thenCompose { replace(it, TOKEN) { value -> value } }.thenCompose(run)
+  }
+
+  private fun replace(text: String, pattern: Regex, shown: (String) -> String): CompletableFuture<String> {
+    val parts = mutableListOf<CompletableFuture<String>>()
+    var end = 0
+    for (match in pattern.findAll(text)) {
+      parts += completedFuture(text.substring(end, match.range.first))
+      end = match.range.last + 1
+      val place = match.groups[1]?.value
+      parts += when {
+        place != null -> literal(place).thenApply(shown)
+        match.value.startsWith('"') && '$' in match.value -> CompletableFuture.failedFuture(unsupported(match.value))
+        else -> completedFuture(match.value)
+      }
+    }
+    parts += completedFuture(text.substring(end))
+    return parts.fold(completedFuture("")) { all, part -> all.thenCombine(part, String::plus) }
+  }
+
+  private fun literal(place: String): CompletableFuture<String> =
+    read(place).thenCompose { value ->
+      val text = value.result
+      when {
+        // php-debug gives this text, and no error.
+        text == "no result" -> CompletableFuture.failedFuture(ExpressionClient.error(PhpBundle.message("evaluate.caller.missing", place)))
+        text.length > 1 && text.startsWith('"') -> completedFuture(quote(text.removeSurrounding("\"")))
+        text.toDoubleOrNull() != null || text in CONSTANTS -> completedFuture("($text)")
+        else -> CompletableFuture.failedFuture(unsupported(place))
+      }
+    }
+
+  private fun quote(text: String) = "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+  private fun unsupported(place: String) = ExpressionClient.error(PhpBundle.message("evaluate.caller.unsupported", place))
+
+  private companion object {
+    val CONSTANTS = setOf("true", "false", "null")
+    const val KEY = """\[(?:'(?:\\.|[^'\\])*'|"[^"$\\]*"|\(?-?\d+\)?)]"""
+    const val NAME = """\$\w+(?:\??->\w+(?!\s*\(|\w)|$KEY)*"""
+    val PLACE = Regex(NAME)
+    val INDEX = Regex("""\[\s*(\$\w+)\s*]""")
+    val TOKEN = Regex("""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|($NAME)""")
   }
 }
 

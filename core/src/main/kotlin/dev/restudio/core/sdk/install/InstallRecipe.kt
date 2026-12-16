@@ -17,6 +17,9 @@ sealed interface InstallRecipe {
   /** The ID of the tool that the install command needs, for example `npm`. */
   val requires: String?
 
+  /** `true` for a version that ReStudio changed, for example `1.27.2-restudio.1`. */
+  val isOwnBuild: Boolean get() = "-restudio." in version
+
   /** Runs `npm install --prefix <version directory> <packageName>@<version> <extraPackages>`. */
   data class Npm(
     val packageName: String,
@@ -36,10 +39,23 @@ sealed interface InstallRecipe {
     val module: String,
     override val version: String,
     val binary: String = module.substringAfterLast('/'),
+    /** When it is there, the installer builds a changed copy of the module. */
+    val patch: GoPatch? = null,
   ) : InstallRecipe {
     override val executable: String get() = binary
     override val requires: String get() = "go"
   }
+
+  /** Replaces [old], which is one time in [file], with [new]. */
+  data class GoPatch(
+    /** The module of the package, for example `github.com/go-delve/delve`. */
+    val root: String,
+    /** The released version. [GoInstall.version] is an other name, so that a changed tool has its own directory. */
+    val release: String,
+    val file: String,
+    val old: String,
+    val new: String,
+  )
 
   /** Runs `dotnet tool install <packageId> --version <version> --tool-path <version directory>`. */
   data class DotnetTool(

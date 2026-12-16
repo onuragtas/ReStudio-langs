@@ -11,6 +11,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.xdebugger.XDebugSession
 import com.intellij.xdebugger.XDebugSessionListener
 import com.intellij.xdebugger.XDebuggerManager
+import com.intellij.xdebugger.XDebuggerUtil
 import com.intellij.xdebugger.breakpoints.XBreakpointType
 import com.intellij.xdebugger.breakpoints.XLineBreakpoint
 import com.redhat.devtools.lsp4ij.dap.breakpoints.DAPBreakpointHandler
@@ -23,6 +24,8 @@ import org.eclipse.lsp4j.debug.SetBreakpointsArguments
 import org.eclipse.lsp4j.debug.SetBreakpointsResponse
 import org.eclipse.lsp4j.debug.SetExceptionBreakpointsArguments
 import org.eclipse.lsp4j.debug.SetExceptionBreakpointsResponse
+import org.eclipse.lsp4j.debug.Source
+import org.eclipse.lsp4j.debug.StackFrame
 import org.eclipse.lsp4j.debug.services.IDebugProtocolServer
 import java.lang.reflect.Proxy
 import java.nio.file.Files
@@ -113,6 +116,34 @@ class FileBreakpointHandlerTest : BasePlatformTestCase() {
     assertEquals(mapOf("a.txt" to listOf(3), "b.txt" to listOf(2)), lines)
     handler.unregisterBreakpoint(breakpoints[1], false)
     assertEquals(mapOf("a.txt" to emptyList(), "b.txt" to listOf(2)), lines)
+  }
+
+  fun `test run to cursor keeps its breakpoint until the program stops`() {
+    val a = localFile("a.txt")
+    val first = breakpoint(a, 0)
+    val handler = handler() as FileBreakpointHandler
+    handler.initialize(server, Capabilities())
+    handler.registerBreakpoint(first)
+    handler.registerTemporaryBreakpoint(XDebuggerUtil.getInstance().createPosition(a, 2)!!).join()
+    assertEquals(mapOf("a.txt" to listOf(1, 3)), lines)
+    // The user adds a breakpoint while the program runs.
+    val second = breakpoint(a, 1)
+    handler.registerBreakpoint(second)
+    assertEquals(mapOf("a.txt" to listOf(1, 2, 3)), lines)
+
+    fun frame(number: Int) = StackFrame().apply { line = number; source = Source().apply { path = a.path } }
+    // A breakpoint that only logs does not end the run.
+    assertFalse(handler.isCursor(frame(1)))
+    assertEquals(mapOf("a.txt" to listOf(1, 2, 3)), lines)
+    assertTrue(handler.isCursor(frame(3)))
+    handler.stopped()
+    assertEquals(mapOf("a.txt" to listOf(1, 2)), lines)
+    assertFalse(handler.isCursor(frame(3)))
+
+    handler.registerTemporaryBreakpoint(XDebuggerUtil.getInstance().createPosition(a, 2)!!).join()
+    // An other breakpoint stopped the program first.
+    handler.stopped()
+    assertEquals(mapOf("a.txt" to listOf(1, 2)), lines)
   }
 
   fun `test mute turns off the exception breakpoints`() {
