@@ -188,6 +188,61 @@ class VersionsUiTest {
     }
   }
 
+  /** A feature goes to the test server, then alone into a hotfix, and the test branch gets the release. */
+  @Test
+  fun worksOnAFeature() {
+    prepare()
+    git("push", "origin", "main:refs/heads/test")
+    UiTestIde.run("worksOnAFeature", project) {
+      openVersions()
+      fun onServer(path: String, branch: String) = git("fetch", "origin").let { runCatching { git("show", "origin/$branch:$path") }.getOrNull() }
+
+      openDialog("StartFeature", "Start Feature").apply {
+        x("//div[@class='JBTextField']").enterText("SHOP-20")
+        paintAndPress("feature-start", "Start")
+      }
+      waitFor("The feature is open", 60.seconds) { git("branch", "--show-current") == "feature/SHOP-20" }
+      assertEquals(git("rev-parse", "dev"), git("rev-parse", "HEAD"))
+      commit("src/coupon.txt", "coupon\n", "SHOP-20 add the coupon")
+
+      openDialog("SendToEnvironment", "Send to Test Branch").apply {
+        shows("No conflicts.")
+        shows("SHOP-20 add the coupon")
+        paintAndPress("feature-send", "Send")
+      }
+      waitFor("The test branch on the server has the feature", 60.seconds) { onServer("src/coupon.txt", "test") == "coupon" }
+      assertEquals("feature/SHOP-20", git("branch", "--show-current"))
+      assertEquals(null, onServer("src/coupon.txt", "main"))
+
+      openDialog("TakeIntoHotfix", "Take into Hotfix").apply {
+        shows("No conflicts.")
+        paintAndPress("feature-take", "Take")
+      }
+      waitFor("The hotfix has the feature", 60.seconds) { git("branch", "--show-current") == "hotfix/v1.0.4" && file("src/coupon.txt") == "coupon\n" }
+
+      openDialog("FinishHotfix", "Finish Hotfix").apply {
+        shows("No conflicts.")
+        x("//div[@class='JBCheckBox' and contains(@visible_text, 'Push')]").click()
+        pressButton("Finish")
+      }
+      waitFor("The server has the version", 60.seconds) { onServer("src/coupon.txt", "main") == "coupon" && !hasBranch("hotfix/v1.0.4") }
+
+      openDialog("UpdateEnvironments", "Update Test Branches").apply {
+        shows("No conflicts.")
+        paintAndPress("feature-update", "Update")
+      }
+      waitFor("The test branch has the release", 60.seconds) { git("fetch", "origin").let { runCatching { git("merge-base", "--is-ancestor", "main", "origin/test") }.isSuccess } }
+
+      // A folder has no web page, so the remote gets the address of a server. The dialog does not connect to it.
+      val remote = git("remote", "get-url", "origin")
+      git("remote", "set-url", "origin", "https://github.com/example/shop.git")
+      openDialog("CreateMergeRequest", "Create Merge Request").apply { paintAndPress("feature-request", "Cancel") }
+      git("remote", "set-url", "origin", remote)
+      openDialog("StartRelease", "Start Release").apply { paintAndPress("release-start", "Start") }
+      waitFor("The release is open", 60.seconds) { git("branch", "--show-current").startsWith("release/") }
+    }
+  }
+
   /** The menu of the status bar, from the start of the project. */
   @Test
   fun usesTheStatusBar() {

@@ -25,6 +25,24 @@ class Branches(private val git: FlowGit, private val config: FlowConfig) {
     if (git.currentBranch() == branch) git.text("merge", "--ff-only", remote) else git.text("fetch", ".", "$remote:refs/heads/$branch")
   }
 
+  val isShared: Boolean get() = hasRemote
+
+  /** The names of all the branches, the ones of the server too. */
+  fun all(): List<String> =
+    git.text("for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/${config.origin}").lines()
+      .map { it.removePrefix("refs/heads/").removePrefix("refs/remotes/${config.origin}/") }.filter { it.isNotEmpty() && it != "HEAD" }.distinct()
+
+  /** The branches with work: the local ones, and the features and the bugfixes of the colleagues. */
+  fun work(): List<String> {
+    val fixed = config.environments + listOfNotNull(config.production, config.develop)
+    return all().filter { it !in fixed && config.kind(it)?.first != BranchKind.SUPPORT && (git.commit("refs/heads/$it") != null || config.kind(it) != null) }
+  }
+
+  /** The branch from which [branch] started, and to which it goes back. */
+  fun base(branch: String): String =
+    git.run("config", "--get", "gitflow.branch.$branch.base").out.trim().takeIf { it.isNotEmpty() && (git.commit("refs/heads/$it") != null || hasRemoteBranch(it)) }
+      ?: config.develop ?: config.production
+
   fun hasRemoteBranch(branch: String): Boolean = git.commit("refs/remotes/${config.origin}/$branch") != null
 
   fun hotfixVersions(): List<String> =
@@ -40,22 +58,28 @@ class Branches(private val git: FlowGit, private val config: FlowConfig) {
   }
 
   /** The version to propose for the next hotfix. It follows the versions of the server and the ones that are only local. */
-  fun nextVersion(): String? {
+  fun nextVersion(): String? = VersionNumber.next(versions(), hotfixVersions())
+
+  /** The version to propose for the next release, for example `v1.3.0` after `v1.2.7`. */
+  fun nextRelease(): String? =
+    VersionNumber.nextRelease(versions() + all().mapNotNull { branch -> config.kind(branch)?.takeIf { it.first == BranchKind.RELEASE }?.second })
+
+  private fun versions(): List<String> {
     val tags = listOf("refs/heads/${config.production}", "refs/remotes/${config.origin}/${config.production}")
       .filter { git.commit(it) != null }.flatMap { git.text("tag", "--merged", it).lines() }
-    return VersionNumber.next(tags.filter { it.startsWith(config.tagPrefix) }.map { it.removePrefix(config.tagPrefix) }, hotfixVersions())
+    return tags.filter { it.startsWith(config.tagPrefix) }.map { it.removePrefix(config.tagPrefix) }
   }
 }
 
 /** Runs the hooks of git-flow (AVH edition), for example `pre-flow-hotfix-start`. */
-class Hooks(private val git: FlowGit, private val config: FlowConfig) {
+class Hooks(private val git: FlowGit, private val config: FlowConfig, private val kind: BranchKind = BranchKind.HOTFIX) {
   fun before(action: String, vararg args: String) {
-    val exitCode = run("pre-flow-hotfix-$action", args) ?: return
-    if (exitCode != 0) throw FlowException(GitflowBundle.message("error.hook", "pre-flow-hotfix-$action", exitCode))
+    val exitCode = run("pre-flow-${kind.id}-$action", args) ?: return
+    if (exitCode != 0) throw FlowException(GitflowBundle.message("error.hook", "pre-flow-${kind.id}-$action", exitCode))
   }
 
   fun after(action: String, vararg args: String) {
-    run("post-flow-hotfix-$action", args)
+    run("post-flow-${kind.id}-$action", args)
   }
 
   private fun run(name: String, args: Array<out String>): Int? {
@@ -112,13 +136,31 @@ class HotfixStart(private val git: FlowGit, private val config: FlowConfig) {
 /** What a finish meets. The dialog shows it before the first change. */
 class FinishPreview(val branch: String, val version: String, val commits: List<FlowCommit>, val isDirty: Boolean, val conflicts: Map<String, List<String>>)
 
-class HotfixFinish(private val git: FlowGit, private val config: FlowConfig, val branch: String) {
-  private val branches = Branches(git, config)
-  private val version = config.hotfixVersion(branch) ?: throw FlowException(GitflowBundle.message("error.no.hotfix", branch))
-  private val tag = config.tag(version)
-
+/** The end of a branch. */
+interface BranchFinish {
   /** Fetches, updates the branches and tries the merges without the working folder. */
-  fun preview(): FinishPreview {
+  fun preview(): FinishPreview
+
+  /** The result is false when the user did not solve a conflict. */
+  fun finish(push: Boolean, resolver: ConflictResolver): Boolean
+}
+
+/** The finish of a hotfix or of a release. */
+class HotfixFinish(private val git: FlowGit, private val config: FlowConfig, val branch: String) : BranchFinish {
+  private val branches = Branches(git, config)
+  private val kind: BranchKind
+  private val version: String
+
+  init {
+    val (kind, version) = config.kind(branch)?.takeIf { it.first.isVersion } ?: throw FlowException(GitflowBundle.message("error.no.hotfix", branch))
+    this.kind = kind
+    this.version = version
+  }
+
+  private val tag = config.tag(version)
+  private val merge = FileMerge(git)
+
+  override fun preview(): FinishPreview {
     branches.fetch()
     val targets = listOfNotNull(config.production, config.develop)
     (targets + branch).forEach(branches::update)
@@ -136,9 +178,7 @@ class HotfixFinish(private val git: FlowGit, private val config: FlowConfig, val
       // The develop branch gets the production branch after the merge.
       source = git.text("commit-tree", merge.hash, "-p", ours, "-p", source, "-m", "preview")
     }
-    val commits = git.raw("log", "--format=%H%x1f%P%x1f%an%x1f%at%x1f%s", "refs/heads/${config.production}..refs/heads/$branch").lines().mapNotNull { line ->
-      line.split('\u001f').takeIf { it.size == 5 }?.let { FlowCommit(it[0], it[1].split(' '), it[2], java.time.Instant.ofEpochSecond(it[3].toLong()), it[4], "") }
-    }
+    val commits = git.log("refs/heads/${config.production}..refs/heads/$branch")
     val isDirty = git.text("status", "--porcelain", "--untracked-files=no").isNotEmpty()
     return FinishPreview(branch, version, commits, isDirty, conflicts)
   }
@@ -147,7 +187,7 @@ class HotfixFinish(private val git: FlowGit, private val config: FlowConfig, val
    * Merges the hotfix into the production branch, makes the tag and merges the tag into the develop branch, as git-flow
    * does. Each step looks at the repository first, so a second call goes on after a step that failed.
    */
-  fun finish(push: Boolean, resolver: ConflictResolver): Boolean {
+  override fun finish(push: Boolean, resolver: ConflictResolver): Boolean {
     git.requireClean()
     val tip = git.commit("refs/heads/$branch") ?: throw FlowException(GitflowBundle.message("error.branch", branch))
     val production = "refs/heads/${config.production}"
@@ -155,18 +195,18 @@ class HotfixFinish(private val git: FlowGit, private val config: FlowConfig, val
     val tagged = git.commit("refs/tags/$tag")
     if (tagged != null && !(git.isAncestor(tip, tagged) && git.isAncestor(tagged, production))) throw FlowException(GitflowBundle.message("error.tag.exists", tag))
 
-    val hooks = Hooks(git, config)
+    val hooks = Hooks(git, config, kind)
     val args = arrayOf(tag, config.origin, branch)
     hooks.before("finish", *args)
     if (!git.isAncestor(tip, production)) {
       val task = git.run("config", "--get", "gitflow.branch.$branch.${HotfixStart.TASK}").out.trim()
       val message = listOfNotNull("Merge branch '$branch'", task.ifEmpty { null }?.let { "Task: $it" })
-      if (!merge(config.production, branch, message, resolver)) return false
+      if (!merge.run(config.production, branch, message, branch, resolver)) return false
     }
     if (tagged == null) git.text("tag", "-a", tag, "-m", tag, production)
     val develop = config.develop
     if (develop != null && !git.isAncestor("refs/tags/$tag", "refs/heads/$develop")) {
-      if (!merge(develop, "refs/tags/$tag", listOf("Merge tag '$tag' into $develop"), resolver)) return false
+      if (!merge.run(develop, "refs/tags/$tag", listOf("Merge tag '$tag' into $develop"), branch, resolver)) return false
     }
     hooks.after("finish", *args)
     if (push) {
@@ -182,26 +222,4 @@ class HotfixFinish(private val git: FlowGit, private val config: FlowConfig, val
     git.run("config", "--local", "--remove-section", "gitflow.branch.$branch")
     return true
   }
-
-  private fun merge(target: String, source: String, message: List<String>, resolver: ConflictResolver): Boolean {
-    val before = git.currentBranch()
-    if (before != target) git.text("checkout", target)
-    val output = git.run("merge", "--no-ff", "--no-edit", *message.flatMap { listOf("-m", it) }.toTypedArray(), source)
-    if (output.exitCode == 0) return true
-    if (git.text("ls-files", "--unmerged").isNotEmpty()) {
-      if (resolver.resolve(target, source.removePrefix("refs/tags/")) && git.text("ls-files", "--unmerged").isEmpty()) {
-        // The merge dialog can make the commit itself.
-        if (Files.exists(mergeHead())) git.text("commit", "--no-edit")
-        return true
-      }
-      git.run("merge", "--abort")
-      git.run("checkout", branch)
-      return false
-    }
-    git.run("merge", "--abort")
-    git.run("checkout", branch)
-    throw FlowException(output.error.trim().ifEmpty { output.out.trim() })
-  }
-
-  private fun mergeHead(): Path = git.root.resolve(git.text("rev-parse", "--git-path", "MERGE_HEAD"))
 }

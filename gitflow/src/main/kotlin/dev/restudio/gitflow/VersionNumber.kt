@@ -22,6 +22,13 @@ data class VersionNumber(val letters: String, val numbers: List<Int>) : Comparab
       return VersionNumber(letters, numbers.split('.').map(String::toInt))
     }
 
+    /** The first version of the next line: `v1.3.0` after `v1.2.7`, and `2.4` after `2.3`. */
+    fun nextRelease(used: Collection<String>): String? {
+      val last = used.mapNotNull(::parse).maxOrNull() ?: return null
+      val numbers = last.numbers
+      return if (numbers.size < 3) last.next().toString() else last.copy(numbers = listOf(numbers[0], numbers[1] + 1) + numbers.drop(2).map { 0 }).toString()
+    }
+
     /**
      * The version after the highest one in [released]. [started] has the versions of the hotfix branches: a colleague can
      * have the next version already. Only the branches with the same first numbers count.

@@ -15,6 +15,7 @@ import com.intellij.openapi.wm.StatusBar
 import com.intellij.openapi.wm.StatusBarWidget
 import com.intellij.openapi.wm.StatusBarWidgetFactory
 import com.intellij.openapi.wm.impl.status.widget.StatusBarWidgetsManager
+import dev.restudio.gitflow.BranchKind
 import dev.restudio.gitflow.FlowConfig
 import dev.restudio.gitflow.GitflowBundle
 import git4idea.repo.GitRepository
@@ -45,14 +46,14 @@ class FlowStatusWidgetUpdater(private val project: Project) : VcsRepositoryMappi
   override fun mappingChanged() = project.service<StatusBarWidgetsManager>().updateWidget(FlowStatusWidgetFactory::class.java)
 }
 
-/** Shows `Git Flow`, or the hotfix of the current branch, for example `Git Flow: v1.0.4`. The click opens the Git Flow menu. */
+/** Shows `Git Flow`, or the name of the current branch, for example `Git Flow: v1.0.4`. The click opens the Git Flow menu. */
 class FlowStatusWidget(private val project: Project, private val scope: CoroutineScope) :
   StatusBarWidget, StatusBarWidget.MultipleTextValuesPresentation {
   private var statusBar: StatusBar? = null
 
-  /** The version of the hotfix on the current branch. */
+  /** The kind of the current branch, and its name without the prefix. */
   @Volatile
-  private var hotfix: String? = null
+  private var branch: Pair<BranchKind, String>? = null
 
   override fun ID(): String = ID
 
@@ -67,9 +68,9 @@ class FlowStatusWidget(private val project: Project, private val scope: Coroutin
     connection.subscribe(VcsRepositoryManager.VCS_REPOSITORY_MAPPING_UPDATED, VcsRepositoryMappingListener { changes.tryEmit(Unit) })
     scope.launch {
       changes.collectLatest {
-        val next = runInterruptible(Dispatchers.IO) { GitRepositoryManager.getInstance(project).repositories.firstNotNullOfOrNull(::readHotfix) }
-        if (next == hotfix) return@collectLatest
-        hotfix = next
+        val next = runInterruptible(Dispatchers.IO) { GitRepositoryManager.getInstance(project).repositories.firstNotNullOfOrNull(::readBranch) }
+        if (next == branch) return@collectLatest
+        branch = next
         withContext(Dispatchers.EDT) { statusBar.updateWidget(ID) }
       }
     }
@@ -79,16 +80,16 @@ class FlowStatusWidget(private val project: Project, private val scope: Coroutin
     statusBar = null
   }
 
-  private fun readHotfix(repository: GitRepository): String? {
+  private fun readBranch(repository: GitRepository): Pair<BranchKind, String>? {
     val branch = repository.currentBranchName ?: return null
-    return FlowConfig.load(IdeGit(repository))?.hotfixVersion(branch)
+    return FlowConfig.load(IdeGit(repository))?.kind(branch)
   }
 
   override fun getSelectedValue(): String =
-    hotfix?.let { GitflowBundle.message("widget.hotfix", it) } ?: GitflowBundle.message("group.ReStudio.Gitflow.text")
+    branch?.let { GitflowBundle.message("widget.hotfix", it.second) } ?: GitflowBundle.message("group.ReStudio.Gitflow.text")
 
   override fun getTooltipText(): String =
-    hotfix?.let { GitflowBundle.message("widget.tooltip.hotfix", it) } ?: GitflowBundle.message("widget.tooltip")
+    branch?.let { GitflowBundle.message("widget.tooltip.hotfix", it.second, it.first.id) } ?: GitflowBundle.message("widget.tooltip")
 
   override fun getPopup(): JBPopup {
     // The context of the window has the open file, and the actions work in the repository of that file.

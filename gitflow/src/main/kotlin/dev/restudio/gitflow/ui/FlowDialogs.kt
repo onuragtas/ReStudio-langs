@@ -4,7 +4,6 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.application.asContextElement
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.ui.ValidationInfo
 import com.intellij.openapi.util.NlsContexts
@@ -23,10 +22,8 @@ import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import dev.restudio.gitflow.Branches
 import dev.restudio.gitflow.ChangePlan
-import dev.restudio.gitflow.FinishPreview
 import dev.restudio.gitflow.FlowConfig
 import dev.restudio.gitflow.GitflowBundle
-import dev.restudio.gitflow.HotfixFinish
 import dev.restudio.gitflow.HotfixStart
 import dev.restudio.gitflow.PlanStep
 import kotlinx.coroutines.CancellationException
@@ -36,7 +33,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import javax.swing.JComponent
-import javax.swing.SwingConstants
 import javax.swing.table.AbstractTableModel
 
 /** A row of the change table. [note] tells where the change is, for example its version. */
@@ -54,9 +50,9 @@ class HotfixRequest(
   val confirm: String? = null,
 )
 
-private fun html(lines: List<String>): String = "<html>" + lines.joinToString("<br>") { StringUtil.escapeXmlEntities(it) } + "</html>"
+internal fun html(lines: List<String>): String = "<html>" + lines.joinToString("<br>") { StringUtil.escapeXmlEntities(it) } + "</html>"
 
-private fun files(files: List<String>): String = files.take(5).joinToString() + if (files.size > 5) ", …" else ""
+internal fun files(files: List<String>): String = files.take(5).joinToString() + if (files.size > 5) ", …" else ""
 
 /** Asks for the version of a new hotfix. With a plan, it also shows the changes and the files with a conflict. */
 class HotfixDialog(private val project: Project, private val git: IdeGit, private val config: FlowConfig, private val request: HotfixRequest) : DialogWrapper(project) {
@@ -202,74 +198,5 @@ class HotfixDialog(private val project: Project, private val git: IdeGit, privat
       request.rows[row].isSelected = value == true
       showPreview()
     }
-  }
-}
-
-/** Shows what the finish of a hotfix does, before the first change. */
-class FinishDialog(private val project: Project, private val git: IdeGit, private val config: FlowConfig, branches: List<String>, selected: String?) : DialogWrapper(project) {
-  private val branchBox = ComboBox(branches.toTypedArray())
-  private val pushBox = JBCheckBox(GitflowBundle.message("finish.push", listOfNotNull(config.production, config.develop).joinToString()))
-  private val preview = JBLabel()
-  private var job: Job? = null
-  private val modality = ModalityState.any().asContextElement()
-
-  val branch: String get() = branchBox.selectedItem as String
-  val push: Boolean get() = pushBox.isSelected
-
-  init {
-    preview.verticalAlignment = SwingConstants.TOP
-    title = GitflowBundle.message("finish.title")
-    setOKButtonText(GitflowBundle.message("finish.button"))
-    if (selected != null) branchBox.selectedItem = selected
-    branchBox.addActionListener { showPreview() }
-    init()
-    showPreview()
-  }
-
-  override fun createCenterPanel(): JComponent = panel {
-    row(GitflowBundle.message("finish.branch")) { cell(branchBox).align(AlignX.FILL).focused() }
-    row { text(GitflowBundle.message(if (config.develop == null) "finish.steps.production" else "finish.steps", config.production, config.develop.orEmpty())) }
-    row { cell(JBScrollPane(preview).apply { border = JBUI.Borders.empty() }).align(Align.FILL) }.resizableRow()
-    row { cell(pushBox) }
-  }.apply { preferredSize = JBUI.size(560, 320) }
-
-  private fun showPreview() {
-    job?.cancel()
-    isOKActionEnabled = false
-    preview.foreground = UIUtil.getContextHelpForeground()
-    preview.text = GitflowBundle.message("finish.preview.running")
-    val branch = branch
-    job = FlowRunner.getInstance(project).scope.launch {
-      val result = runCatching { runInterruptible(Dispatchers.IO) { HotfixFinish(git, config, branch).preview() } }
-      withContext(Dispatchers.EDT + modality) {
-        if (isDisposed) return@withContext
-        result.onFailure { if (it !is CancellationException) show(listOf(it.message ?: it.javaClass.simpleName), true) }
-        result.onSuccess {
-          isOKActionEnabled = !it.isDirty
-          show(lines(it), it.isDirty || it.conflicts.isNotEmpty())
-        }
-      }
-    }
-  }
-
-  private fun lines(preview: FinishPreview): List<String> = buildList {
-    if (preview.isDirty) add(GitflowBundle.message("error.dirty"))
-    for ((target, files) in preview.conflicts) add(GitflowBundle.message("finish.preview.conflict", target, files(files)))
-    if (preview.commits.isEmpty()) add(GitflowBundle.message("finish.preview.continue")) else {
-      if (preview.conflicts.isEmpty()) add(GitflowBundle.message("finish.preview.clean"))
-      add(GitflowBundle.message("finish.preview.commits", preview.commits.size))
-      preview.commits.take(10).forEach { add("• ${it.subject} (${it.author})") }
-      if (preview.commits.size > 10) add("…")
-    }
-  }
-
-  private fun show(lines: List<String>, isProblem: Boolean) {
-    preview.foreground = if (isProblem) JBColor.RED else UIUtil.getLabelForeground()
-    preview.text = html(lines)
-  }
-
-  override fun dispose() {
-    job?.cancel()
-    super.dispose()
   }
 }

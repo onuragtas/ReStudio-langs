@@ -3,8 +3,9 @@
   <name>ReStudio Gitflow</name>
   <vendor>ReStudio</vendor>
   <description><![CDATA[
-    Versions and hotfixes with Git: a list of the released versions, the start and the finish of a hotfix, and the undo
-    and the redo of a version, of a merge request or of a task. The plugin reads the settings of git-flow (AVH edition)
+    Versions and branches with Git: a list of the released versions, the start and the finish of hotfixes, features and
+    releases, the merge of a feature into a test branch or a hotfix, and the undo and the redo of a version, of a merge
+    request or of a task. The plugin reads the settings of git-flow (AVH edition)
     and does not need the <code>git flow</code> command.
   ]]></description>
 
@@ -31,6 +32,19 @@
       <separator/>
       <action id="ReStudio.Gitflow.StartHotfix" class="dev.restudio.gitflow.ui.StartHotfixAction" icon="AllIcons.General.Add"/>
       <action id="ReStudio.Gitflow.FinishHotfix" class="dev.restudio.gitflow.ui.FinishHotfixAction" icon="AllIcons.Actions.Checked"/>
+      <separator/>
+      <action id="ReStudio.Gitflow.StartFeature" class="dev.restudio.gitflow.ui.StartFeatureAction" icon="AllIcons.Vcs.Branch"/>
+      <group id="ReStudio.Gitflow.StartOther" popup="true">
+        <action id="ReStudio.Gitflow.StartBugfix" class="dev.restudio.gitflow.ui.StartBugfixAction"/>
+        <action id="ReStudio.Gitflow.StartRelease" class="dev.restudio.gitflow.ui.StartReleaseAction"/>
+        <action id="ReStudio.Gitflow.StartSupport" class="dev.restudio.gitflow.ui.StartSupportAction"/>
+      </group>
+      <action id="ReStudio.Gitflow.FinishBranch" class="dev.restudio.gitflow.ui.FinishBranchAction"/>
+      <separator/>
+      <action id="ReStudio.Gitflow.SendToEnvironment" class="dev.restudio.gitflow.ui.SendToEnvironmentAction" icon="AllIcons.Actions.Upload"/>
+      <action id="ReStudio.Gitflow.TakeIntoHotfix" class="dev.restudio.gitflow.ui.TakeIntoHotfixAction" icon="AllIcons.Vcs.Merge"/>
+      <action id="ReStudio.Gitflow.CreateMergeRequest" class="dev.restudio.gitflow.ui.CreateMergeRequestAction"/>
+      <action id="ReStudio.Gitflow.UpdateEnvironments" class="dev.restudio.gitflow.ui.UpdateEnvironmentsAction" icon="AllIcons.Actions.Refresh"/>
       <separator/>
       <action id="ReStudio.Gitflow.GoBack" class="dev.restudio.gitflow.ui.GoBackToVersionAction" icon="AllIcons.Actions.Rollback"/>
       <action id="ReStudio.Gitflow.UndoVersion" class="dev.restudio.gitflow.ui.UndoVersionAction" icon="AllIcons.Actions.Undo"/>
