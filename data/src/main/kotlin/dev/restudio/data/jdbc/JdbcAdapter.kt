@@ -15,6 +15,7 @@ import dev.restudio.data.api.SqlStyle
 import dev.restudio.data.console.ExplainPlan
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.TlsMode
+import dev.restudio.data.net.LoginSource
 import dev.restudio.data.model.TlsSupport
 import dev.restudio.data.schema.SchemaObjects
 import java.sql.Connection
@@ -124,7 +125,13 @@ class JdbcAdapter(private val dialect: JdbcDialect) : DataAdapter {
     // A native URL can hold the user and the password. Then they take the place of the fields.
     val target = if (config.usesUrl) NativeUrls.toJdbc(config.url.trim(), dialect) else null
     (target?.user ?: config.user).takeIf { it.isNotEmpty() }?.let { properties["user"] = it }
-    (target?.password ?: password)?.takeIf { it.isNotEmpty() }?.let { properties["password"] = it }
+    // SQL Server takes the token of Entra ID in its own property, and then it takes no user.
+    val isToken = dialect == JdbcDialect.SQLSERVER && config.login == LoginSource.ENTRA_ID
+    if (isToken) properties.remove("user")
+    // A password in the URL is older than the login source, so the source wins.
+    val secret = if (config.login == LoginSource.PASSWORD) target?.password ?: password else password
+    secret?.takeIf { it.isNotEmpty() }?.let { properties[if (isToken) "accessToken" else "password"] = it }
+    if (config.login == LoginSource.KERBEROS) properties.putAll(kerberos())
     val url = if (target != null) userUrl(target.url) else dialect.url(config)
     // With a URL, the TLS setting "off" leaves the TLS parameters to the URL.
     if (!config.usesUrl || config.tlsMode != TlsMode.DISABLE) dialect.tls(config, properties)
@@ -142,6 +149,14 @@ class JdbcAdapter(private val dialect: JdbcDialect) : DataAdapter {
       connection.createStatement().use { it.execute("ALTER SESSION SET NLS_NUMERIC_CHARACTERS = '.,'") }
     }
     return JdbcSession(dialect, connection)
+  }
+
+  /** The drivers use the ticket of the [javax.security.auth.Subject] in which the connection opens. */
+  private fun kerberos(): Map<String, String> = when (dialect) {
+    JdbcDialect.POSTGRESQL -> mapOf("jaasLogin" to "false", "gsslib" to "gssapi")
+    JdbcDialect.SQLSERVER -> mapOf("integratedSecurity" to "true", "authenticationScheme" to "JavaKerberos")
+    JdbcDialect.ORACLE -> mapOf("oracle.net.authentication_services" to "(KERBEROS5)", "oracle.net.kerberos5_mutual_authentication" to "true")
+    JdbcDialect.MYSQL, JdbcDialect.SQLITE -> emptyMap()
   }
 
   /**
@@ -560,10 +575,11 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
     }
     statement.resultSet.use { rows ->
       val columns = (1..rows.metaData.columnCount).map { rows.metaData.getColumnLabel(it) }
+      val spatial = columns.indices.associateWith { SpatialValues.reader(dialect, rows.metaData.getColumnTypeName(it + 1).orEmpty()) }
       val data = mutableListOf<List<String?>>()
       while (data.size < MAX_ROWS && rows.next()) {
         // For a BOOLEAN of Oracle, getString gives "false" also for a null.
-        data += columns.indices.map { rows.getString(it + 1).takeUnless { rows.wasNull() } }
+        data += columns.indices.map { i -> spatial[i]?.invoke(rows, i + 1) ?: rows.getString(i + 1).takeUnless { rows.wasNull() } }
       }
       val more = rows.next()
       val target = runCatching { editTarget(text, columns) }.getOrNull()

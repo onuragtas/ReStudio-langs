@@ -57,8 +57,13 @@ object ConnectionImport {
     val dialog = ConnectionDialog(project, config, found.password)
     if (!dialog.showAndGet()) return
     save(project, listOf(New(config, dialog.password.ifEmpty { null }, found)))
-    val sshSecret = dialog.sshSecret.ifEmpty { null } ?: return
-    DataSessions.getInstance(project).scope.launch(Dispatchers.IO) { DataPasswords.setSsh(config.id, sshSecret) }
+    val sshSecret = dialog.sshSecret.ifEmpty { null }
+    val proxyPassword = dialog.proxyPassword.ifEmpty { null }
+    if (sshSecret == null && proxyPassword == null) return
+    DataSessions.getInstance(project).scope.launch(Dispatchers.IO) {
+      DataPasswords.setSsh(config.id, sshSecret)
+      DataPasswords.setProxy(config.id, proxyPassword)
+    }
   }
 
   /** Reads the whole project and shows the result. */

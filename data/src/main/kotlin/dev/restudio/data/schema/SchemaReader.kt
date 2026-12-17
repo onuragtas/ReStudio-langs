@@ -91,6 +91,8 @@ class SchemaReader(private val session: JdbcSession) {
     val digits = rows.getInt("DECIMAL_DIGITS")
     val sqlType = rows.getInt("DATA_TYPE")
     type = when {
+      // The driver also gives a size for a geometry and for a GUID, and the server does not read it there.
+      dialect == JdbcDialect.SQLSERVER && sqlType in SIZED_TYPES && type.lowercase() !in SQLSERVER_SIZED -> type
       sqlType in SIZED_TYPES && dialect == JdbcDialect.SQLSERVER && size > SQLSERVER_MAX_SIZE -> "$type(max)"
       sqlType in SIZED_TYPES && size in 1 until UNLIMITED_SIZE && !type.contains('(') -> "$type($size)"
       sqlType in DECIMAL_TYPES && size in 1 until MAX_PRECISION && !type.contains('(') && !type.startsWith("serial") ->
@@ -254,6 +256,7 @@ class SchemaReader(private val session: JdbcSession) {
     private val TABLE_TYPES = arrayOf("TABLE", "PARTITIONED TABLE")
     private val NUMBER = Regex("""-?\d+(\.\d+)?""")
     private val SIZED_TYPES = setOf(Types.CHAR, Types.VARCHAR, Types.NCHAR, Types.NVARCHAR, Types.BINARY, Types.VARBINARY)
+    private val SQLSERVER_SIZED = setOf("char", "varchar", "nchar", "nvarchar", "binary", "varbinary")
     private val DECIMAL_TYPES = setOf(Types.DECIMAL, Types.NUMERIC)
   }
 }

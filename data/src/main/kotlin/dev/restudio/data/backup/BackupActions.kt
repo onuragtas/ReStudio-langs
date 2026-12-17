@@ -15,6 +15,7 @@ import dev.restudio.data.api.NodeKind
 import dev.restudio.data.jdbc.JdbcSession
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataKind
+import dev.restudio.data.model.DataConnector
 import dev.restudio.data.model.DataPasswords
 import dev.restudio.data.mongo.MongoSession
 import dev.restudio.data.redis.RedisSession
@@ -115,7 +116,10 @@ object BackupActions {
     val request = dialog.request()
     val title = DataBundle.message("restore.progress", config.name)
     run(project, title, { explorer.refreshConnection(config.id) }) { monitor ->
-      TransferDialog.open(config).use { session -> Backups.restore(request, session, DataPasswords.get(config.id), monitor) }
+      TransferDialog.open(config).use { session ->
+        val (own, password) = DataConnector.credentials(config, DataPasswords.get(config.id))
+        Backups.restore(request.copy(config = own), session, password, monitor)
+      }
     }
   }
 
@@ -124,7 +128,10 @@ object BackupActions {
     BackupFileNames.remember(request.file)
     val title = DataBundle.message("backup.progress", request.config.name)
     run(project, title, null) { monitor ->
-      val result = TransferDialog.open(request.config).use { session -> Backups.backup(request, session, DataPasswords.get(request.config.id), monitor) }
+      val result = TransferDialog.open(request.config).use { session ->
+        val (own, password) = DataConnector.credentials(request.config, DataPasswords.get(request.config.id))
+        Backups.backup(request.copy(config = own), session, password, monitor)
+      }
       if (result.ok && Files.isRegularFile(request.file)) {
         val scope = (request.path.values.toList() + request.objects.take(MAX_SCOPE) + listOfNotNull(request.pattern.ifEmpty { null })).joinToString("/")
         BackupHistory.getInstance().add(BackupEntry(request.config.id, request.file.toString(), System.currentTimeMillis(), Files.size(request.file),

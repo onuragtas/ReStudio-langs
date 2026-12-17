@@ -19,6 +19,7 @@ import com.intellij.ui.dsl.builder.selected
 import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.layout.ComponentPredicate
+import com.intellij.ui.layout.and
 import com.intellij.util.ui.JBUI
 import dev.restudio.data.DataBundle
 import dev.restudio.data.model.ConnectionConfig
@@ -28,6 +29,8 @@ import dev.restudio.data.model.DataConnector
 import dev.restudio.data.model.DataKind
 import dev.restudio.data.model.MongoDriver
 import dev.restudio.data.model.TlsMode
+import dev.restudio.data.net.LoginSource
+import dev.restudio.data.net.NetworkRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.event.ActionEvent
@@ -43,11 +46,16 @@ class ConnectionDialog(
   private val config: ConnectionConfig,
   password: String?,
   sshSecret: String? = null,
+  proxyPassword: String? = null,
 ) : DialogWrapper(project) {
   private val databaseLabel = javax.swing.JLabel()
   private val passwordLabel = javax.swing.JLabel()
   private val passwordField = JBPasswordField().apply { text = password.orEmpty() }
   private val sshSecretField = JBPasswordField().apply { text = sshSecret.orEmpty() }
+  private val proxyPasswordField = JBPasswordField().apply { text = proxyPassword.orEmpty() }
+  private lateinit var loginBox: JComboBox<LoginSource>
+  private lateinit var routeBox: JComboBox<NetworkRoute>
+  private lateinit var networkBox: JComboBox<String>
   private val sshPortField = JBTextField(config.sshPort.toString(), 6)
   private lateinit var kindBox: JComboBox<DataKind>
   private val portField = JBTextField(config.port.takeIf { it > 0 }?.toString().orEmpty(), 6)
@@ -66,6 +74,15 @@ class ConnectionDialog(
 
   /** The SSH password or key passphrase that the user typed. */
   val sshSecret: String get() = String(sshSecretField.password)
+
+  val proxyPassword: String get() = String(proxyPasswordField.password)
+
+  /** True while [test] is true for the selection of [box]. */
+  private fun <T> whenSelected(box: JComboBox<T>, test: (T?) -> Boolean) = object : ComponentPredicate() {
+    @Suppress("UNCHECKED_CAST")
+    override fun invoke() = test(box.selectedItem as T?)
+    override fun addListener(listener: (Boolean) -> Unit) = box.addItemListener { listener(invoke()) }
+  }
 
   private val content = panel {
     row(DataBundle.message("dialog.name")) { textField().bindText(config::name).align(AlignX.FILL).focused() }
@@ -122,7 +139,35 @@ class ConnectionDialog(
     row("") { comment(DataBundle.message("dialog.consul.comment")) }.visibleIf(consul)
     row(databaseLabel) { textField().bindText(config::database).align(AlignX.FILL) }.visibleIf(server).enabledIf(noUrl)
     row(DataBundle.message("dialog.user")) { textField().bindText(config::user).align(AlignX.FILL) }.visibleIf(server)
-    row(passwordLabel) { cell(passwordField).align(AlignX.FILL) }.visibleIf(server)
+    row(DataBundle.message("dialog.login")) {
+      // The list has the sources that fit the type. Another type can remove the selected one.
+      fun sources(kind: DataKind) = LoginSource.entries.filter { it.fits(kind) || it == LoginSource.PASSWORD }
+      loginBox = comboBox(sources(config.kind), com.intellij.ui.dsl.listCellRenderer.textListCellRenderer("") { it: LoginSource -> DataBundle.message("dialog.login." + it.key) })
+        .bindItem({ config.login }, { config.login = it ?: LoginSource.PASSWORD }).component
+      kindBox.addItemListener {
+        val before = loginBox.selectedItem
+        val sources = sources(kindBox.selectedItem as DataKind)
+        loginBox.model = com.intellij.ui.CollectionComboBoxModel(sources, before.takeIf { it in sources } as LoginSource? ?: LoginSource.PASSWORD)
+        // A new model tells no item listener about its selection.
+        loginBox.itemListeners.forEach { listener -> listener.itemStateChanged(java.awt.event.ItemEvent(loginBox, java.awt.event.ItemEvent.ITEM_STATE_CHANGED, loginBox.selectedItem, java.awt.event.ItemEvent.SELECTED)) }
+      }
+    }.visibleIf(server)
+    row(passwordLabel) { cell(passwordField).align(AlignX.FILL) }.visibleIf(server and whenSelected(loginBox) { it == LoginSource.PASSWORD })
+    for (source in LoginSource.entries.filter { it != LoginSource.PASSWORD }) {
+      val selected = server and whenSelected(loginBox) { it == source }
+      if (source.needsReference) row(DataBundle.message("dialog.login.reference." + source.key)) {
+        // Each source has its own row, so the comment fits. The selected row gives the value.
+        val field = JBTextField(config.loginReference)
+        cell(field).align(AlignX.FILL)
+          .onApply { if (loginBox.selectedItem == source) config.loginReference = field.text }
+          .onIsModified { loginBox.selectedItem == source && field.text != config.loginReference }
+          .comment(DataBundle.message("dialog.login.comment." + source.key))
+      }.visibleIf(selected)
+      else row("") { comment(DataBundle.message("dialog.login.comment." + source.key)) }.visibleIf(selected)
+    }
+    row(DataBundle.message("dialog.login.field")) {
+      textField().bindText(config::loginField).columns(16).comment(DataBundle.message("dialog.login.field.comment"))
+    }.visibleIf(server and whenSelected(loginBox) { it?.needsReference == true })
     val mongo = object : ComponentPredicate() {
       override fun invoke() = kindBox.selectedItem == DataKind.MONGODB
       override fun addListener(listener: (Boolean) -> Unit) {
@@ -147,6 +192,54 @@ class ConnectionDialog(
       textFieldWithBrowseButton(FileChooserDescriptorFactory.singleFile().withTitle(DataBundle.message("dialog.file.title")), project)
         .bindText(config::file).align(AlignX.FILL)
     }.visibleIf(usesFile)
+    val others = DataConnections.getInstance().all.filter { it.id != config.id && it.networkOf.isEmpty() && (it.sshEnabled || it.route != NetworkRoute.DIRECT || it.id == config.networkOf) }
+    if (others.isNotEmpty()) row(DataBundle.message("dialog.network.of")) {
+      val names = others.associate { it.id to it.name }
+      networkBox = comboBox(listOf("") + others.map { it.id }, com.intellij.ui.dsl.listCellRenderer.textListCellRenderer("") { it: String -> names[it] ?: DataBundle.message("dialog.network.own") })
+        .bindItem({ config.networkOf }, { config.networkOf = it.orEmpty() })
+        .comment(DataBundle.message("dialog.network.of.comment")).component
+    }.visibleIf(server)
+    else networkBox = JComboBox(arrayOf(""))
+    val ownNetwork = server and whenSelected(networkBox) { it.isNullOrEmpty() }
+    collapsibleGroup(DataBundle.message("dialog.network")) {
+      row(DataBundle.message("dialog.route")) {
+        routeBox = comboBox(NetworkRoute.entries, com.intellij.ui.dsl.listCellRenderer.textListCellRenderer("") { it: NetworkRoute -> DataBundle.message("dialog.route." + it.key) })
+          .bindItem({ config.route }, { config.route = it ?: NetworkRoute.DIRECT }).component
+        routeBox.addItemListener { SwingUtilities.invokeLater(::fitHeight) }
+      }
+      val proxy = whenSelected(routeBox) { it?.isProxy == true }
+      row(DataBundle.message("dialog.host")) {
+        textField().bindText(config::proxyHost).align(AlignX.FILL)
+        label(DataBundle.message("dialog.port"))
+        intTextField(1..65535).bindIntText(config::proxyPort).columns(6)
+      }.visibleIf(proxy)
+      row(DataBundle.message("dialog.user")) { textField().bindText(config::proxyUser).align(AlignX.FILL).comment(DataBundle.message("dialog.proxy.user.comment")) }.visibleIf(proxy)
+      row(DataBundle.message("dialog.password")) { cell(proxyPasswordField).align(AlignX.FILL) }.visibleIf(proxy)
+      val kubernetes = whenSelected(routeBox) { it == NetworkRoute.KUBERNETES }
+      row(DataBundle.message("dialog.kube.resource")) { textField().bindText(config::kubeResource).align(AlignX.FILL).comment(DataBundle.message("dialog.kube.comment")) }.visibleIf(kubernetes)
+      row(DataBundle.message("dialog.kube.namespace")) { textField().bindText(config::kubeNamespace).align(AlignX.FILL) }.visibleIf(kubernetes)
+      row(DataBundle.message("dialog.kube.context")) { textField().bindText(config::kubeContext).align(AlignX.FILL).comment(DataBundle.message("dialog.kube.context.comment")) }.visibleIf(kubernetes)
+      row(DataBundle.message("dialog.kube.config")) {
+        textFieldWithBrowseButton(FileChooserDescriptorFactory.singleFile().withTitle(DataBundle.message("dialog.kube.config.title")), project)
+          .bindText(config::kubeConfig).align(AlignX.FILL).comment(DataBundle.message("dialog.kube.config.comment"))
+      }.visibleIf(kubernetes)
+      row(DataBundle.message("dialog.ssm.target")) { textField().bindText(config::awsTarget).align(AlignX.FILL).comment(DataBundle.message("dialog.ssm.comment")) }
+        .visibleIf(whenSelected(routeBox) { it == NetworkRoute.AWS_SSM })
+    }.apply {
+      expanded = config.route != NetworkRoute.DIRECT
+      addExpandedListener { SwingUtilities.invokeLater(::fitHeight) }
+    }.visibleIf(ownNetwork)
+    val aws = object : ComponentPredicate() {
+      override fun invoke() = server() && ((loginBox.selectedItem as LoginSource?)?.isAws == true || ownNetwork() && routeBox.selectedItem == NetworkRoute.AWS_SSM)
+      override fun addListener(listener: (Boolean) -> Unit) {
+        for (box in listOf(kindBox, loginBox, routeBox, networkBox)) box.addItemListener { listener(invoke()) }
+      }
+    }
+    row(DataBundle.message("dialog.aws.profile")) {
+      textField().bindText(config::awsProfile).columns(14)
+      label(DataBundle.message("dialog.aws.region"))
+      textField().bindText(config::awsRegion).columns(12)
+    }.visibleIf(aws)
     collapsibleGroup(DataBundle.message("dialog.ssh")) {
       lateinit var useSsh: com.intellij.ui.dsl.builder.Cell<javax.swing.JCheckBox>
       row { useSsh = checkBox(DataBundle.message("dialog.ssh.use")).bindSelected(config::sshEnabled) }
@@ -169,7 +262,7 @@ class ConnectionDialog(
     }.apply {
       expanded = config.sshEnabled
       addExpandedListener { SwingUtilities.invokeLater(::fitHeight) }
-    }.visibleIf(server)
+    }.visibleIf(ownNetwork)
     // The section is closed when the connection uses the defaults, so the form is shorter.
     collapsibleGroup(DataBundle.message("dialog.environment")) {
       row(DataBundle.message("dialog.connection.type")) {
@@ -224,6 +317,7 @@ class ConnectionDialog(
       }
       SwingUtilities.invokeLater(::fitHeight)
     }
+    for (box in listOf(loginBox, networkBox)) box.addItemListener { SwingUtilities.invokeLater(::fitHeight) }
     customColor.isSelected = config.color.isNotBlank()
     colorPanel.selectedColor = ConnectionDecor.color(config)
     colorPanel.isEnabled = customColor.isSelected
@@ -304,12 +398,25 @@ class ConnectionDialog(
     if (config.usesUrl && config.kind.urlSchemes.none { config.url.trim().startsWith(it) }) {
       return ValidationInfo(DataBundle.message("dialog.error.url", config.kind.urlSchemes.joinToString()), urlField)
     }
-    if (config.usesSsh && (config.usesUrl || config.endpoints().size > 1)) return ValidationInfo(DataBundle.message("ssh.error.cluster"))
+    if (config.usesTunnel && (config.usesUrl || config.endpoints().size > 1)) return ValidationInfo(DataBundle.message("ssh.error.cluster"))
     if (!config.kind.usesFile && portText.toIntOrNull() !in 1..65535) return ValidationInfo(DataBundle.message("dialog.error.port"))
     if (config.kind.usesFile && config.file.isBlank()) return ValidationInfo(DataBundle.message("dialog.error.file"))
     if (config.usesSsh && sshPortField.text.trim().toIntOrNull() !in 1..65535) return ValidationInfo(DataBundle.message("dialog.error.port"))
     if (config.sshEnabled && config.sshHost.isBlank() && !config.kind.usesFile) return ValidationInfo(DataBundle.message("dialog.error.ssh.host"))
+    if (!config.kind.usesFile) networkError()?.let { return ValidationInfo(DataBundle.message(it)) }
     return null
+  }
+
+  /** The key of the message for a missing value in the network or the login settings. */
+  private fun networkError(): String? = when {
+    config.login.needsReference && config.loginReference.isBlank() -> "login.error.reference"
+    config.networkOf.isNotEmpty() -> null
+    config.usesTunnel && config.login == LoginSource.KERBEROS -> "login.error.kerberos.tunnel"
+    config.route.isProxy && config.proxyHost.isBlank() -> "net.error.proxy.host"
+    config.route == NetworkRoute.KUBERNETES && config.kubeResource.isBlank() -> "net.error.kube"
+    config.route == NetworkRoute.AWS_SSM && config.awsTarget.isBlank() -> "net.error.ssm"
+    config.usesSsh && config.route != NetworkRoute.DIRECT && !config.route.isProxy -> "net.error.two"
+    else -> null
   }
 
   override fun doOKAction() {
@@ -329,9 +436,10 @@ class ConnectionDialog(
     }
     val typed = password
     val typedSsh = sshSecret.ifEmpty { null }
+    val typedProxy = proxyPassword
     val error = runWithModalProgressBlocking(project, DataBundle.message("dialog.test.progress")) {
       withContext(Dispatchers.IO) {
-        runCatching { DataConnector.connect(probe, typed, typedSsh).close() }.exceptionOrNull()
+        runCatching { DataConnector.connect(probe, typed, typedSsh, typedProxy).close() }.exceptionOrNull()
       }
     }
     if (error == null) Messages.showInfoMessage(content, DataBundle.message("dialog.test.ok"), DataBundle.message("dialog.test.title"))

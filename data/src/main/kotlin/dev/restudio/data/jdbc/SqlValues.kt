@@ -24,7 +24,7 @@ internal object SqlValues {
       // The driver of SQL Server sends an untyped null as VARBINARY, and the server does not convert it to a FLOAT or a DATE.
       return if (dialect == JdbcDialect.SQLSERVER && type.kind != ColumnKind.OTHER) Value(null, nullType = Types.VARCHAR) else Value(null)
     }
-    return when {
+    return SpatialValues.parameter(dialect, type.name, value) ?: when {
       type.kind == ColumnKind.BOOLEAN && !type.loose -> boolean(dialect, type, value)
       // SQL Server does not read an exponent in a decimal.
       dialect == JdbcDialect.SQLSERVER && type.kind == ColumnKind.DECIMAL -> Value(value.trim().toBigDecimalOrNull()?.toPlainString() ?: value)

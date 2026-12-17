@@ -27,6 +27,8 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.ui.table.JBTable
 import com.intellij.util.ui.JBUI
 import dev.restudio.data.DataBundle
+import dev.restudio.data.geo.MapData
+import dev.restudio.data.geo.MapDialog
 import dev.restudio.data.api.DataNode
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.api.Relation
@@ -801,6 +803,17 @@ class DataGrid(
     ChartDialog(project, columnNames(), shownRows()).show()
   }
 
+  /** Shows the geometries of the shown rows. The column with the focus comes first. */
+  fun showMap() {
+    val columns = columnNames()
+    val rows = shownRows()
+    if (MapData.sources(columns, rows).isEmpty()) {
+      Messages.showInfoMessage(project, DataBundle.message("map.none"), DataBundle.message("map.title"))
+      return
+    }
+    MapDialog(project, columns, rows, focusCell()?.second).show()
+  }
+
   /** Adds [count] new rows of fake data. The column types come from the tree of the table. */
   fun generateFakeRows(count: Int? = null) {
     val node = node ?: return
@@ -989,6 +1002,7 @@ class DataGrid(
         add(action("grid.group", null, { focusCell() != null }) { focusCell()?.let { showGroups(it.second) } })
         add(action("grid.json.expand", null, { focusCell() != null }) { focusCell()?.let { expandJson(it.second) } })
         add(action("grid.chart", null, { table.rowCount > 0 }) { showChart() })
+        add(action("grid.map", null, { table.rowCount > 0 }) { showMap() })
         add(action("grid.fake", null, { model.canInsert && node != null }) { generateFakeRows() })
         add(action("grid.compare", null, { node != null && model.table?.editTarget != null }) { compareWith() })
       },
@@ -1072,6 +1086,7 @@ class DataGrid(
         add(act("grid.filter.clear", null, { it.hasRowFilter }) { it.clearFilters() })
         add(Separator.getInstance())
         add(act("grid.chart", null, { it.table.rowCount > 0 }) { it.showChart() })
+        add(act("grid.map", null, { it.table.rowCount > 0 }) { it.showMap() })
         add(act("grid.fake", null, { it.model.canInsert && it.node != null }) { it.generateFakeRows() })
         add(act("grid.compare", null, { it.node != null && it.model.table?.editTarget != null }) { it.compareWith() })
       }

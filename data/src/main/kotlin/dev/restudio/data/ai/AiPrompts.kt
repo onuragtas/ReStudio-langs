@@ -47,7 +47,8 @@ object SchemaContextReader {
 
   /** The texts of [config] that identify the server or give access to it. */
   fun hiddenTexts(config: ConnectionConfig, password: String?): Set<String> =
-    (config.endpoints().map { it.first } + listOf(config.sshHost, config.user, config.sshUser, config.file, config.url.trim(), password.orEmpty()))
+    (config.endpoints().map { it.first } + listOf(config.sshHost, config.user, config.sshUser, config.file, config.url.trim(), password.orEmpty(),
+      config.proxyHost, config.proxyUser, config.loginReference, config.awsTarget, config.kubeContext))
       .filter { it.length >= MIN_HIDDEN_LENGTH }.toSet()
 
   /** A shorter text is not hidden, because it would also hide common words. */

@@ -2,6 +2,7 @@ package dev.restudio.data.transfer
 
 import dev.restudio.data.DataBundle
 import dev.restudio.data.jdbc.JdbcDialect
+import dev.restudio.data.jdbc.SpatialValues
 import dev.restudio.data.jdbc.JdbcSession
 import dev.restudio.data.model.StatementSplitter
 import dev.restudio.data.schema.DdlGenerator
@@ -42,7 +43,8 @@ class SqlDump(private val source: JdbcSession, private val path: Map<String, Str
     for ((index, table) in defs.withIndex()) {
       if (monitor.cancelled) return TransferSummary(items, cancelled = true, warnings = warnings)
       monitor.item(table.name, index, defs.size)
-      val kinds = table.columns.map { TypeMapping.parse(TypeMapping.map(it.type, source.dialect, dialect), dialect).kind }
+      val types = table.columns.map { TypeMapping.map(it.type, source.dialect, dialect) }
+      val kinds = types.map { TypeMapping.parse(it, dialect).kind }
       val insert = "INSERT INTO ${ddl.quote(table.name)} (${table.columns.joinToString(", ") { ddl.quote(it.name) }}) VALUES ("
       val select = "SELECT ${table.columns.joinToString(", ") { sourceDdl.quote(it.name) }} FROM ${sourceDdl.qualified(table.schema, table.name)}"
       var rows = 0L
@@ -56,7 +58,7 @@ class SqlDump(private val source: JdbcSession, private val path: Map<String, Str
             val read = TransferValues.reader(result, source.dialect, table.columns.map { it.type })
             while (result.next()) {
               out.write(insert)
-              out.write(kinds.indices.joinToString(", ") { literal(read(it), kinds[it]) })
+              out.write(kinds.indices.joinToString(", ") { i -> read(i).let { SpatialValues.literal(dialect, types[i], it) ?: literal(it, kinds[i]) } })
               out.write(");\n")
               rows++
               if (rows % FETCH_SIZE == 0L) {

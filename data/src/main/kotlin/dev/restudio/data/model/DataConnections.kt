@@ -53,6 +53,7 @@ class DataConnections : PersistentStateComponent<DataConnections.State> {
     state.connections.removeIf { it.id == id }
     DataPasswords.set(id, null)
     DataPasswords.setSsh(id, null)
+    DataPasswords.setProxy(id, null)
     ConsoleStore.delete(id)
     dev.restudio.data.console.QueryHistory.clear(id)
     dispatcher.multicaster.connectionsChanged()
@@ -80,6 +81,8 @@ object DataPasswords {
   private fun attributes(id: String) = CredentialAttributes(generateServiceName("ReStudio Data", id))
   private fun sshAttributes(id: String) = CredentialAttributes(generateServiceName("ReStudio Data SSH", id))
 
+  private fun proxyAttributes(id: String) = CredentialAttributes(generateServiceName("ReStudio Data Proxy", id))
+
   /** Blocks on the password safe, so do not call it on the EDT. */
   fun get(id: String): String? = PasswordSafe.instance.getPassword(attributes(id))
 
@@ -92,5 +95,11 @@ object DataPasswords {
 
   fun setSsh(id: String, secret: String?) {
     PasswordSafe.instance.set(sshAttributes(id), secret?.let { Credentials(null, it) })
+  }
+
+  fun getProxy(id: String): String? = PasswordSafe.instance.getPassword(proxyAttributes(id))
+
+  fun setProxy(id: String, secret: String?) {
+    PasswordSafe.instance.set(proxyAttributes(id), secret?.let { Credentials(null, it) })
   }
 }

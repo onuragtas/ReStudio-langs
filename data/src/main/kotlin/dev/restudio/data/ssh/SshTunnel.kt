@@ -4,10 +4,16 @@ import com.intellij.openapi.application.PathManager
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
+import com.jcraft.jsch.Proxy
+import com.jcraft.jsch.ProxyHTTP
+import com.jcraft.jsch.ProxySOCKS5
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.UserInfo
 import dev.restudio.data.api.DataSession
 import dev.restudio.data.model.ConnectionConfig
+import dev.restudio.data.net.NetworkRoute
+import dev.restudio.data.net.ProxyAddress
+import dev.restudio.data.net.Tunnel
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -17,7 +23,7 @@ import java.nio.file.Path
  * Host keys: the first connection to an SSH server stores its key; a later connection with another key fails. This is
  * the `accept-new` rule of OpenSSH. The keys are in the IDE config folder, not in `~/.ssh/known_hosts`.
  */
-class SshTunnel private constructor(private val sessions: List<Session>, val localPort: Int) : AutoCloseable {
+class SshTunnel private constructor(private val sessions: List<Session>, override val localPort: Int) : Tunnel {
   override fun close() {
     sessions.asReversed().forEach { it.disconnect() }
   }
@@ -31,9 +37,9 @@ class SshTunnel private constructor(private val sessions: List<Session>, val loc
     /**
      * [secret] is the SSH password, or the passphrase of the key file. With a jump host, the tunnel first connects to the
      * jump host, forwards a local port to the SSH server, and connects to the SSH server through it. Both use the same
-     * authentication.
+     * authentication. With a [proxy], the first SSH server is behind it.
      */
-    fun open(config: ConnectionConfig, secret: String?, targetHost: String, targetPort: Int): SshTunnel {
+    fun open(config: ConnectionConfig, secret: String?, targetHost: String, targetPort: Int, proxy: ProxyAddress? = null): SshTunnel {
       val jsch = JSch()
       val knownHosts = knownHostsFile()
       Files.createDirectories(knownHosts.parent)
@@ -47,14 +53,14 @@ class SshTunnel private constructor(private val sessions: List<Session>, val loc
       val user = config.sshUser.ifEmpty { System.getProperty("user.name") }
       val sessions = mutableListOf<Session>()
       try {
-        val server = if (config.sshJump.isBlank()) connect(jsch, config, secret, user, config.sshHost, config.sshPort, null).also { sessions += it }
+        val server = if (config.sshJump.isBlank()) connect(jsch, config, secret, user, config.sshHost, config.sshPort, null, proxy).also { sessions += it }
         else {
           val jump = JumpHost.parse(config.sshJump, user)
-          val first = connect(jsch, config, secret, jump.user, jump.host, jump.port, null).also { sessions += it }
+          val first = connect(jsch, config, secret, jump.user, jump.host, jump.port, null, proxy).also { sessions += it }
           val forwarded = first.setPortForwardingL("127.0.0.1", 0, config.sshHost, config.sshPort)
           // The alias stores the key of the SSH server under its own name, not under the local forward.
           val alias = if (config.sshPort == 22) config.sshHost else "[${config.sshHost}]:${config.sshPort}"
-          connect(jsch, config, secret, user, "127.0.0.1", forwarded, alias).also { sessions += it }
+          connect(jsch, config, secret, user, "127.0.0.1", forwarded, alias, null).also { sessions += it }
         }
         val port = server.setPortForwardingL("127.0.0.1", 0, targetHost, targetPort)
         return SshTunnel(sessions, port)
@@ -65,8 +71,9 @@ class SshTunnel private constructor(private val sessions: List<Session>, val loc
       }
     }
 
-    private fun connect(jsch: JSch, config: ConnectionConfig, secret: String?, user: String, host: String, port: Int, alias: String?): Session {
+    private fun connect(jsch: JSch, config: ConnectionConfig, secret: String?, user: String, host: String, port: Int, alias: String?, proxy: ProxyAddress?): Session {
       val session = jsch.getSession(user, host, port)
+      proxy?.let { session.setProxy(proxy(it)) }
       if (config.sshKeyFile.isEmpty() && secret != null) session.setPassword(secret.toByteArray())
       alias?.let { session.hostKeyAlias = it }
       session.setConfig("StrictHostKeyChecking", "yes")
@@ -76,6 +83,10 @@ class SshTunnel private constructor(private val sessions: List<Session>, val loc
       session.connect(TIMEOUT_MILLIS)
       return session
     }
+
+    private fun proxy(address: ProxyAddress): Proxy =
+      if (address.route == NetworkRoute.SOCKS) ProxySOCKS5(address.host, address.port).apply { if (address.user.isNotEmpty()) setUserPasswd(address.user, address.password) }
+      else ProxyHTTP(address.host, address.port).apply { if (address.user.isNotEmpty()) setUserPasswd(address.user, address.password) }
 
     private fun expandHome(path: String) =
       if (path.startsWith("~/")) System.getProperty("user.home") + path.substring(1) else path
@@ -128,8 +139,8 @@ class SshTunnel private constructor(private val sessions: List<Session>, val loc
   }
 }
 
-/** A session through an SSH tunnel. Its close also closes the tunnel. */
-class TunneledSession(val delegate: DataSession, internal val tunnel: SshTunnel) : DataSession by delegate {
+/** A session through a tunnel. Its close also closes the tunnel. */
+class TunneledSession(val delegate: DataSession, internal val tunnel: Tunnel) : DataSession by delegate {
   override fun close() {
     try {
       delegate.close()

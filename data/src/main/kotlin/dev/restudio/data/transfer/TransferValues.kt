@@ -1,6 +1,7 @@
 package dev.restudio.data.transfer
 
 import dev.restudio.data.jdbc.JdbcDialect
+import dev.restudio.data.jdbc.SpatialValues
 import java.math.BigDecimal
 import java.sql.Blob
 import java.sql.Clob
@@ -61,7 +62,8 @@ object TransferValues {
       return { index -> readSqlite(rows, index + 1, kinds[index]) }
     }
     val sqlTypes = types.indices.map { rows.metaData.getColumnType(it + 1) }
-    return { index -> read(rows, index + 1, sqlTypes[index]) }
+    val spatial = types.map { SpatialValues.reader(dialect, it) }
+    return { index -> spatial[index]?.invoke(rows, index + 1) ?: read(rows, index + 1, sqlTypes[index]) }
   }
 
   /** A driver object as a plain Java value. An unknown object, for example a PostgreSQL array, becomes its text. */

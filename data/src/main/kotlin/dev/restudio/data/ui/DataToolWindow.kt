@@ -652,9 +652,11 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
   private fun saveSecrets(id: String, dialog: ConnectionDialog) {
     val password = dialog.password.ifEmpty { null }
     val sshSecret = dialog.sshSecret.ifEmpty { null }
+    val proxyPassword = dialog.proxyPassword.ifEmpty { null }
     DataSessions.getInstance(project).scope.launch(Dispatchers.IO) {
       DataPasswords.set(id, password)
       DataPasswords.setSsh(id, sshSecret)
+      DataPasswords.setProxy(id, proxyPassword)
     }
   }
 
@@ -667,9 +669,9 @@ class DataExplorer(val project: Project) : SimpleToolWindowPanel(true, true), co
       val config = selectedConnection() ?: return
       val sessions = DataSessions.getInstance(project)
       sessions.scope.launch {
-        val (password, sshSecret) = withContext(Dispatchers.IO) { DataPasswords.get(config.id) to DataPasswords.getSsh(config.id) }
+        val (password, sshSecret, proxyPassword) = withContext(Dispatchers.IO) { Triple(DataPasswords.get(config.id), DataPasswords.getSsh(config.id), DataPasswords.getProxy(config.id)) }
         withContext(Dispatchers.EDT) {
-          val dialog = ConnectionDialog(project, config, password, sshSecret)
+          val dialog = ConnectionDialog(project, config, password, sshSecret, proxyPassword)
           if (!dialog.showAndGet()) return@withContext
           saveSecrets(config.id, dialog)
           sessions.scope.launch {

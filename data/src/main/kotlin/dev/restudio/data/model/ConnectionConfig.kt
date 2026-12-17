@@ -9,8 +9,12 @@ import dev.restudio.data.jdbc.JdbcAdapter
 import dev.restudio.data.jdbc.JdbcDialect
 import dev.restudio.data.kafka.KafkaAdapter
 import dev.restudio.data.mongo.MongoAdapter
+import dev.restudio.data.net.Credentials
+import dev.restudio.data.net.Kerberos
+import dev.restudio.data.net.LoginSource
+import dev.restudio.data.net.NetworkRoute
+import dev.restudio.data.net.Tunnels
 import dev.restudio.data.redis.RedisAdapter
-import dev.restudio.data.ssh.SshTunnel
 import dev.restudio.data.ssh.TunneledSession
 
 /**
@@ -100,6 +104,33 @@ class ConnectionConfig {
   /** An optional jump host before the SSH server: `[user@]host[:port]`. */
   var sshJump: String = ""
 
+  /** The way to the server, apart from the SSH tunnel. */
+  var route: NetworkRoute = NetworkRoute.DIRECT
+  var proxyHost: String = ""
+  var proxyPort: Int = 1080
+  var proxyUser: String = ""
+
+  /** The cluster of [NetworkRoute.KUBERNETES]. Empty means the current context and its namespace. */
+  var kubeContext: String = ""
+  var kubeNamespace: String = ""
+  /** The kubeconfig file. Empty means the usual one of `kubectl`. */
+  var kubeConfig: String = ""
+  /** The target of the port forward: `service/NAME`, `pod/NAME`, or only the name of a service. */
+  var kubeResource: String = ""
+
+  /** The managed instance of [NetworkRoute.AWS_SSM]. [host] and [port] are the database address as the instance sees it. */
+  var awsTarget: String = ""
+  var awsProfile: String = ""
+  var awsRegion: String = ""
+
+  /** The id of another connection whose SSH, proxy and tunnel settings apply. Empty means the settings of this connection. */
+  var networkOf: String = ""
+
+  /** Where the password comes from. [loginReference] is the name of the secret or the command, and [loginField] a JSON field. */
+  var login: LoginSource = LoginSource.PASSWORD
+  var loginReference: String = ""
+  var loginField: String = ""
+
   /** The environment of the connection. It gives the defaults of [color], [confirmWrites] and [readOnly]. */
   var connectionType: ConnectionType = ConnectionType.NONE
 
@@ -136,10 +167,23 @@ class ConnectionConfig {
     it.id = id; it.name = name; it.kind = kind; it.host = host; it.port = port
     it.database = database; it.user = user; it.file = file; it.url = url
     it.tlsMode = tlsMode; it.tlsCaFile = tlsCaFile
-    it.sshEnabled = sshEnabled; it.sshHost = sshHost; it.sshPort = sshPort; it.sshUser = sshUser; it.sshKeyFile = sshKeyFile; it.sshJump = sshJump
+    it.takeNetwork(this); it.networkOf = networkOf
+    it.awsProfile = awsProfile; it.awsRegion = awsRegion
+    it.login = login; it.loginReference = loginReference; it.loginField = loginField
     it.connectionType = connectionType; it.color = color; it.group = group; it.confirmWrites = confirmWrites; it.readOnly = readOnly
     it.queryTimeout = queryTimeout; it.mongoDriver = mongoDriver
     it.aiAccess = aiAccess; it.aiSampleRows = aiSampleRows
+  }
+
+  /** Takes the SSH, the proxy and the tunnel settings of [other]. */
+  fun takeNetwork(other: ConnectionConfig) {
+    sshEnabled = other.sshEnabled; sshHost = other.sshHost; sshPort = other.sshPort; sshUser = other.sshUser
+    sshKeyFile = other.sshKeyFile; sshJump = other.sshJump
+    route = other.route; proxyHost = other.proxyHost; proxyPort = other.proxyPort; proxyUser = other.proxyUser
+    kubeConfig = other.kubeConfig; kubeContext = other.kubeContext; kubeNamespace = other.kubeNamespace; kubeResource = other.kubeResource
+    awsTarget = other.awsTarget
+    // The profile can also belong to the login of this connection.
+    if (route == NetworkRoute.AWS_SSM) { awsProfile = other.awsProfile; awsRegion = other.awsRegion }
   }
 
   /** True when the adapter uses [url] instead of the host fields. */
@@ -154,11 +198,22 @@ class ConnectionConfig {
   /** True when the connection goes through an SSH tunnel. A file database has no tunnel. */
   val usesSsh: Boolean get() = sshEnabled && !kind.usesFile && sshHost.isNotEmpty()
 
+  /** True when the driver connects to a port on this computer and not to the server. */
+  val usesTunnel: Boolean get() = !kind.usesFile && (usesSsh || route != NetworkRoute.DIRECT)
+
+  private val via: String get() = when {
+    usesSsh -> " via $sshHost"
+    kind.usesFile || route == NetworkRoute.DIRECT -> ""
+    route == NetworkRoute.KUBERNETES -> " via $kubeResource"
+    route == NetworkRoute.AWS_SSM -> " via $awsTarget"
+    else -> " via $proxyHost"
+  }
+
   /** The text after the name in the tree, for example `localhost:5432/shop`. */
   fun location(): String = when {
     kind.usesFile -> file
     usesUrl -> hidePassword(url.trim())
-    else -> (if (host.contains(',') || host.contains("://")) host else "$host:$port") + (if (database.isNotEmpty()) "/$database" else "") + (if (usesSsh) " via $sshHost" else "")
+    else -> (if (host.contains(',') || host.contains("://")) host else "$host:$port") + (if (database.isNotEmpty()) "/$database" else "") + via
   }
 
   companion object {
@@ -185,20 +240,55 @@ class ConnectionConfig {
   }
 }
 
-/** Opens a session for [config], through its SSH tunnel when it has one. The call blocks, so do not call it on the EDT. */
+/** Opens a session for [config], through its tunnel when it has one. The call blocks, so do not call it on the EDT. */
 object DataConnector {
-  fun connect(config: ConnectionConfig, password: String?, sshSecret: String?): DataSession {
-    if (!config.usesSsh) return config.kind.adapter().connect(config, password)
+  /** [proxyPassword] is null for a saved connection: the password safe has it. */
+  fun connect(config: ConnectionConfig, password: String?, sshSecret: String?, proxyPassword: String? = null): DataSession {
+    val shared = networkOwner(config)
+    val (own, secret) = credentials(if (shared == null) config else config.copy().also { it.takeNetwork(shared) }, password)
+    if (!own.usesTunnel) return open(own, secret)
     // The tunnel forwards one address. A URL or a node list can name other addresses.
-    require(!config.usesUrl && config.endpoints().size <= 1) { dev.restudio.data.DataBundle.message("ssh.error.cluster") }
-    val tunnel = SshTunnel.open(config, sshSecret, config.host, config.port)
+    require(!own.usesUrl && own.endpoints().size <= 1) { dev.restudio.data.DataBundle.message("ssh.error.cluster") }
+    // The ticket is for the name of the server, and the driver sees only this computer.
+    require(own.login != LoginSource.KERBEROS) { dev.restudio.data.DataBundle.message("login.error.kerberos.tunnel") }
+    val proxySecret = proxyPassword?.takeIf { shared == null } ?: (shared ?: own).id.takeIf { own.route.isProxy && it.isNotEmpty() }?.let(DataPasswords::getProxy)
+    val tunnel = Tunnels.open(own, if (shared == null) sshSecret else DataPasswords.getSsh(shared.id), proxySecret)!!
     try {
-      val local = config.copy().also { it.host = "127.0.0.1"; it.port = tunnel.localPort }
-      return TunneledSession(config.kind.adapter().connect(local, password), tunnel)
+      val local = own.copy().also { it.host = "127.0.0.1"; it.port = tunnel.localPort }
+      return TunneledSession(open(local, secret), tunnel)
     }
     catch (e: Exception) {
       tunnel.close()
       throw e
     }
   }
+
+  private fun open(config: ConnectionConfig, password: String?): DataSession {
+    if (config.login != LoginSource.KERBEROS) return config.kind.adapter().connect(config, password)
+    val subject = Kerberos.login()
+    val named = if (config.user.isNotBlank() || config.kind == DataKind.ORACLE) config else config.copy().also { it.user = Kerberos.user(subject).orEmpty() }
+    return Kerberos.run(subject) { config.kind.adapter().connect(named, null) }
+  }
+
+  /** The config and the password of the login source. A secret can name the user too. [stored] is the saved password. */
+  fun credentials(config: ConnectionConfig, stored: String?): Pair<ConnectionConfig, String?> {
+    if (config.login == LoginSource.PASSWORD) return config to stored
+    val login = Credentials.read(config, stored)
+    val user = login.user
+    return (if (user == null || config.user.isNotBlank()) config else config.copy().also { it.user = user }) to login.password
+  }
+
+  /** The connection that has the network settings of [config], or null when [config] has its own. */
+  private fun networkOwner(config: ConnectionConfig): ConnectionConfig? {
+    if (config.networkOf.isEmpty() || config.kind.usesFile) return null
+    var owner = config
+    repeat(MAX_SHARES) {
+      if (owner.networkOf.isEmpty()) return owner
+      owner = DataConnections.getInstance().find(owner.networkOf) ?: error(dev.restudio.data.DataBundle.message("net.error.shared"))
+    }
+    error(dev.restudio.data.DataBundle.message("net.error.shared"))
+  }
+
+  /** The connections can point to each other. */
+  private const val MAX_SHARES = 8
 }

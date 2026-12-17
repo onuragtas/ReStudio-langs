@@ -149,6 +149,6 @@ class DockerClusterTest : BasePlatformTestCase() {
       kind = DataKind.REDIS; host = "a:1,b:2"; sshEnabled = true; sshHost = "jump"
     }
     val error = runCatching { DataConnector.connect(config, null, null) }.exceptionOrNull()
-    assertTrue(error?.message, error?.message?.contains("SSH tunnel") == true)
+    assertTrue(error?.message, error?.message?.contains("forwards one address") == true)
   }
 }

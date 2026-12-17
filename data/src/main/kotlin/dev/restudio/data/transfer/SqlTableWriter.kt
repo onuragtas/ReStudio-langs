@@ -2,6 +2,7 @@ package dev.restudio.data.transfer
 
 import dev.restudio.data.DataBundle
 import dev.restudio.data.jdbc.JdbcDialect
+import dev.restudio.data.jdbc.SpatialValues
 import dev.restudio.data.jdbc.JdbcSession
 import dev.restudio.data.schema.DdlGenerator
 import dev.restudio.data.schema.TableDef
@@ -56,7 +57,9 @@ class SqlTableWriter(
   }
 
   fun add(values: List<Any?>) {
-    for (i in kinds.indices) TransferValues.bind(statement, i + 1, values[i], kinds[i], dialect)
+    for (i in kinds.indices) {
+      if (!SpatialValues.bind(statement, i + 1, dialect, definitions[i].type, values[i])) TransferValues.bind(statement, i + 1, values[i], kinds[i], dialect)
+    }
     statement.addBatch()
     pending++
     written++
