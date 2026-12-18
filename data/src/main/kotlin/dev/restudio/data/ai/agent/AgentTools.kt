@@ -42,12 +42,15 @@ interface AgentHost {
     Files.writeString(path, text)
   }
 
+  /** True when the user stopped the task. A running command then stops. */
+  fun isCancelled(): Boolean = false
+
   /** Runs [command] in [directory]. The IDE saves the open files first and reloads the changed files after it. */
-  fun run(command: String, directory: Path, timeoutSeconds: Long): CommandResult = runShell(command, directory, timeoutSeconds)
+  fun run(command: String, directory: Path, timeoutSeconds: Long): CommandResult = runShell(command, directory, timeoutSeconds, ::isCancelled)
 
   /** Runs [command] on the SSH [host] in [folder]. */
   fun runRemote(host: String, folder: String, command: String, timeoutSeconds: Long): CommandResult =
-    runSsh(host, folder, command, Path.of(System.getProperty("user.home")), timeoutSeconds)
+    runSsh(host, folder, command, Path.of(System.getProperty("user.home")), timeoutSeconds, ::isCancelled)
 
   /** Asks the user to accept the command on the SSH [host]. */
   fun approveRemoteCommand(host: String, command: String): Boolean = approveCommand(command)
@@ -56,9 +59,9 @@ interface AgentHost {
     private val windows = System.getProperty("os.name").startsWith("Windows")
 
     /** Runs [command] with the shell of the system and gives the joined output. */
-    fun runShell(command: String, directory: Path, timeoutSeconds: Long): CommandResult {
+    fun runShell(command: String, directory: Path, timeoutSeconds: Long, cancelled: () -> Boolean = { false }): CommandResult {
       val shell = if (windows) listOf("cmd.exe", "/c", command) else listOf(System.getenv("SHELL")?.takeIf { File(it).canExecute() } ?: "/bin/sh", "-c", command)
-      return runProcess(shell, directory, timeoutSeconds)
+      return runProcess(shell, directory, timeoutSeconds, cancelled)
     }
 
     /**
@@ -71,22 +74,32 @@ interface AgentHost {
     }
 
     /** Runs [command] on the SSH [host]. */
-    fun runSsh(host: String, folder: String, command: String, directory: Path, timeoutSeconds: Long): CommandResult =
-      runProcess(sshCommand(host, folder, command), directory, timeoutSeconds)
+    fun runSsh(host: String, folder: String, command: String, directory: Path, timeoutSeconds: Long, cancelled: () -> Boolean = { false }): CommandResult =
+      runProcess(sshCommand(host, folder, command), directory, timeoutSeconds, cancelled)
 
     fun shellQuote(text: String): String = "'" + text.replace("'", "'\\''") + "'"
 
-    private fun runProcess(commandLine: List<String>, directory: Path, timeoutSeconds: Long): CommandResult {
+    /** Runs the process until it ends, the timeout ends or [cancelled] gives true. Then it stops the process and its children. */
+    private fun runProcess(commandLine: List<String>, directory: Path, timeoutSeconds: Long, cancelled: () -> Boolean): CommandResult {
       val output = Files.createTempFile("restudio-agent", ".out")
       try {
         val process = ProcessBuilder(commandLine).directory(directory.toFile()).redirectErrorStream(true)
           .redirectOutput(output.toFile()).redirectInput(ProcessBuilder.Redirect.from(File(if (windows) "NUL" else "/dev/null"))).start()
-        val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+        var finished = false
+        var stopped = false
+        while (!finished) {
+          finished = process.waitFor(200, TimeUnit.MILLISECONDS)
+          if (finished) break
+          stopped = cancelled()
+          if (stopped || System.nanoTime() > deadline) break
+        }
         if (!finished) {
           process.descendants().forEach { it.destroyForcibly() }
           process.destroyForcibly()
         }
         val text = String(Files.readAllBytes(output), Charsets.UTF_8)
+        if (stopped) return CommandResult(null, text + "\n[The user stopped the command.]")
         return CommandResult(if (finished) process.exitValue() else null, text)
       }
       finally {

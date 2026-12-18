@@ -105,6 +105,18 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   /** The files of the next message. */
   private val pending = mutableListOf<Path>()
 
+  /** The selected code of the next message. */
+  private val snippets = mutableListOf<AgentSnippet>()
+
+  /** The saved chats of this project. */
+  private val store = AgentChatStore(com.intellij.openapi.application.PathManager.getConfigDir().resolve("restudio-agent").resolve("chats").resolve(project.locationHash))
+  private var chatId = newId()
+  private var chatTitle = ""
+  private var chatCreated = System.currentTimeMillis()
+
+  /** The transcript as parts, so the chat can be saved and shown again. Changed only on the EDT. */
+  private val parts = mutableListOf<AgentTranscriptPart>()
+
   /** All files that the user attached in this chat. The tools can read them. */
   private val attached = java.util.concurrent.CopyOnWriteArraySet<Path>()
   private val chips = JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 4, 2)).apply { isVisible = false }
@@ -126,6 +138,20 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
         override fun actionPerformed(e: AnActionEvent) = cancelled.set(true)
         override fun update(e: AnActionEvent) {
           e.presentation.isEnabled = running != null
+        }
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+      },
+      object : DumbAwareAction(DataBundle.message("agent.history"), DataBundle.message("agent.history.description"), AllIcons.Vcs.History) {
+        override fun actionPerformed(e: AnActionEvent) = showHistory(e)
+        override fun update(e: AnActionEvent) {
+          e.presentation.isEnabled = running == null
+        }
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+      },
+      object : DumbAwareAction(DataBundle.message("agent.delete"), null, AllIcons.Actions.GC) {
+        override fun actionPerformed(e: AnActionEvent) = deleteChat()
+        override fun update(e: AnActionEvent) {
+          e.presentation.isEnabled = running == null && parts.isNotEmpty()
         }
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
       },
@@ -173,6 +199,108 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     transcript.transferHandler = FileDropHandler(transcript.transferHandler) { files -> files.forEach(::attach) }
     add(bottom, BorderLayout.SOUTH)
     status.text = DataBundle.message("agent.status.ready")
+    installLinks()
+    store.list().firstOrNull()?.let(::open)
+  }
+
+  /** A click on a file part opens the file. A click on an action part runs the action. */
+  private fun installLinks() {
+    val listener = object : java.awt.event.MouseAdapter() {
+      private fun attributes(e: java.awt.event.MouseEvent): javax.swing.text.AttributeSet? {
+        val offset = transcript.viewToModel2D(e.point)
+        if (offset < 0) return null
+        return transcript.styledDocument.getCharacterElement(offset).attributes
+      }
+
+      override fun mouseClicked(e: java.awt.event.MouseEvent) {
+        val attributes = attributes(e) ?: return
+        (attributes.getAttribute(ACTION) as? Runnable)?.let {
+          it.run()
+          return
+        }
+        (attributes.getAttribute(FILE) as? String)?.let(::openFile)
+      }
+
+      override fun mouseMoved(e: java.awt.event.MouseEvent) {
+        val attributes = attributes(e)
+        val link = attributes != null && (attributes.getAttribute(ACTION) != null || attributes.getAttribute(FILE) != null)
+        transcript.cursor = java.awt.Cursor.getPredefinedCursor(if (link) java.awt.Cursor.HAND_CURSOR else java.awt.Cursor.TEXT_CURSOR)
+      }
+    }
+    transcript.addMouseListener(listener)
+    transcript.addMouseMotionListener(listener)
+  }
+
+  private fun openFile(path: String) {
+    val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(Path.of(path)) ?: return
+    OpenFileDescriptor(project, file).navigate(true)
+  }
+
+  private fun showHistory(e: AnActionEvent) {
+    val chats = store.list()
+    if (chats.isEmpty()) {
+      com.intellij.openapi.ui.popup.JBPopupFactory.getInstance()
+        .createMessage(DataBundle.message("agent.history.empty")).showUnderneathOf(e.inputEvent?.component ?: this)
+      return
+    }
+    val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+    com.intellij.openapi.ui.popup.JBPopupFactory.getInstance().createPopupChooserBuilder(chats)
+      .setTitle(DataBundle.message("agent.history"))
+      .setRenderer(textListCellRenderer("") { chat: AgentSavedChat ->
+        (if (chat.id == chatId) "● " else "") + chat.title.ifEmpty { "…" } + "   " + format.format(java.util.Date(chat.updated))
+      })
+      .setItemChosenCallback { chat -> if (chat.id != chatId) open(chat) }
+      .setNamerForFiltering { it.title }
+      .createPopup()
+      .showUnderneathOf(e.inputEvent?.component ?: this)
+  }
+
+  private fun open(chat: AgentSavedChat) {
+    clearView()
+    chatId = chat.id
+    chatTitle = chat.title
+    chatCreated = chat.created
+    session.restore(chat.messages)
+    attached.addAll(chat.attached.mapNotNull { runCatching { Path.of(it) }.getOrNull() })
+    chat.transcript.forEach { part ->
+      val style = runCatching { Style.valueOf(part.style) }.getOrDefault(Style.ANSWER)
+      append(part.text, style, part.link)
+    }
+  }
+
+  private fun deleteChat() {
+    store.delete(chatId)
+    newChat()
+  }
+
+  private fun clearView() {
+    attached.clear()
+    pending.clear()
+    snippets.clear()
+    showChips()
+    session.clear()
+    parts.clear()
+    transcript.text = ""
+    status.text = DataBundle.message("agent.status.ready")
+  }
+
+  /** Saves the chat on a pooled thread. Call it on the EDT. */
+  private fun save() {
+    if (parts.isEmpty()) return
+    val chat = AgentSavedChat(chatId, chatTitle, chatCreated, System.currentTimeMillis(), session.messages, parts.toList(), attached.map { it.toString() })
+    ApplicationManager.getApplication().executeOnPooledThread {
+      runCatching { store.save(chat) }.onFailure { com.intellij.openapi.diagnostic.Logger.getInstance(AgentPanel::class.java).warn("Cannot save the agent chat", it) }
+    }
+  }
+
+  /** Adds the selected code of [file] to the next message. [from] and [to] are line numbers from 1. */
+  fun addSelection(file: Path, from: Int, to: Int, text: String) {
+    snippets.add(AgentSnippet(file.toAbsolutePath().normalize(), from, to, text))
+    showChips()
+  }
+
+  fun focusInput() {
+    input.requestFocusInWindow()
   }
 
   /** Cmd+V or Ctrl+V with copied files attaches the files. A paste of text goes into the input as before. */
@@ -215,7 +343,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     FileChooser.chooseFiles(descriptor, project, null) { files -> files.forEach { attach(it.toNioPath()) } }
   }
 
-  private fun attach(path: Path) {
+  fun attach(path: Path) {
     val file = path.toAbsolutePath().normalize()
     if (file in pending) return
     pending.add(file)
@@ -234,18 +362,25 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
         showChips()
       }.apply { toolTipText = DataBundle.message("agent.attach.remove") })
     }
-    chips.isVisible = pending.isNotEmpty()
+    for (snippet in snippets.toList()) {
+      chips.add(JBLabel("${snippet.file.fileName}:${snippet.from}-${snippet.to}", AllIcons.Actions.Selectall, javax.swing.SwingConstants.LEFT).apply {
+        toolTipText = snippet.file.toString()
+      })
+      chips.add(com.intellij.ui.components.ActionLink("×") {
+        snippets.remove(snippet)
+        showChips()
+      }.apply { toolTipText = DataBundle.message("agent.attach.remove") })
+    }
+    chips.isVisible = pending.isNotEmpty() || snippets.isNotEmpty()
     chips.revalidate()
     chips.repaint()
   }
 
   private fun newChat() {
-    attached.clear()
-    pending.clear()
-    showChips()
-    session.clear()
-    transcript.text = ""
-    status.text = DataBundle.message("agent.status.ready")
+    clearView()
+    chatId = newId()
+    chatTitle = ""
+    chatCreated = System.currentTimeMillis()
   }
 
   private fun submit() {
@@ -257,22 +392,33 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     }
     input.text = ""
     val files = pending.toList()
+    val selected = snippets.toList()
     pending.clear()
+    snippets.clear()
     showChips()
     attached.addAll(files)
+    if (chatTitle.isEmpty()) chatTitle = AgentChatStore.title(task)
     append(task + "\n", Style.USER)
     files.forEach { append("📎 $it\n", Style.TOOL) }
+    selected.forEach { append("✂ ${it.file}:${it.from}-${it.to}\n", Style.TOOL, it.file.toString()) }
     append("\n", Style.USER)
     cancelled.set(false)
     send.isEnabled = false
     status.text = DataBundle.message("agent.status.working")
-    running = ApplicationManager.getApplication().executeOnPooledThread { runTask(AgentAttachments.message(task, files, AiSettings.agentContextTokens)) }
+    val message = AgentAttachments.message(AgentSnippet.message(task, selected), files, AiSettings.agentContextTokens)
+    val label = runCatching { com.intellij.history.LocalHistory.getInstance().putSystemLabel(project, DataBundle.message("agent.label", chatTitle)) }.getOrNull()
+    running = ApplicationManager.getApplication().executeOnPooledThread { runTask(message, label) }
   }
 
-  private fun runTask(task: String) {
+  private fun runTask(task: String, label: com.intellij.history.Label?) {
+    val setup = setup()
+    val host = setup.host
     val listener = object : AgentListener {
       private var answerStarted = false
       private var thinking = false
+      private var code = newCode()
+
+      private fun newCode() = TagSplitter("```", "```", { later { append(it, Style.ANSWER) } }, { later { append(it, Style.CODE) } }, dropOpenLine = true)
 
       override fun onThinking(text: String) {
         val first = !thinking
@@ -295,15 +441,20 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
             append("\n\n", Style.THINKING)
             status.text = DataBundle.message("agent.status.working")
           }
-          append(text, Style.ANSWER)
         }
+        code.accept(text)
       }
 
       override fun onAnswer(reply: AgentReply) {
+        code.finish()
+        code = newCode()
         if (answerStarted || thinking) later { append("\n\n", Style.ANSWER) }
         answerStarted = false
         thinking = false
-        later { status.text = DataBundle.message("agent.status.tokens", session.usedTokens, AiSettings.agentContextTokens) }
+        later {
+          status.text = DataBundle.message("agent.status.tokens", session.usedTokens, AiSettings.agentContextTokens)
+          save()
+        }
       }
 
       override fun onToolCall(call: AgentToolCall) = later { append("▸ ${call.name} ${summary(call.arguments)}\n", Style.TOOL) }
@@ -317,10 +468,19 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
 
       override fun onContextTrimmed(tokens: Int) = later { append(DataBundle.message("agent.context.trimmed") + "\n", Style.TOOL) }
 
-      override fun onStepLimit(steps: Int) = later { append(DataBundle.message("agent.step.limit", steps) + "\n\n", Style.ERROR) }
+      override fun onStepLimit(steps: Int) = later {
+        append(DataBundle.message("agent.step.limit", steps) + " ", Style.ERROR)
+        appendAction(DataBundle.message("agent.continue")) {
+          if (running == null) {
+            input.text = DataBundle.message("agent.continue.task")
+            submit()
+          }
+        }
+        append("\n\n", Style.ERROR)
+      }
     }
     try {
-      session.run(setup(), task, listener) { cancelled.get() }
+      session.run(setup.setup, task, listener) { cancelled.get() }
     }
     catch (_: CancellationException) {
       later { append("\n" + DataBundle.message("agent.stopped") + "\n\n", Style.ERROR) }
@@ -329,7 +489,10 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       later { append("\n" + (e.message ?: e.javaClass.simpleName) + "\n\n", Style.ERROR) }
     }
     finally {
+      val changes = host.changes()
       later {
+        if (changes.isNotEmpty()) showChanges(changes, label)
+        save()
         running = null
         send.isEnabled = true
         if (status.text == DataBundle.message("agent.status.working")) status.text = DataBundle.message("agent.status.ready")
@@ -338,7 +501,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   }
 
   /** The model, the tools and the limits from the current settings. It reads the API key, so call it on a pooled thread. */
-  private fun setup(): AgentSetup {
+  private fun setup(): PanelSetup {
     val context = AiSettings.agentContextTokens.coerceAtLeast(2_048)
     val answer = AiSettings.maxTokens.coerceAtMost(context / 4).coerceAtLeast(256)
     val endpoint = AiEndpoint(AiSettings.provider, AiSettings.effectiveBaseUrl, AiSettings.effectiveModel, AiSecrets.apiKey, answer)
@@ -346,10 +509,51 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val data = if (AiSettings.agentDataTools) dataTools ?: McpService.newTools().also { dataTools = it } else null
     val host = AiSettings.agentSshHost
     val folder = AiSettings.agentSshFolder
-    val tools = AgentTools(root, IdeAgentHost(project) { mode.item }, { AiSettings.agentAllowedCommandList }, data, { host }, { folder }, { attached })
-    val extra = if (host.isEmpty()) "" else "Use run_remote for the commands on the server $host."
+    val ideHost = IdeAgentHost(project, { mode.item }, { cancelled.get() })
+    val tools = AgentTools(root, ideHost, { AiSettings.agentAllowedCommandList }, data, { host }, { folder }, { attached })
+    val extra = listOf(
+      if (host.isEmpty()) "" else "Use run_remote for the commands on the server $host.",
+      AgentSession.projectInstructions(root),
+    ).filter { it.isNotBlank() }.joinToString("\n\n")
     val system = AgentSession.systemPrompt(root.toString(), System.getProperty("os.name"), extra)
-    return AgentSetup(AgentChat(endpoint, reasoningEffort = AiSettings.agentReasoningEffort), tools, system, AiSettings.agentMaxSteps.coerceAtLeast(1), context, answer)
+    val setup = AgentSetup(AgentChat(endpoint, reasoningEffort = AiSettings.agentReasoningEffort), tools, system, AiSettings.agentMaxSteps.coerceAtLeast(1), context, answer)
+    return PanelSetup(setup, ideHost)
+  }
+
+  private class PanelSetup(val setup: AgentSetup, val host: IdeAgentHost)
+
+  /** Shows the changed files as links and a link that reverts them to the state before the task. */
+  private fun showChanges(changes: Map<Path, Boolean>, label: com.intellij.history.Label?) {
+    append(DataBundle.message("agent.changed.files") + "\n", Style.TOOL)
+    for (path in changes.keys) {
+      append("   ", Style.ANSWER)
+      append(path.toString().removePrefix((project.basePath ?: "") + "/"), Style.FILE, path.toString())
+      append(if (changes[path] == true) "\n" else " (" + DataBundle.message("agent.changed.new") + ")\n", Style.ANSWER)
+    }
+    if (label != null) {
+      appendAction(DataBundle.message("agent.revert")) { revert(changes, label) }
+      append("\n\n", Style.ANSWER)
+    }
+  }
+
+  private fun revert(changes: Map<Path, Boolean>, label: com.intellij.history.Label) {
+    val answer = Messages.showYesNoDialog(project, DataBundle.message("agent.revert.message", changes.size), DataBundle.message("agent.revert"), Messages.getWarningIcon())
+    if (answer != Messages.YES) return
+    FileDocumentManager.getInstance().saveAllDocuments()
+    val failed = mutableListOf<String>()
+    for ((path, existed) in changes) {
+      val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path) ?: continue
+      try {
+        if (existed) label.revert(project, file)
+        else WriteCommandAction.runWriteCommandAction(project, DataBundle.message("agent.revert"), null, { file.delete(this) })
+      }
+      catch (e: Exception) {
+        failed.add(path.toString() + ": " + (e.message ?: e.javaClass.simpleName))
+      }
+    }
+    if (failed.isEmpty()) append(DataBundle.message("agent.reverted", changes.size) + "\n\n", Style.TOOL)
+    else append(failed.joinToString("\n", postfix = "\n\n"), Style.ERROR)
+    save()
   }
 
   private fun summary(arguments: String): String {
@@ -361,13 +565,40 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     return text.take(300)
   }
 
-  private enum class Style { USER, ANSWER, THINKING_TITLE, THINKING, TOOL, RESULT, ERROR }
+  private enum class Style { USER, ANSWER, CODE, FILE, THINKING_TITLE, THINKING, TOOL, RESULT, ERROR }
 
-  private fun append(text: String, style: Style) {
+  /** Adds a link that runs [action]. The saved chat keeps it as plain text. */
+  private fun appendAction(text: String, action: () -> Unit) {
     val attributes = SimpleAttributeSet()
+    StyleConstants.setForeground(attributes, JBUI.CurrentTheme.Link.Foreground.ENABLED)
+    StyleConstants.setUnderline(attributes, true)
+    attributes.addAttribute(ACTION, Runnable(action))
+    val document = transcript.styledDocument
+    document.insertString(document.length, text, attributes)
+    record(text, Style.TOOL, null)
+  }
+
+  private fun record(text: String, style: Style, link: String?) {
+    val last = parts.lastOrNull()
+    if (link == null && last != null && last.link == null && last.style == style.name) parts[parts.size - 1] = last.copy(text = last.text + text)
+    else parts.add(AgentTranscriptPart(style.name, text, link))
+  }
+
+  private fun append(text: String, style: Style, link: String? = null) {
+    record(text, style, link)
+    val attributes = SimpleAttributeSet()
+    if (link != null) attributes.addAttribute(FILE, link)
     when (style) {
       Style.USER -> StyleConstants.setBold(attributes, true)
       Style.ANSWER -> Unit
+      Style.CODE -> {
+        StyleConstants.setFontFamily(attributes, Font.MONOSPACED)
+        StyleConstants.setBackground(attributes, CODE_BACKGROUND)
+      }
+      Style.FILE -> {
+        StyleConstants.setForeground(attributes, JBUI.CurrentTheme.Link.Foreground.ENABLED)
+        StyleConstants.setUnderline(attributes, true)
+      }
       Style.THINKING_TITLE -> {
         StyleConstants.setBold(attributes, true)
         StyleConstants.setForeground(attributes, THINKING_COLOR)
@@ -399,11 +630,27 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   private companion object {
     const val RESULT_LINES = 4
     val THINKING_COLOR = JBColor(java.awt.Color(0x8A, 0x5C, 0xC0), java.awt.Color(0xB0, 0x8C, 0xE0))
+    val CODE_BACKGROUND = JBColor(java.awt.Color(0xF2, 0xF3, 0xF5), java.awt.Color(0x2B, 0x2D, 0x30))
+
+    /** The attribute of a transcript part that opens a file. */
+    const val FILE = "restudio.agent.file"
+
+    /** The attribute of a transcript part that runs an action. */
+    const val ACTION = "restudio.agent.action"
+
+    fun newId(): String = java.util.UUID.randomUUID().toString()
   }
 }
 
 /** The IDE side of the agent tools: the dialogs, the editor documents and the commands. */
-class IdeAgentHost(private val project: Project, private val mode: () -> AgentMode) : AgentHost {
+class IdeAgentHost(private val project: Project, private val mode: () -> AgentMode, private val cancelled: () -> Boolean = { false }) : AgentHost {
+  /** The files that the task changed. The value is true when the file existed before the task. */
+  private val changed = java.util.Collections.synchronizedMap(LinkedHashMap<Path, Boolean>())
+
+  fun changes(): Map<Path, Boolean> = synchronized(changed) { LinkedHashMap(changed) }
+
+  override fun isCancelled(): Boolean = cancelled()
+
   override fun approveEdit(path: Path, before: String?, after: String): Boolean {
     if (mode() != AgentMode.ASK) return true
     var accepted = false
@@ -412,18 +659,21 @@ class IdeAgentHost(private val project: Project, private val mode: () -> AgentMo
   }
 
   override fun approveCommand(command: String): Boolean =
-    mode() == AgentMode.FULL_AUTO || ask(DataBundle.message("agent.command.message", command))
+    mode() == AgentMode.FULL_AUTO || ask(DataBundle.message("agent.command.message", command), command)
 
   override fun approveRemoteCommand(host: String, command: String): Boolean =
-    mode() == AgentMode.FULL_AUTO || ask(DataBundle.message("agent.command.message.ssh", command, host))
+    mode() == AgentMode.FULL_AUTO || ask(DataBundle.message("agent.command.message.ssh", command, host), command)
 
-  private fun ask(message: String): Boolean {
+  /** Asks for a command. "Always allow" adds the command to the trusted commands, so it runs without a question next time. */
+  private fun ask(message: String, command: String): Boolean {
     var accepted = false
+    val canTrust = AgentTools.isAllowed(command, listOf(command))
     ApplicationManager.getApplication().invokeAndWait({
-      accepted = Messages.showYesNoDialog(
-        project, message, DataBundle.message("agent.command.title"),
-        DataBundle.message("agent.command.run"), DataBundle.message("agent.command.cancel"), Messages.getQuestionIcon(),
-      ) == Messages.YES
+      val buttons = if (canTrust) arrayOf(DataBundle.message("agent.command.run"), DataBundle.message("agent.command.always"), DataBundle.message("agent.command.cancel"))
+      else arrayOf(DataBundle.message("agent.command.run"), DataBundle.message("agent.command.cancel"))
+      val choice = Messages.showDialog(project, message, DataBundle.message("agent.command.title"), buttons, 0, Messages.getQuestionIcon())
+      accepted = choice == 0 || (canTrust && choice == 1)
+      if (canTrust && choice == 1) AiSettings.agentAllowedCommands = (AiSettings.agentAllowedCommandList + command).distinct().joinToString("\n")
     }, ModalityState.any())
     return accepted
   }
@@ -434,6 +684,7 @@ class IdeAgentHost(private val project: Project, private val mode: () -> AgentMo
   }
 
   override fun writeText(path: Path, text: String) {
+    synchronized(changed) { if (path !in changed) changed[path] = Files.exists(path) }
     ApplicationManager.getApplication().invokeAndWait({
       WriteCommandAction.runWriteCommandAction(project, DataBundle.message("agent.edit.command"), null, {
         val existing = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)
@@ -447,7 +698,7 @@ class IdeAgentHost(private val project: Project, private val mode: () -> AgentMo
 
   override fun run(command: String, directory: Path, timeoutSeconds: Long): CommandResult {
     ApplicationManager.getApplication().invokeAndWait({ FileDocumentManager.getInstance().saveAllDocuments() }, ModalityState.any())
-    val result = AgentHost.runShell(command, directory, timeoutSeconds)
+    val result = AgentHost.runShell(command, directory, timeoutSeconds, cancelled)
     LocalFileSystem.getInstance().findFileByNioFile(directory)?.let { VfsUtil.markDirtyAndRefresh(true, true, true, it) }
     return result
   }
@@ -499,5 +750,15 @@ private class FileDropHandler(private val delegate: javax.swing.TransferHandler?
 
   override fun exportToClipboard(comp: JComponent, clip: java.awt.datatransfer.Clipboard, action: Int) {
     delegate?.exportToClipboard(comp, clip, action)
+  }
+}
+
+/** Selected code that the user sends with the next task. [from] and [to] are line numbers from 1. */
+data class AgentSnippet(val file: Path, val from: Int, val to: Int, val text: String) {
+  companion object {
+    fun message(task: String, snippets: List<AgentSnippet>): String {
+      if (snippets.isEmpty()) return task
+      return task.trim() + "\n\n" + snippets.joinToString("\n\n") { "Selected code from ${it.file}, lines ${it.from}-${it.to}:\n```\n${it.text}\n```" }
+    }
   }
 }

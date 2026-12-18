@@ -49,6 +49,14 @@
   </extensions>
 
   <actions>
+    <action id="ReStudio.Agent.Send" class="dev.restudio.data.ai.agent.AgentSendAction" icon="AllIcons.Actions.Lightning">
+      <keyboard-shortcut keymap="$default" first-keystroke="control alt A"/>
+      <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt A" replace-all="true"/>
+      <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt A" replace-all="true"/>
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+      <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+      <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
+    </action>
     <action id="ReStudio.Data.RunSqlFile" class="dev.restudio.data.console.RunSqlFileAction" icon="AllIcons.Actions.Execute">
       <add-to-group group-id="EditorPopupMenu" anchor="last"/>
       <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>

@@ -77,8 +77,21 @@ class AgentUiTest {
         check("Changed README.txt." in transcript.text) { transcript.text }
         check(requests.size == 2) { "requests: ${requests.size}" }
         check("\"tool_call_id\":\"call_1\"" in requests[1] && "Changed README.txt." in requests[1]) { requests[1] }
+        waitFor("The changed files show", 10.seconds, getter = { transcript.text }) { "Changed files:" in it && "Revert These Changes" in it }
+        check("README.txt" in transcript.text.substringAfter("Changed files:")) { transcript.text }
         Thread.sleep(1000)
         ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-window.png"))
+
+        // The chat is saved. A new chat clears the panel, and the history opens the saved chat again.
+        ui.x("//div[@class='ActionButton' and @myaction='New Chat (New Chat)']").click()
+        waitFor("The new chat is empty", 10.seconds, getter = { transcript.text }) { it.isBlank() }
+        ui.x("//div[@class='ActionButton' and @myaction='Chat History (Opens an earlier chat of this project)']").click()
+        waitFor("The history shows the chat", 10.seconds, interval = 1.seconds) {
+          ui.xx("//div[contains(@visible_text, 'Change the README text.')]").list().isNotEmpty()
+        }
+        ui.keyboard { enter() }
+        waitFor("The saved chat opens", 10.seconds, getter = { transcript.text }) { "Done: README.txt has the new text." in it }
+        check("Change the README text." in transcript.text) { transcript.text }
       }
     }
     finally {
@@ -95,7 +108,10 @@ class AgentUiTest {
         """{"choices":[{"index":0,"delta":{"reasoning_content":"The user wants the echo output."}}]}""",
         """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"echo agent-ran-$((6*7))\"}"}}]},"finish_reason":"tool_calls"}]}""",
       )
-      else listOf("""{"choices":[{"index":0,"delta":{"content":"The command printed its output."},"finish_reason":"stop"}]}""")
+      else listOf(
+        """{"choices":[{"index":0,"delta":{"content":"The command printed:\\n```text\\nagent-ran-42\\n"}}]}""",
+        """{"choices":[{"index":0,"delta":{"content":"```\\nThe command printed its output."},"finish_reason":"stop"}]}""",
+      )
       exchange.sendResponseHeaders(200, 0)
       exchange.responseBody.use { out -> out.write((events.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n").toByteArray()) }
     }
@@ -122,6 +138,7 @@ class AgentUiTest {
         waitFor("The command runs without a question", 60.seconds, getter = { transcript.text }) { "The command printed its output." in it }
         check("agent-ran-42" in transcript.text) { transcript.text }
         check("Thinking\nThe user wants the echo output." in transcript.text) { transcript.text }
+        check("The command printed:\nagent-ran-42\n\nThe command printed its output." in transcript.text && "```" !in transcript.text) { transcript.text }
         Thread.sleep(1000)
         ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-full-auto.png"))
       }

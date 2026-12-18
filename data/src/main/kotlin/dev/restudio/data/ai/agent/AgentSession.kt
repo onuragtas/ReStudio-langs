@@ -52,6 +52,12 @@ class AgentSession {
 
   fun clear() = synchronized(history) { history.clear() }
 
+  /** Puts back a saved conversation. */
+  fun restore(messages: List<AgentMessage>) = synchronized(history) {
+    history.clear()
+    history.addAll(messages)
+  }
+
   /** Runs the task. The call blocks until the model ends, so do not call it on the EDT. */
   fun run(setup: AgentSetup, task: String, listener: AgentListener, cancelled: () -> Boolean = { false }) {
     val (chat, tools, system, maxSteps) = setup
@@ -70,6 +76,7 @@ class AgentSession {
         val result = tools.call(call)
         add(AgentMessage(AgentRole.TOOL, result.text, callId = call.id, toolName = call.name))
         listener.onToolResult(call, result)
+        if (cancelled()) throw java.util.concurrent.CancellationException()
       }
     }
     listener.onStepLimit(maxSteps)
@@ -123,6 +130,26 @@ class AgentSession {
       append("When the task is done, stop calling tools and give a short summary of what you did.\n")
       append("Answer in the language of the user.")
       if (extra.isNotBlank()) append("\n\n").append(extra.trim())
+    }
+
+    /** The files with the rules of a project, in this order. */
+    val INSTRUCTION_FILES = listOf(".restudio/agent.md", "AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", ".clinerules")
+
+    /** All instruction files together are cut at this size, so they do not fill a small context. */
+    const val MAX_INSTRUCTIONS = 12_000
+
+    /** The rules of the project from its instruction files, for the system prompt. Empty when the project has none. */
+    fun projectInstructions(root: java.nio.file.Path): String {
+      val parts = INSTRUCTION_FILES.mapNotNull { name ->
+        val file = root.resolve(name)
+        if (!java.nio.file.Files.isRegularFile(file)) return@mapNotNull null
+        val text = runCatching { java.nio.file.Files.readString(file) }.getOrNull()?.trim().orEmpty()
+        if (text.isEmpty()) null else "From $name:\n$text"
+      }
+      if (parts.isEmpty()) return ""
+      val text = parts.joinToString("\n\n")
+      val shown = if (text.length > MAX_INSTRUCTIONS) text.take(MAX_INSTRUCTIONS) + "\n[The rest of the instructions is cut.]" else text
+      return "The project has these instructions. Follow them.\n\n$shown"
     }
   }
 }

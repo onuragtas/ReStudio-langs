@@ -199,6 +199,66 @@ class AgentTest : TestCase() {
     assertEquals("I plan the edit.", thinking.toString())
   }
 
+  fun `test code blocks are separate and lose the language line`() {
+    val text = StringBuilder()
+    val code = StringBuilder()
+    val splitter = dev.restudio.data.ai.agent.TagSplitter("```", "```", { text.append(it) }, { code.append(it) }, dropOpenLine = true)
+    listOf("Run this:\n``", "`kot", "lin\nfun main() {}\n`", "``\nDone.").forEach(splitter::accept)
+    splitter.finish()
+    assertEquals("Run this:\n\nDone.", text.toString())
+    assertEquals("fun main() {}\n", code.toString())
+  }
+
+  fun `test chats are saved, listed and deleted`() {
+    val folder = Files.createTempDirectory("agent-chats")
+    try {
+      val store = dev.restudio.data.ai.agent.AgentChatStore(folder.resolve("project"))
+      assertEquals(emptyList<Any>(), store.list())
+      val messages = listOf(
+        AgentMessage(AgentRole.USER, "Fix the \"typo\"\nnow"),
+        AgentMessage(AgentRole.ASSISTANT, "", listOf(AgentToolCall("call_1", "read_file", "{\"path\":\"a.txt\"}"))),
+        AgentMessage(AgentRole.TOOL, "1: text", callId = "call_1", toolName = "read_file"),
+      )
+      val transcript = listOf(
+        dev.restudio.data.ai.agent.AgentTranscriptPart("USER", "Fix the typo\n"),
+        dev.restudio.data.ai.agent.AgentTranscriptPart("FILE", "a.txt", "/project/a.txt"),
+      )
+      val first = dev.restudio.data.ai.agent.AgentSavedChat("one", "First", 1, 10, messages, transcript, listOf("/tmp/trace.pcap"))
+      store.save(first)
+      store.save(first.copy(id = "two", title = "Second", updated = 20, messages = emptyList()))
+      assertEquals(listOf("two", "one"), store.list().map { it.id })
+      assertEquals(first, store.load("one"))
+      store.delete("two")
+      assertEquals(listOf("one"), store.list().map { it.id })
+      assertEquals("A long first line that has more than sixty characters in it,…", dev.restudio.data.ai.agent.AgentChatStore.title("\n  A long first line that has more than sixty characters in it, so it is cut\nsecond"))
+    }
+    finally {
+      folder.toFile().deleteRecursively()
+    }
+  }
+
+  fun `test the project instructions go into the prompt`() {
+    assertEquals("", AgentSession.projectInstructions(root))
+    Files.writeString(root.resolve("AGENTS.md"), "Use tabs.")
+    Files.createDirectories(root.resolve(".restudio"))
+    Files.writeString(root.resolve(".restudio/agent.md"), "Run make test.")
+    val text = AgentSession.projectInstructions(root)
+    assertTrue(text, text.startsWith("The project has these instructions."))
+    assertTrue(text, text.indexOf("From .restudio/agent.md:\nRun make test.") < text.indexOf("From AGENTS.md:\nUse tabs."))
+    Files.writeString(root.resolve("CLAUDE.md"), "x".repeat(AgentSession.MAX_INSTRUCTIONS))
+    assertTrue(AgentSession.projectInstructions(root).endsWith("[The rest of the instructions is cut.]"))
+  }
+
+  fun `test stop ends a running command`() {
+    if (System.getProperty("os.name").startsWith("Windows")) return
+    val started = System.nanoTime()
+    val result = AgentHost.runShell("echo begin; sleep 30", root, 60) { System.nanoTime() - started > 500_000_000L }
+    val seconds = (System.nanoTime() - started) / 1e9
+    assertTrue("took $seconds s", seconds < 5)
+    assertNull(result.exitCode)
+    assertTrue(result.output, result.output.contains("begin") && result.output.contains("[The user stopped the command.]"))
+  }
+
   fun `test a long output keeps the start and the end`() {
     val output = "START\n" + "x".repeat(50_000) + "\nEND"
     val short = AgentTools.shorten(output)

@@ -210,40 +210,12 @@ class AgentChat(
 
   /**
    * Separates the `<think>` part of a text stream. Some models write their reasoning into the content in these
-   * tags. A tag can arrive in two parts, so the end of the text waits until the next part.
+   * tags.
    */
-  class ThinkSplitter(private val onText: (String) -> Unit, private val onThinking: (String) -> Unit) {
-    private var inside = false
-    private val pending = StringBuilder()
-
-    fun accept(part: String) {
-      pending.append(part)
-      drain(end = false)
-    }
-
-    fun finish() = drain(end = true)
-
-    private fun drain(end: Boolean) {
-      while (true) {
-        val tag = if (inside) "</think>" else "<think>"
-        val index = pending.indexOf(tag)
-        if (index >= 0) {
-          emit(pending.substring(0, index))
-          pending.delete(0, index + tag.length)
-          inside = !inside
-          continue
-        }
-        val keep = if (end) 0 else (tag.length - 1 downTo 1).firstOrNull { pending.endsWith(tag.substring(0, it)) } ?: 0
-        emit(pending.substring(0, pending.length - keep))
-        pending.delete(0, pending.length - keep)
-        return
-      }
-    }
-
-    private fun emit(text: String) {
-      if (text.isEmpty()) return
-      if (inside) onThinking(text) else onText(text)
-    }
+  class ThinkSplitter(onText: (String) -> Unit, onThinking: (String) -> Unit) {
+    private val splitter = TagSplitter("<think>", "</think>", onText, onThinking)
+    fun accept(part: String) = splitter.accept(part)
+    fun finish() = splitter.finish()
   }
 
   private class PartialCall(var id: String = "", var name: String = "", val arguments: StringBuilder = StringBuilder())
