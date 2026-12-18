@@ -5,6 +5,8 @@ import dev.restudio.data.api.DataSession
 import dev.restudio.data.cassandra.CassandraAdapter
 import dev.restudio.data.consul.ConsulAdapter
 import dev.restudio.data.elastic.ElasticAdapter
+import dev.restudio.data.graylog.GraylogAdapter
+import dev.restudio.data.kibana.KibanaAdapter
 import dev.restudio.data.jdbc.JdbcAdapter
 import dev.restudio.data.jdbc.JdbcDialect
 import dev.restudio.data.kafka.KafkaAdapter
@@ -43,7 +45,12 @@ enum class DataKind(
   ORACLE("Oracle", 1521, urlSchemes = listOf("jdbc:oracle:")),
   SQLSERVER("SQL Server", 1433, urlSchemes = listOf("jdbc:sqlserver:")),
   CASSANDRA("Cassandra", 9042, multiHost = true),
-  CONSUL("Consul", 8500, hasConsole = false);
+  CONSUL("Consul", 8500, hasConsole = false),
+  KIBANA("Kibana / OpenSearch Dashboards", 5601, multiHost = true),
+  GRAYLOG("Graylog", 9000, multiHost = true, hasConsole = false);
+
+  /** True for a source that holds log records and opens them in the log view. */
+  val hasLogs: Boolean get() = this == ELASTICSEARCH || this == KIBANA || this == GRAYLOG
 
   fun adapter(): DataAdapter = when (this) {
     POSTGRESQL -> JdbcAdapter(JdbcDialect.POSTGRESQL)
@@ -57,6 +64,8 @@ enum class DataKind(
     SQLSERVER -> JdbcAdapter(JdbcDialect.SQLSERVER)
     CASSANDRA -> CassandraAdapter()
     CONSUL -> ConsulAdapter()
+    KIBANA -> KibanaAdapter()
+    GRAYLOG -> GraylogAdapter()
   }
 
   override fun toString(): String = displayName

@@ -19,6 +19,7 @@ import dev.restudio.data.api.NodeKind
 import dev.restudio.data.elastic.ElasticIndexData
 import dev.restudio.data.elastic.ElasticSession
 import dev.restudio.data.kafka.KafkaData
+import dev.restudio.data.logs.ui.LogViewEditor
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataKind
 import dev.restudio.data.model.DataSessions
@@ -38,9 +39,19 @@ internal fun openSourceNode(project: Project, config: ConnectionConfig, node: Da
     config.kind == DataKind.MONGODB && (node.kind == NodeKind.COLLECTION || node.kind == NodeKind.VIEW) -> SourceTab.MONGO_COLLECTION
     config.kind == DataKind.KAFKA && node.kind == NodeKind.COLLECTION && node.path.containsKey(KAFKA_TOPIC) -> SourceTab.KAFKA_TOPIC
     config.kind == DataKind.ELASTICSEARCH && node.kind == NodeKind.COLLECTION -> SourceTab.ELASTIC_INDEX
+    config.kind.hasLogs && node.kind == NodeKind.VIEW && node.path.containsKey(LogViewEditor.STREAM) -> SourceTab.LOGS
+    config.kind == DataKind.KIBANA && node.kind == NodeKind.COLLECTION -> return openLogs(project, config, node)
     else -> return false
   }
   SourceFile.open(project, tab, config.id, config.name, node, node.name)
+  return true
+}
+
+/** Opens the log view of the index of [node]. The view searches all indices of the same pattern. */
+internal fun openLogs(project: Project, config: ConnectionConfig, node: DataNode): Boolean {
+  val index = node.path[ElasticSession.INDEX] ?: node.name
+  val pattern = dev.restudio.data.logs.ElasticLogs.patternOf(index)
+  SourceFile.open(project, SourceTab.LOGS, config.id, config.name, DataNode(NodeKind.VIEW, pattern, mapOf(LogViewEditor.STREAM to pattern)), pattern)
   return true
 }
 
@@ -51,7 +62,7 @@ internal fun openSourceNode(project: Project, config: ConnectionConfig, node: Da
 object SourceActions {
   fun create(explorer: DataExplorer): List<AnAction> = listOf(
     MongoServerAction(explorer), KafkaProduceAction(explorer), KafkaGroupAction(explorer), ElasticCreateIndexAction(explorer),
-    ElasticDeleteIndexAction(explorer),
+    ElasticDeleteIndexAction(explorer), OpenLogsAction(explorer),
   )
 
   private abstract class SourceAction(protected val explorer: DataExplorer, key: String, icon: Icon?) :
@@ -83,6 +94,17 @@ object SourceActions {
       var current: DefaultMutableTreeNode = row
       while (current.userObject !is ConnectionItem) current = current.parent as? DefaultMutableTreeNode ?: return row
       return current
+    }
+  }
+
+  /** Opens an Elasticsearch index pattern in the log view. */
+  private class OpenLogsAction(explorer: DataExplorer) : SourceAction(explorer, "logs.open.action", AllIcons.Actions.ShowAsTree) {
+    override fun accepts(config: ConnectionConfig, node: DataNode?) =
+      (config.kind == DataKind.ELASTICSEARCH || config.kind == DataKind.KIBANA) && node?.kind == NodeKind.COLLECTION
+
+    override fun actionPerformed(e: AnActionEvent) {
+      val (config, node, _) = explorer.selection() ?: return
+      openLogs(project, config, node ?: return)
     }
   }
 

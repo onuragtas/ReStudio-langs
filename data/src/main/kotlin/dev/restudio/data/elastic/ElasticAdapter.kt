@@ -19,6 +19,9 @@ import dev.restudio.data.api.RowEdit
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.TlsMode
 import dev.restudio.data.model.TlsSupport
+import dev.restudio.data.logs.ElasticLogs
+import dev.restudio.data.logs.LogSession
+import dev.restudio.data.logs.LogSource
 import dev.restudio.data.types.ColumnType
 import java.net.HttpURLConnection
 import java.net.URI
@@ -32,18 +35,41 @@ import javax.net.ssl.HttpsURLConnection
  */
 class ElasticAdapter : DataAdapter {
   override fun connect(config: ConnectionConfig, password: String?): DataSession {
-    val scheme = if (config.tlsMode == TlsMode.DISABLE) "http" else "https"
-    val bases = config.host.split(',').map { it.trim().trimEnd('/') }.filter { it.isNotEmpty() }.map { node ->
-      if (node.startsWith("http://") || node.startsWith("https://")) node
-      else ConnectionConfig.parseEndpoints(node, config.port).single().let { (host, port) -> "$scheme://$host:$port" }
-    }
-    val auth = config.user.takeIf { it.isNotEmpty() }?.let {
-      "Basic " + Base64.getEncoder().encodeToString("$it:${password.orEmpty()}".toByteArray())
-    }
-    val client = ElasticClient(bases, auth, config.tlsMode, config.tlsCaFile)
+    val bases = bases(config)
+    val client = ElasticClient(bases, authorization(config.user, password), config.tlsMode, config.tlsCaFile)
     client.request("GET", "/", null)
     return ElasticSession(client)
   }
+
+  companion object {
+    /** The base URLs of the host field: a host name or a full URL, or a comma-separated list of them. */
+    fun bases(config: ConnectionConfig): List<String> {
+      val scheme = if (config.tlsMode == TlsMode.DISABLE) "http" else "https"
+      return config.host.split(',').map { it.trim().trimEnd('/') }.filter { it.isNotEmpty() }.map { node ->
+        if (node.startsWith("http://") || node.startsWith("https://")) node
+        else ConnectionConfig.parseEndpoints(node, config.port).single().let { (host, port) -> "$scheme://$host:$port" }
+      }
+    }
+
+    /**
+     * The `Authorization` header: HTTP basic authentication with a user, or an API key in the password field without a
+     * user. Elasticsearch and Kibana take an API key as `ApiKey <key>`.
+     */
+    fun authorization(user: String, password: String?): String? = when {
+      user.isNotEmpty() -> "Basic " + Base64.getEncoder().encodeToString("$user:${password.orEmpty()}".toByteArray())
+      !password.isNullOrEmpty() -> "ApiKey $password"
+      else -> null
+    }
+  }
+}
+
+/** Sends one REST request to Elasticsearch, directly or through Kibana. */
+interface ElasticTransport {
+  /** The JSON body of the answer. A status of 400 or more throws the error reason of the body. */
+  fun request(method: String, path: String, body: String?): JsonElement
+
+  /** Stops the request that runs now. Another thread calls it. */
+  fun cancel() = Unit
 }
 
 /**
@@ -52,14 +78,30 @@ class ElasticAdapter : DataAdapter {
  * With more than one node in [bases], a request that cannot connect goes to the next node. The client then stays on
  * that node.
  */
-class ElasticClient(private val bases: List<String>, private val auth: String?, private val tlsMode: TlsMode, private val caFile: String) {
+class ElasticClient(
+  private val bases: List<String>,
+  private val auth: String?,
+  private val tlsMode: TlsMode,
+  private val caFile: String,
+  /** More headers of each request, for example the `kbn-xsrf` header of Kibana. */
+  private val headers: Map<String, String> = emptyMap(),
+) : ElasticTransport {
   private val sslContext by lazy { TlsSupport.sslContext(tlsMode, caFile) }
 
   @Volatile
   private var current = 0
 
-  /** The status and the JSON body. A status of 400 or more throws the error reason of the body. */
-  fun request(method: String, path: String, body: String?): JsonElement {
+  @Volatile
+  private var running: HttpURLConnection? = null
+
+  /** The base URL of the node that answered last. */
+  val base: String get() = bases[current]
+
+  override fun cancel() {
+    running?.disconnect()
+  }
+
+  override fun request(method: String, path: String, body: String?): JsonElement {
     require(bases.isNotEmpty()) { DataBundle.message("elastic.error.host") }
     var failure: java.io.IOException? = null
     for (attempt in bases.indices) {
@@ -94,6 +136,8 @@ class ElasticClient(private val bases: List<String>, private val auth: String?, 
       connection.readTimeout = 60_000
       connection.setRequestProperty("Accept", "application/json")
       auth?.let { connection.setRequestProperty("Authorization", it) }
+      headers.forEach(connection::setRequestProperty)
+      running = connection
       if (body != null && body.isNotBlank()) {
         connection.doOutput = true
         connection.setRequestProperty("Content-Type", if (path.contains("_bulk")) "application/x-ndjson" else "application/json")
@@ -107,13 +151,15 @@ class ElasticClient(private val bases: List<String>, private val auth: String?, 
       return json
     }
     finally {
+      running = null
       connection.disconnect()
     }
   }
 
   private fun reason(json: JsonElement): String? {
-    val error = (json as? JsonObject)?.get("error") ?: return null
-    if (error is JsonPrimitive) return error.asString
+    val error = (json as? JsonObject)?.get("error") ?: return (json as? JsonObject)?.get("message")?.takeIf { it is JsonPrimitive }?.asString
+    // Kibana gives {"statusCode": 400, "error": "Bad Request", "message": "..."}.
+    if (error is JsonPrimitive) return listOfNotNull(error.asString, json.asJsonObject.get("message")?.takeIf { it is JsonPrimitive }?.asString).joinToString(": ")
     val obj = error as? JsonObject ?: return null
     val root = obj.getAsJsonArray("root_cause")?.firstOrNull() as? JsonObject
     return listOfNotNull(obj.get("type")?.asString, (root ?: obj).get("reason")?.takeIf { !it.isJsonNull }?.asString).joinToString(": ")
@@ -130,7 +176,9 @@ class ElasticClient(private val bases: List<String>, private val auth: String?, 
  *
  * A search result is a table with one row for each hit. The `_source` fields of a hit can change.
  */
-class ElasticSession(internal val client: ElasticClient) : DataSession {
+open class ElasticSession(internal val client: ElasticTransport) : DataSession, LogSession {
+  override val logs: LogSource by lazy { ElasticLogs(client, ::indices) }
+
   override val consoleExtension: String = "es"
 
   override fun children(parent: DataNode?): List<DataNode> = when (parent?.kind) {
@@ -139,7 +187,7 @@ class ElasticSession(internal val client: ElasticClient) : DataSession {
     else -> emptyList()
   }
 
-  private fun indices(): List<Pair<String, String>> {
+  internal fun indices(): List<Pair<String, String>> {
     val rows = client.request("GET", "/_cat/indices?format=json&h=index,docs.count,store.size,health", null).asJsonArray
     return rows.map { it.asJsonObject }
       .map { it.string("index")!! to DataBundle.message("elastic.index.detail", it.string("docs.count") ?: "0", it.string("store.size") ?: "-", it.string("health") ?: "-") }
@@ -281,6 +329,8 @@ class ElasticSession(internal val client: ElasticClient) : DataSession {
   }
 
   override fun close() = Unit
+
+  override fun cancel() = client.cancel()
 
   private fun show(value: JsonElement?): String? = when {
     value == null || value.isJsonNull -> null

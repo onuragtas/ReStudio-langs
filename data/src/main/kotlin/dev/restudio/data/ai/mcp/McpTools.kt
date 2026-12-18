@@ -13,6 +13,7 @@ import dev.restudio.data.api.NodeKind
 import dev.restudio.data.schema.SchemaObjects
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.consul.consul
+import dev.restudio.data.logs.LogSession
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.ConnectionType
 import dev.restudio.data.model.DataConnector
@@ -90,6 +91,7 @@ class McpTools(
       ),
       "connection", "key",
     ))
+    McpLogTools.definitions { name, description, properties, required -> tool(name, description, properties, *required) }.forEach(::add)
   }
 
   /** Runs the tool [name] with [arguments]. It gives the JSON result, or throws [McpToolError]. */
@@ -99,6 +101,7 @@ class McpTools(
     "describe_table" -> describeTable(find(arguments.text("connection")), arguments.text("table"), arguments.optionalText("schema"))
     "run_query" -> runQuery(find(arguments.text("connection")), arguments.text("sql"), arguments.get("limit")?.asInt ?: DEFAULT_LIMIT)
     "read_key" -> readKey(find(arguments.text("connection")), arguments.text("key"))
+    in McpLogTools.ALL -> logs(find(arguments.text("connection")), name, arguments)
     else -> throw McpToolError("Unknown tool: $name")
   }
 
@@ -176,6 +179,7 @@ class McpTools(
 
   private fun runQuery(config: ConnectionConfig, sql: String, limit: Int): JsonElement {
     if (config.kind == DataKind.CONSUL) throw McpToolError("Consul has no query language. Use read_key.")
+    if (!config.kind.hasConsole) throw McpToolError("${config.kind.displayName} has no console. Use search_logs.")
     checkValues(config)
     if (sql.isBlank()) throw McpToolError("The statement is empty.")
     val rows = limit.coerceIn(1, MAX_LIMIT)
@@ -215,6 +219,16 @@ class McpTools(
           if (text != null) addProperty("value", text) else addProperty("base64", Base64.getEncoder().encodeToString(bytes))
         })
       }
+    }
+  }
+
+  /** Runs the log tool [name]. The streams and the fields need the names, the records and the counts need the row values. */
+  private fun logs(config: ConnectionConfig, name: String, arguments: JsonObject): JsonElement {
+    if (!config.kind.hasLogs) throw McpToolError("${config.kind.displayName} has no log search. Use a Kibana, Graylog, Elasticsearch or OpenSearch connection.")
+    if (name !in McpLogTools.NAME_TOOLS) checkValues(config)
+    return withSession(config) { session ->
+      val logs = (session as? LogSession)?.logs ?: throw McpToolError("${config.kind.displayName} has no log search.")
+      McpLogTools.call(name, logs, arguments)
     }
   }
 

@@ -20,6 +20,7 @@ import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.layout.ComponentPredicate
 import com.intellij.ui.layout.and
+import com.intellij.ui.layout.not
 import com.intellij.util.ui.JBUI
 import dev.restudio.data.DataBundle
 import dev.restudio.data.model.ConnectionConfig
@@ -137,8 +138,18 @@ class ConnectionDialog(
       }
     }
     row("") { comment(DataBundle.message("dialog.consul.comment")) }.visibleIf(consul)
-    row(databaseLabel) { textField().bindText(config::database).align(AlignX.FILL) }.visibleIf(server).enabledIf(noUrl)
+    fun kindIs(vararg kinds: DataKind) = object : ComponentPredicate() {
+      override fun invoke() = kindBox.selectedItem in kinds
+      override fun addListener(listener: (Boolean) -> Unit) {
+        kindBox.addItemListener { listener(invoke()) }
+      }
+    }
+    // Graylog has no database or space.
+    row(databaseLabel) { textField().bindText(config::database).align(AlignX.FILL) }.visibleIf(server and kindIs(DataKind.GRAYLOG).not()).enabledIf(noUrl)
+    row("") { comment(DataBundle.message("dialog.kibana.space.comment")) }.visibleIf(kindIs(DataKind.KIBANA))
     row(DataBundle.message("dialog.user")) { textField().bindText(config::user).align(AlignX.FILL) }.visibleIf(server)
+    row("") { comment(DataBundle.message("dialog.elastic.key.comment")) }.visibleIf(server and kindIs(DataKind.ELASTICSEARCH, DataKind.KIBANA))
+    row("") { comment(DataBundle.message("dialog.graylog.token.comment")) }.visibleIf(server and kindIs(DataKind.GRAYLOG))
     row(DataBundle.message("dialog.login")) {
       // The list has the sources that fit the type. Another type can remove the selected one.
       fun sources(kind: DataKind) = LoginSource.entries.filter { it.fits(kind) || it == LoginSource.PASSWORD }
@@ -374,7 +385,11 @@ class ConnectionDialog(
 
   private fun updateLabels() {
     val consul = kindBox.selectedItem == DataKind.CONSUL
-    databaseLabel.text = DataBundle.message(if (consul) "dialog.consul.datacenter" else "dialog.database")
+    databaseLabel.text = DataBundle.message(when {
+      consul -> "dialog.consul.datacenter"
+      kindBox.selectedItem == DataKind.KIBANA -> "dialog.kibana.space"
+      else -> "dialog.database"
+    })
     passwordLabel.text = DataBundle.message(if (consul) "dialog.consul.token" else "dialog.password")
   }
 

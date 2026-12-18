@@ -1,0 +1,74 @@
+package dev.restudio.data.logs.ui
+
+import com.intellij.codeInsight.completion.CompletionParameters
+import com.intellij.codeInsight.lookup.LookupManager
+import com.intellij.openapi.project.Project
+import com.intellij.ui.TextFieldWithAutoCompletion
+import com.intellij.ui.TextFieldWithAutoCompletionListProvider
+import com.intellij.util.ui.JBUI
+import dev.restudio.data.DataBundle
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * The query field. It completes the field names, and after `field:` the most frequent values of the field. [values]
+ * runs in a background thread and can block.
+ */
+class LogQueryField(project: Project, private val fields: () -> Collection<String>, private val values: (String) -> List<String>) {
+  private val cache = ConcurrentHashMap<String, List<String>>()
+
+  private val provider = object : TextFieldWithAutoCompletionListProvider<String>(emptyList()) {
+    override fun getLookupString(item: String) = item
+
+    override fun getPrefix(text: String, offset: Int): String = token(text, offset).let { it.substringAfter(':', it).trimStart('"') }
+
+    override fun getItems(prefix: String?, cached: Boolean, parameters: CompletionParameters): Collection<String> {
+      if (prefix == null) return emptyList()
+      val text = parameters.originalFile.text
+      val token = token(text, parameters.offset)
+      if (':' in token) {
+        val field = token.substringBefore(':')
+        if (cached) return cache[field].orEmpty().map(::quote)
+        return cache.getOrPut(field) { runCatching { values(field) }.getOrDefault(emptyList()) }.map(::quote)
+      }
+      return if (cached) fields().sorted() else emptyList()
+    }
+
+    override fun compare(item1: String, item2: String) = 0
+  }
+
+  val component = TextFieldWithAutoCompletion(project, provider, false, "").apply {
+    setPlaceholder(DataBundle.message("logs.query.placeholder"))
+    setShowPlaceholderWhenFocused(true)
+    accessibleContext.accessibleName = DataBundle.message("logs.query.name")
+    border = JBUI.Borders.empty()
+  }
+
+  var text: String
+    get() = component.text
+    set(value) {
+      component.text = value
+    }
+
+  /** True while the completion popup is open. Then Enter picks a value and does not start the search. */
+  val completing: Boolean get() = component.editor?.let { LookupManager.getActiveLookup(it) } != null
+
+  /** Forgets the cached values, for example after a change of the stream. */
+  fun clearCache() = cache.clear()
+
+  companion object {
+    /** The word before [offset]: the characters after the last space, parenthesis or operator. */
+    fun token(text: String, offset: Int): String {
+      var start = offset.coerceAtMost(text.length)
+      var quoted = text.substring(0, start).count { it == '"' } % 2 == 1
+      while (start > 0) {
+        val c = text[start - 1]
+        if (c == '"') quoted = !quoted
+        if (!quoted && (c.isWhitespace() || c == '(' || c == ')')) break
+        start--
+      }
+      return text.substring(start, offset.coerceAtMost(text.length))
+    }
+
+    private fun quote(value: String) = if (value.any { it.isWhitespace() || it in ":()\"" }) "\"" + value.replace("\"", "\\\"") + "\"" else value
+  }
+}
