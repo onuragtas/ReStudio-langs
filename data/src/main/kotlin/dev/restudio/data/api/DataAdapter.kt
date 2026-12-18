@@ -72,6 +72,12 @@ interface DataSession : AutoCloseable {
   fun cancel() = Unit
 
   /**
+   * Makes the server stop a statement after [seconds]; 0 means no limit. The limit holds for the next statements of the
+   * session. A session that cannot set it does nothing.
+   */
+  fun setStatementTimeout(seconds: Int) = Unit
+
+  /**
    * Turns the automatic commit after each statement on or off. Gives false when the data source has no transactions.
    * Then [commit] and [rollback] do nothing.
    */

@@ -99,6 +99,8 @@ class DataSessions(private val project: Project, val scope: CoroutineScope) : Di
     val config = DataConnections.getInstance().find(id) ?: error("No connection with the id $id")
     return DataConnector.connect(config, DataPasswords.get(id), DataPasswords.getSsh(id))
       .also { Transactions.getInstance(project).prepare(id, it) }
+      // The server stops a long statement too. The console also stops it by a cancel.
+      .also { session -> config.queryTimeout.takeIf { it > 0 }?.let(session::setStatementTimeout) }
   }
 
   /**

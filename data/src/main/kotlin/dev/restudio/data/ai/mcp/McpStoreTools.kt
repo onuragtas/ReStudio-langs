@@ -1,0 +1,361 @@
+package dev.restudio.data.ai.mcp
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import dev.restudio.data.api.DataSession
+import dev.restudio.data.api.QueryResult
+import dev.restudio.data.elastic.ElasticSession
+import dev.restudio.data.kafka.KafkaBrowse
+import dev.restudio.data.kafka.KafkaData
+import dev.restudio.data.kafka.KafkaSession
+import dev.restudio.data.kafka.KafkaStart
+import dev.restudio.data.redis.RedisKeyData
+import dev.restudio.data.redis.RedisSession
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import org.apache.kafka.clients.admin.ListTopicsOptions
+import org.apache.kafka.clients.admin.OffsetSpec
+import org.apache.kafka.common.TopicPartition
+
+/**
+ * The MCP tools of Redis and Kafka. They only read: the keys and their values, the topics, the messages and the lag of
+ * the consumer groups. A Kafka read uses no consumer group, so it commits no offset. A long value is cut, unless the
+ * call asks for full values.
+ */
+object McpStoreTools {
+  const val MAX_VALUE_TEXT = 2000
+  private const val DEFAULT_KEYS = 100
+  private const val MAX_KEYS = 1000
+  private const val DEFAULT_ITEMS = 100
+  private const val MAX_ITEMS = 1000
+  private const val DEFAULT_MESSAGES = 20
+  private const val MAX_MESSAGES = 200
+  private const val MAX_FULL = 20
+  private const val TIMEOUT = 30L
+
+  val REDIS = setOf("redis_scan_keys", "redis_read_key")
+  val KAFKA = setOf("kafka_topics", "kafka_consume", "kafka_groups", "kafka_group")
+  val ELASTIC = setOf("es_indices", "es_mapping")
+  val ALL = REDIS + KAFKA + ELASTIC
+  private const val MAX_INDICES = 500
+  private const val MAX_FIELDS = 2000
+
+  /** The tools that give only names and counts, not stored values. */
+  val NAME_TOOLS = setOf("redis_scan_keys", "kafka_topics", "kafka_groups", "kafka_group", "es_indices", "es_mapping")
+
+  fun definitions(tool: (String, String, JsonObject, Array<String>) -> JsonObject): List<JsonObject> {
+    val redis = string("The id or the name of a Redis connection.")
+    val kafka = string("The id or the name of a Kafka connection.")
+    val elastic = string("The id or the name of an Elasticsearch, OpenSearch or Kibana connection.")
+    val database = integer("The Redis database number. The default is the database of the connection.")
+    val full = JsonObject().apply {
+      addProperty("type", "boolean")
+      addProperty("description", "Gives the long values in full. Then the limit is at most $MAX_FULL.")
+    }
+    return listOf(
+      tool("redis_scan_keys", "Finds Redis keys that match a glob pattern with SCAN, with their types and memory. It never uses KEYS.",
+           props("connection" to redis, "pattern" to string("A glob such as user:* or *session*. The default is *."), "database" to database,
+                 "limit" to integer("The number of keys. The default is $DEFAULT_KEYS, the maximum $MAX_KEYS.")),
+           arrayOf("connection")),
+      tool("redis_read_key", "Reads one Redis key: its type, TTL, size and value. A hash, list, set, sorted set or stream comes in pages. " +
+           "A long value is cut at $MAX_VALUE_TEXT characters, and a binary value comes as base64.",
+           props("connection" to redis, "key" to string("The key."), "database" to database,
+                 "limit" to integer("The items of a collection. The default is $DEFAULT_ITEMS, the maximum $MAX_ITEMS."),
+                 "cursor" to string("The cursor of the last answer, for the next page."),
+                 "match" to string("A glob for the fields of a hash or the members of a set or sorted set."),
+                 "full_values" to full),
+           arrayOf("connection", "key")),
+      tool("kafka_topics", "Lists the Kafka topics with their partitions and the number of messages that the brokers keep.",
+           props("connection" to kafka, "internal" to JsonObject().apply {
+             addProperty("type", "boolean")
+             addProperty("description", "Also lists the internal topics, such as __consumer_offsets.")
+           }),
+           arrayOf("connection")),
+      tool("kafka_consume", "Reads messages of a Kafka topic without a consumer group, so no offset changes. " +
+           "A long value is cut at $MAX_VALUE_TEXT characters.",
+           props("connection" to kafka, "topic" to string("The topic."),
+                 "start" to string("latest (the default: the newest messages), beginning, offset or time."),
+                 "offset" to integer("The first offset, with start offset."),
+                 "time" to string("The first time, with start time: an ISO time such as 2026-12-18T09:30:00Z."),
+                 "partition" to integer("Reads only this partition. The default is all partitions."),
+                 "limit" to integer("The number of messages. The default is $DEFAULT_MESSAGES, the maximum $MAX_MESSAGES."),
+                 "full_values" to full),
+           arrayOf("connection", "topic")),
+      tool("kafka_groups", "Lists the Kafka consumer groups and their states.", props("connection" to kafka), arrayOf("connection")),
+      tool("kafka_group", "Describes a Kafka consumer group: its state, members, and the committed offset, end offset and lag of each partition.",
+           props("connection" to kafka, "group" to string("The group id.")),
+           arrayOf("connection", "group")),
+      tool("es_indices", "Lists the Elasticsearch or OpenSearch indices with their health, document count and size, and the data streams and aliases. " +
+           "A Kibana connection works when its console proxy is on.",
+           props("connection" to elastic, "pattern" to string("An index pattern such as logs-*. The default is all."),
+                 "hidden" to JsonObject().apply {
+                   addProperty("type", "boolean")
+                   addProperty("description", "Also lists the hidden and system indices, whose names start with a dot.")
+                 }),
+           arrayOf("connection")),
+      tool("es_mapping", "Gives the fields of an index or a pattern with their types, as flat names such as user.address.city. " +
+           "A field with other types in other indices shows all its types.",
+           props("connection" to elastic, "index" to string("An index, an alias, a data stream or a pattern.")),
+           arrayOf("connection", "index")),
+    )
+  }
+
+  fun call(name: String, session: DataSession, arguments: JsonObject): JsonElement = when (name) {
+    in REDIS -> redis(name, session as? RedisSession ?: throw McpToolError("$name needs a Redis connection."), arguments)
+    in KAFKA -> kafka(name, session as? KafkaSession ?: throw McpToolError("$name needs a Kafka connection."), arguments)
+    in ELASTIC -> elastic(name, session as? ElasticSession ?: throw McpToolError("$name needs an Elasticsearch connection."), arguments)
+    else -> throw McpToolError("Unknown tool: $name")
+  }
+
+  private fun redis(name: String, connection: RedisSession, arguments: JsonObject): JsonElement {
+    val session = arguments.get("database")?.asInt?.let(connection::database) ?: connection
+    return when (name) {
+      "redis_scan_keys" -> {
+        val limit = (arguments.get("limit")?.asInt ?: DEFAULT_KEYS).coerceIn(1, MAX_KEYS)
+        val keys = session.scanKeys(text(arguments, "pattern") ?: "*", limit + 1)
+        val shown = keys.take(limit)
+        JsonObject().apply {
+          add("keys", JsonArray().apply {
+            shown.zip(session.typesAndMemory(shown)).forEach { (key, info) ->
+              add(JsonObject().apply {
+                addProperty("key", key)
+                addProperty("type", info.first)
+                info.second?.let { addProperty("memory", it) }
+              })
+            }
+          })
+          addProperty("truncated", keys.size > limit)
+        }
+      }
+      else -> {
+        val key = text(arguments, "key") ?: throw McpToolError("key is required.")
+        val full = arguments.get("full_values")?.asBoolean == true
+        val limit = (arguments.get("limit")?.asInt ?: DEFAULT_ITEMS).coerceIn(1, if (full) MAX_FULL else MAX_ITEMS)
+        val data = RedisKeyData(session, key)
+        val info = runCatching { data.info() }.getOrElse { throw McpToolError("No key \"$key\".") }
+        JsonObject().apply {
+          addProperty("key", key)
+          addProperty("type", info.type)
+          addProperty("ttl", info.ttl)
+          addProperty("size", info.size)
+          info.memory?.let { addProperty("memory", it) }
+          if (info.type == "string" || info.type == RedisSession.JSON_TYPE) {
+            value(this, "value", data.value(info.type), full)
+          }
+          else {
+            val page = data.page(info.type, text(arguments, "cursor") ?: "0", text(arguments, "match"), limit)
+            add("items", JsonArray().apply {
+              for (item in page.items) {
+                add(JsonObject().apply {
+                  item.id?.let { addProperty("id", it) }
+                  item.score?.let { addProperty("score", it) }
+                  if (item.fields.isNotEmpty()) add("fields", JsonObject().apply { item.fields.forEach { (field, bytes) -> value(this, field, bytes, full) } })
+                  else value(this, "value", item.value, full)
+                })
+              }
+            })
+            page.next?.let { addProperty("cursor", it) }
+          }
+        }
+      }
+    }
+  }
+
+  private fun kafka(name: String, session: KafkaSession, arguments: JsonObject): JsonElement {
+    val admin = session.admin
+    return when (name) {
+      "kafka_topics" -> {
+        val internal = arguments.get("internal")?.asBoolean == true
+        val names = admin.listTopics(ListTopicsOptions().listInternal(internal)).names().get(TIMEOUT, TimeUnit.SECONDS).sorted()
+        val descriptions = admin.describeTopics(names).allTopicNames().get(TIMEOUT, TimeUnit.SECONDS)
+        val partitions = descriptions.values.flatMap { topic -> topic.partitions().map { TopicPartition(topic.name(), it.partition()) } }
+        val earliest = session.offsets(partitions, OffsetSpec.earliest())
+        val latest = session.offsets(partitions, OffsetSpec.latest())
+        JsonObject().apply {
+          add("topics", JsonArray().apply {
+            for (topic in names) {
+              val parts = partitions.filter { it.topic() == topic }
+              add(JsonObject().apply {
+                addProperty("topic", topic)
+                addProperty("partitions", parts.size)
+                addProperty("messages", parts.sumOf { (latest[it] ?: 0) - (earliest[it] ?: 0) })
+              })
+            }
+          })
+        }
+      }
+      "kafka_consume" -> {
+        val topic = text(arguments, "topic") ?: throw McpToolError("topic is required.")
+        val full = arguments.get("full_values")?.asBoolean == true
+        val limit = (arguments.get("limit")?.asInt ?: DEFAULT_MESSAGES).coerceIn(1, if (full) MAX_FULL else MAX_MESSAGES)
+        val start = when (text(arguments, "start")?.lowercase()) {
+          null, "latest" -> KafkaStart.LATEST
+          "beginning" -> KafkaStart.BEGINNING
+          "offset" -> KafkaStart.OFFSET
+          "time" -> KafkaStart.TIMESTAMP
+          else -> throw McpToolError("start is latest, beginning, offset or time.")
+        }
+        val browse = KafkaBrowse(topic, start, limit, arguments.get("partition")?.asInt, arguments.get("offset")?.asLong, text(arguments, "time"))
+        val table = KafkaData(session).browse(browse)
+        JsonObject().apply {
+          add("messages", JsonArray().apply {
+            for (row in table.rows) {
+              add(JsonObject().apply {
+                table.columns.zip(row).forEach { (column, cell) ->
+                  when {
+                    cell == null -> Unit
+                    column == "partition" || column == "offset" -> addProperty(column, cell.toLong())
+                    else -> addProperty(column, if (full) cell else cut(cell))
+                  }
+                }
+              })
+            }
+          })
+          addProperty("truncated", table.truncated)
+        }
+      }
+      "kafka_groups" -> {
+        val table = session.execute("groups") as QueryResult.Table
+        JsonObject().apply {
+          add("groups", JsonArray().apply {
+            table.rows.forEach { row -> add(JsonObject().apply { addProperty("group", row[0]); row[1]?.let { addProperty("state", it) } }) }
+          })
+        }
+      }
+      else -> {
+        val id = text(arguments, "group") ?: throw McpToolError("group is required.")
+        val group = runCatching { KafkaData(session).group(id) }.getOrElse { throw McpToolError("No consumer group \"$id\": ${it.message}") }
+        JsonObject().apply {
+          addProperty("group", group.id)
+          addProperty("state", group.state)
+          addProperty("coordinator", group.coordinator)
+          add("members", JsonArray().apply {
+            group.members.forEach { member ->
+              add(JsonObject().apply {
+                addProperty("client_id", member.clientId)
+                addProperty("host", member.host)
+                addProperty("partitions", member.partitions)
+              })
+            }
+          })
+          add("partitions", JsonArray().apply {
+            group.lag.forEach { row ->
+              add(JsonObject().apply {
+                addProperty("topic", row[0])
+                addProperty("partition", row[1]?.toLongOrNull())
+                addProperty("committed", row[2]?.toLongOrNull())
+                addProperty("end", row[3]?.toLongOrNull())
+                addProperty("lag", row[4]?.toLongOrNull())
+              })
+            }
+          })
+          addProperty("total_lag", group.lag.sumOf { it[4]?.toLongOrNull() ?: 0 })
+        }
+      }
+    }
+  }
+
+  private fun elastic(name: String, session: ElasticSession, arguments: JsonObject): JsonElement {
+    val client = session.client
+    fun path(text: String) = java.net.URLEncoder.encode(text, Charsets.UTF_8).replace("+", "%20").replace("%2A", "*").replace("%2C", ",")
+    return when (name) {
+      "es_indices" -> {
+        val pattern = text(arguments, "pattern") ?: "*"
+        val hidden = arguments.get("hidden")?.asBoolean == true
+        val expand = if (hidden) "all" else "open"
+        val indices = client.request("GET", "/_cat/indices/${path(pattern)}?format=json&bytes=b&s=index&expand_wildcards=$expand&h=index,health,status,docs.count,store.size,pri,rep", null)
+          .asJsonArray.map { it.asJsonObject }.filter { hidden || !it.get("index").asString.startsWith(".") }
+        val streams = runCatching { client.request("GET", "/_data_stream/${path(pattern)}", null).asJsonObject.getAsJsonArray("data_streams") }.getOrNull()
+        val aliases = runCatching { client.request("GET", "/_cat/aliases/${path(pattern)}?format=json&h=alias,index", null).asJsonArray }.getOrNull()
+        JsonObject().apply {
+          add("indices", JsonArray().apply {
+            indices.take(MAX_INDICES).forEach { index ->
+              add(JsonObject().apply {
+                addProperty("index", index.get("index").asString)
+                index.get("health")?.takeIf { !it.isJsonNull }?.let { addProperty("health", it.asString) }
+                index.get("status")?.takeIf { !it.isJsonNull }?.let { addProperty("status", it.asString) }
+                index.get("docs.count")?.takeIf { !it.isJsonNull }?.asString?.toLongOrNull()?.let { addProperty("documents", it) }
+                index.get("store.size")?.takeIf { !it.isJsonNull }?.asString?.toLongOrNull()?.let { addProperty("bytes", it) }
+                index.get("pri")?.takeIf { !it.isJsonNull }?.asString?.toIntOrNull()?.let { addProperty("shards", it) }
+                index.get("rep")?.takeIf { !it.isJsonNull }?.asString?.toIntOrNull()?.let { addProperty("replicas", it) }
+              })
+            }
+          })
+          addProperty("truncated", indices.size > MAX_INDICES)
+          streams?.let { list ->
+            add("data_streams", JsonArray().apply {
+              list.map { it.asJsonObject }.filter { hidden || !it.get("name").asString.startsWith(".") }.forEach { stream ->
+                add(JsonObject().apply {
+                  addProperty("name", stream.get("name").asString)
+                  stream.get("status")?.let { addProperty("health", it.asString.lowercase()) }
+                  stream.getAsJsonArray("indices")?.let { addProperty("backing_indices", it.size()) }
+                })
+              }
+            })
+          }
+          aliases?.let { list ->
+            add("aliases", JsonArray().apply {
+              list.map { it.asJsonObject }.filter { hidden || !it.get("alias").asString.startsWith(".") }.forEach { alias ->
+                add(JsonObject().apply { addProperty("alias", alias.get("alias").asString); addProperty("index", alias.get("index").asString) })
+              }
+            })
+          }
+        }
+      }
+      else -> {
+        val index = text(arguments, "index") ?: throw McpToolError("index is required.")
+        val response = client.request("GET", "/${path(index)}/_mapping", null).asJsonObject
+        val types = sortedMapOf<String, MutableSet<String>>()
+        fun walk(properties: JsonObject?, prefix: String) {
+          for ((field, value) in properties?.entrySet().orEmpty()) {
+            val spec = value.asJsonObject
+            val full = prefix + field
+            spec.get("type")?.asString?.let { types.getOrPut(full) { sortedSetOf() } += it }
+            walk(spec.getAsJsonObject("properties"), "$full.")
+            spec.getAsJsonObject("fields")?.entrySet()?.forEach { (sub, subSpec) ->
+              subSpec.asJsonObject.get("type")?.asString?.let { types.getOrPut("$full.$sub") { sortedSetOf() } += it }
+            }
+          }
+        }
+        for ((_, mapping) in response.entrySet()) walk(mapping.asJsonObject.getAsJsonObject("mappings")?.getAsJsonObject("properties"), "")
+        JsonObject().apply {
+          addProperty("indices", response.size())
+          add("fields", JsonArray().apply {
+            types.entries.take(MAX_FIELDS).forEach { (field, kinds) ->
+              add(JsonObject().apply {
+                addProperty("name", field)
+                addProperty("type", kinds.joinToString(", "))
+                if (kinds.size > 1) addProperty("conflict", true)
+              })
+            }
+          })
+          addProperty("truncated", types.size > MAX_FIELDS)
+        }
+      }
+    }
+  }
+
+  /** Adds [bytes] as text, or as base64 when they are not UTF-8. */
+  private fun value(target: JsonObject, name: String, bytes: ByteArray, full: Boolean) {
+    val text = runCatching { bytes.decodeToString(throwOnInvalidSequence = true) }.getOrNull()
+    if (text != null) target.addProperty(name, if (full) text else cut(text))
+    else target.addProperty("${name}_base64", Base64.getEncoder().encodeToString(if (full) bytes else bytes.copyOf(minOf(bytes.size, MAX_VALUE_TEXT))))
+  }
+
+  private fun cut(text: String) = if (text.length <= MAX_VALUE_TEXT) text else text.take(MAX_VALUE_TEXT) + "… [${text.length - MAX_VALUE_TEXT} more characters]"
+
+  private fun text(arguments: JsonObject, name: String): String? = arguments.get(name)?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
+
+  private fun props(vararg entries: Pair<String, JsonObject>) = JsonObject().apply { entries.forEach { (name, schema) -> add(name, schema) } }
+
+  private fun string(description: String) = JsonObject().apply {
+    addProperty("type", "string")
+    addProperty("description", description)
+  }
+
+  private fun integer(description: String) = JsonObject().apply {
+    addProperty("type", "integer")
+    addProperty("description", description)
+  }
+}

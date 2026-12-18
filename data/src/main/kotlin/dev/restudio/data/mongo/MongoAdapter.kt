@@ -102,6 +102,14 @@ class MongoSession(internal val client: MongoClient, private val defaultDatabase
   /** The database of the console. The `use <name>` command changes it. */
   private var current: String = defaultDatabase ?: "test"
 
+  /** The server limit of a read in milliseconds (`maxTimeMS`); 0 means no limit. */
+  @Volatile
+  private var maxTimeMillis = 0L
+
+  override fun setStatementTimeout(seconds: Int) {
+    maxTimeMillis = seconds.coerceAtLeast(0) * 1000L
+  }
+
   override fun children(parent: DataNode?): List<DataNode> = when (parent?.kind) {
     null -> {
       val names = if (defaultDatabase != null) listOf(defaultDatabase)
@@ -204,6 +212,8 @@ class MongoSession(internal val client: MongoClient, private val defaultDatabase
     }
   }
 
+  private fun countOptions() = com.mongodb.client.model.CountOptions().apply { if (maxTimeMillis > 0) maxTime(maxTimeMillis, TimeUnit.MILLISECONDS) }
+
   private fun call(database: MongoDatabase, command: MongoCommand.CollectionCall, elapsed: () -> Long): QueryResult {
     val collection = database.getCollection(command.collection, BsonDocument::class.java)
     val args = command.args
@@ -212,23 +222,32 @@ class MongoSession(internal val client: MongoClient, private val defaultDatabase
     return when (command.method) {
       "find" -> {
         if (command.modifiers.keys.any { it in COUNT_MODIFIERS }) {
-          return QueryResult.Message(collection.countDocuments(arg(0)).toString(), elapsed())
+          return QueryResult.Message(collection.countDocuments(arg(0), countOptions()).toString(), elapsed())
         }
         val find = collection.find(arg(0)).projection((command.modifiers["projection"] ?: args.getOrNull(1))?.asDocument())
+        if (maxTimeMillis > 0) find.maxTime(maxTimeMillis, TimeUnit.MILLISECONDS)
         command.modifiers["sort"]?.let { find.sort(it.asDocument()) }
         command.modifiers["skip"]?.let { find.skip(it.asNumber().intValue()) }
         find.limit(minOf(limit ?: MAX_ROWS + 1, MAX_ROWS + 1))
         documents(find.toList(), true, elapsed(), command.collection)
       }
-      "findOne" -> documents(listOfNotNull(collection.find(arg(0)).projection(args.getOrNull(1)?.asDocument()).first()), false, elapsed(), command.collection)
+      "findOne" -> {
+        val find = collection.find(arg(0)).projection(args.getOrNull(1)?.asDocument())
+        if (maxTimeMillis > 0) find.maxTime(maxTimeMillis, TimeUnit.MILLISECONDS)
+        documents(listOfNotNull(find.first()), false, elapsed(), command.collection)
+      }
       "aggregate" -> {
         val pipeline = args.getOrNull(0)?.asArray()?.map { it.asDocument() } ?: emptyList()
-        documents(collection.aggregate(pipeline).take(MAX_ROWS + 1), true, elapsed())
+        val aggregate = collection.aggregate(pipeline)
+        if (maxTimeMillis > 0) aggregate.maxTime(maxTimeMillis, TimeUnit.MILLISECONDS)
+        documents(aggregate.take(MAX_ROWS + 1), true, elapsed())
       }
-      "countDocuments", "count" -> QueryResult.Message(collection.countDocuments(arg(0)).toString(), elapsed())
+      "countDocuments", "count" -> QueryResult.Message(collection.countDocuments(arg(0), countOptions()).toString(), elapsed())
       "estimatedDocumentCount" -> QueryResult.Message(collection.estimatedDocumentCount().toString(), elapsed())
       "distinct" -> {
-        val values = collection.distinct(args[0].asString().value, arg(1), BsonValue::class.java).take(MAX_ROWS + 1)
+        val distinct = collection.distinct(args[0].asString().value, arg(1), BsonValue::class.java)
+        if (maxTimeMillis > 0) distinct.maxTime(maxTimeMillis, TimeUnit.MILLISECONDS)
+        val values = distinct.take(MAX_ROWS + 1)
         QueryResult.Table(listOf("value"), values.take(MAX_ROWS).map { listOf(show(it)) }, values.size > MAX_ROWS, elapsed())
       }
       "insertOne" -> {

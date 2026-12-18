@@ -39,8 +39,41 @@ class DockerRedisServerTest : BasePlatformTestCase() {
         serverScreens(config, session)
         pubSub(config, session)
         json(session)
+        mcp(session)
       }
     }
+  }
+
+  /** The MCP tools find keys with SCAN and read each type of key in pages, also in another database. */
+  private fun mcp(session: DataSession) {
+    fun call(name: String, json: String) =
+      dev.restudio.data.ai.mcp.McpStoreTools.call(name, session, com.google.gson.JsonParser.parseString(json).asJsonObject).asJsonObject
+    session.command(listOf("SET", "mcp:text", "x".repeat(3000)))
+    session.command(listOf("EXPIRE", "mcp:text", "600"))
+    for (i in 1..30) session.command(listOf("RPUSH", "mcp:list", "item$i"))
+    session.command(listOf("HSET", "mcp:hash", "a", "1", "b", "2"))
+    session.command(listOf("XADD", "mcp:stream", "*", "event", "paid", "order", "7"))
+    val keys = call("redis_scan_keys", """{"pattern":"mcp:*"}""").getAsJsonArray("keys").map { it.asJsonObject }
+    assertEquals(setOf("mcp:text", "mcp:list", "mcp:hash", "mcp:stream"), keys.map { it.get("key").asString }.toSet())
+    assertEquals("list", keys.single { it.get("key").asString == "mcp:list" }.get("type").asString)
+    assertTrue(call("redis_scan_keys", """{"pattern":"mcp:*","limit":2}""").get("truncated").asBoolean)
+
+    val text = call("redis_read_key", """{"key":"mcp:text"}""")
+    assertTrue(text.get("ttl").asLong in 1..600)
+    assertTrue(text.get("value").asString.endsWith("[1000 more characters]"))
+    assertEquals(3000, call("redis_read_key", """{"key":"mcp:text","full_values":true}""").get("value").asString.length)
+    val list = call("redis_read_key", """{"key":"mcp:list","limit":20}""")
+    assertEquals(30L, list.get("size").asLong)
+    assertEquals(20, list.getAsJsonArray("items").size())
+    val rest = call("redis_read_key", """{"key":"mcp:list","limit":20,"cursor":"${list.get("cursor").asString}"}""")
+    assertEquals("item30", rest.getAsJsonArray("items").last().asJsonObject.get("value").asString)
+    val hash = call("redis_read_key", """{"key":"mcp:hash"}""").getAsJsonArray("items").associate { it.asJsonObject.get("id").asString to it.asJsonObject.get("value").asString }
+    assertEquals(mapOf("a" to "1", "b" to "2"), hash)
+    val entry = call("redis_read_key", """{"key":"mcp:stream"}""").getAsJsonArray("items")[0].asJsonObject.getAsJsonObject("fields")
+    assertEquals("paid", entry.get("event").asString)
+    session.inDatabase(3).command(listOf("HSET", "mcp:db3", "f", "v3"))
+    assertEquals("v3", call("redis_read_key", """{"key":"mcp:db3","database":3}""").getAsJsonArray("items")[0].asJsonObject.get("value").asString)
+    assertTrue(runCatching { call("redis_read_key", """{"key":"mcp:none"}""") }.exceptionOrNull() is dev.restudio.data.ai.mcp.McpToolError)
   }
 
   /** A key in a database other than the connection database makes the tree show one node for each database with keys. */

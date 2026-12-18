@@ -78,6 +78,15 @@ class McpTools(
           addProperty("type", "integer")
           addProperty("description", "The largest number of rows to give. The default is $DEFAULT_LIMIT, the maximum $MAX_LIMIT.")
         },
+        "timeout_seconds" to JsonObject().apply {
+          addProperty("type", "integer")
+          addProperty("description", "The server stops the statement after this time. The default is the query timeout of the connection, " +
+                                     "or $DEFAULT_TIMEOUT seconds. The maximum is $MAX_TIMEOUT.")
+        },
+        "full_values" to JsonObject().apply {
+          addProperty("type", "boolean")
+          addProperty("description", "Gives the long values in full. Without it, a value is cut at $MAX_CELL_TEXT characters. Then the maximum limit is $MAX_FULL_ROWS.")
+        },
       ),
       "connection", "sql",
     ))
@@ -93,6 +102,7 @@ class McpTools(
       "connection", "key",
     ))
     McpLogTools.definitions { name, description, properties, required -> tool(name, description, properties, *required) }.forEach(::add)
+    McpStoreTools.definitions { name, description, properties, required -> tool(name, description, properties, *required) }.forEach(::add)
   }
 
   /** Runs the tool [name] with [arguments]. It gives the JSON result, or throws [McpToolError]. */
@@ -100,9 +110,11 @@ class McpTools(
     "list_connections" -> listConnections(arguments.optionalText("environment"))
     "list_objects" -> listObjects(find(arguments.text("connection")), arguments.getAsJsonArray("path")?.map { it.asString }.orEmpty())
     "describe_table" -> describeTable(find(arguments.text("connection")), arguments.text("table"), arguments.optionalText("schema"))
-    "run_query" -> runQuery(find(arguments.text("connection")), arguments.text("sql"), arguments.get("limit")?.asInt ?: DEFAULT_LIMIT)
+    "run_query" -> runQuery(find(arguments.text("connection")), arguments.text("sql"), arguments.get("limit")?.asInt ?: DEFAULT_LIMIT,
+                            arguments.get("timeout_seconds")?.asInt, arguments.get("full_values")?.asBoolean == true)
     "read_key" -> readKey(find(arguments.text("connection")), arguments.text("key"))
     in McpLogTools.ALL -> logs(find(arguments.text("connection")), name, arguments)
+    in McpStoreTools.ALL -> stores(find(arguments.text("connection")), name, arguments)
     else -> throw McpToolError("Unknown tool: $name")
   }
 
@@ -179,22 +191,37 @@ class McpTools(
     }
   }
 
-  private fun runQuery(config: ConnectionConfig, sql: String, limit: Int): JsonElement {
+  private fun runQuery(config: ConnectionConfig, sql: String, limit: Int, timeout: Int?, full: Boolean): JsonElement {
     if (config.kind == DataKind.CONSUL) throw McpToolError("Consul has no query language. Use read_key.")
     if (!config.kind.hasConsole) throw McpToolError("${config.kind.displayName} has no console. Use search_logs.")
     checkValues(config)
     if (sql.isBlank()) throw McpToolError("The statement is empty.")
-    val rows = limit.coerceIn(1, MAX_LIMIT)
+    val rows = limit.coerceIn(1, if (full) MAX_FULL_ROWS else MAX_LIMIT)
+    val seconds = (timeout ?: config.queryTimeout.takeIf { it > 0 } ?: DEFAULT_TIMEOUT).coerceIn(1, MAX_TIMEOUT)
     val result = withSession(config) { session ->
       if (WriteGuard.isWrite(session.consoleExtension, sql)) checkWrite(config)
-      session.execute(sql)
+      session.setStatementTimeout(seconds)
+      // A session without a server limit stops by a cancel, a little after the limit.
+      val watchdog = java.util.Timer("ReStudio MCP statement timeout", true).apply {
+        schedule(object : java.util.TimerTask() {
+          override fun run() {
+            runCatching { session.cancel() }
+          }
+        }, (seconds + CANCEL_GRACE_SECONDS) * 1000L)
+      }
+      try {
+        session.execute(sql)
+      }
+      finally {
+        watchdog.cancel()
+      }
     }
     return when (result) {
       is QueryResult.Message -> JsonObject().apply { addProperty("message", result.text) }
       is QueryResult.Table -> JsonObject().apply {
         add("columns", JsonArray().apply { result.columns.forEach { add(it) } })
         add("rows", JsonArray().apply {
-          for (row in result.rows.take(rows)) add(JsonArray().apply { row.forEach { add(it) } })
+          for (row in result.rows.take(rows)) add(JsonArray().apply { row.forEach { add(if (full || it == null) it else cutCell(it)) } })
         })
         addProperty("truncated", result.truncated || result.rows.size > rows)
       }
@@ -232,6 +259,20 @@ class McpTools(
       val logs = (session as? LogSession)?.logs ?: throw McpToolError("${config.kind.displayName} has no log search.")
       McpLogTools.call(name, logs, arguments)
     }
+  }
+
+  /** Runs the Redis or Kafka tool [name]. The names need the names access, the values need the row values. */
+  private fun stores(config: ConnectionConfig, name: String, arguments: JsonObject): JsonElement {
+    val kinds = when (name) {
+      in McpStoreTools.REDIS -> setOf(DataKind.REDIS)
+      in McpStoreTools.KAFKA -> setOf(DataKind.KAFKA)
+      else -> setOf(DataKind.ELASTICSEARCH, DataKind.KIBANA)
+    }
+    if (config.kind !in kinds) {
+      throw McpToolError("$name needs a ${kinds.joinToString(" or ") { it.displayName }} connection, and \"${config.name}\" is ${config.kind.displayName}.")
+    }
+    if (name !in McpStoreTools.NAME_TOOLS) checkValues(config)
+    return withSession(config) { session -> McpStoreTools.call(name, session, arguments) }
   }
 
   private fun checkValues(config: ConnectionConfig) {
@@ -321,6 +362,13 @@ class McpTools(
     private const val UNKNOWN = "unknown"
     const val MAX_LIMIT = 1000
     private const val MAX_KEYS = 200
+    private const val DEFAULT_TIMEOUT = 60
+    private const val MAX_TIMEOUT = 600
+    private const val CANCEL_GRACE_SECONDS = 5
+    private const val MAX_CELL_TEXT = 2000
+    private const val MAX_FULL_ROWS = 20
+
+    private fun cutCell(text: String) = if (text.length <= MAX_CELL_TEXT) text else text.take(MAX_CELL_TEXT) + "… [${text.length - MAX_CELL_TEXT} more characters]"
     private val LOG = logger<McpTools>()
 
     private fun tool(name: String, description: String, properties: JsonObject, vararg required: String) = JsonObject().apply {

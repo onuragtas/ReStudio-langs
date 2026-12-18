@@ -548,9 +548,18 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
     }
   }
 
+  @Volatile
+  private var statementTimeout = 0
+
+  override fun setStatementTimeout(seconds: Int) {
+    statementTimeout = seconds.coerceAtLeast(0)
+  }
+
   override fun execute(text: String): QueryResult {
     val start = System.nanoTime()
     connection.createStatement().use { statement ->
+      // SQLite and some drivers do not take a timeout. The statement then runs without one.
+      if (statementTimeout > 0) runCatching { statement.queryTimeout = statementTimeout }
       running = statement
       try {
         return execute(statement, text, start)

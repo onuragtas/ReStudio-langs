@@ -33,6 +33,11 @@ class DockerDatabasesTest : BasePlatformTestCase() {
       val native = ConnectionConfig().apply { kind = DataKind.POSTGRESQL; url = "postgresql://postgres:secret@127.0.0.1:$port/shop" }
       connect(native, "").use { session ->
         assertEquals("shop", (session.execute("SELECT current_database()") as QueryResult.Table).rows.single().single())
+        // The server stops a slow statement after the statement timeout.
+        session.setStatementTimeout(1)
+        val slow = runCatching { session.execute("SELECT pg_sleep(5)") }.exceptionOrNull()
+        assertTrue(slow.toString(), slow?.message.orEmpty().contains("cancel", ignoreCase = true))
+        session.setStatementTimeout(0)
         // The driver gives these as "PARTITIONED TABLE", "MATERIALIZED VIEW", "SYSTEM TABLE" and "SYSTEM VIEW".
         session.execute("CREATE TABLE events (id int, at date) PARTITION BY RANGE (at)")
         session.execute("CREATE MATERIALIZED VIEW totals AS SELECT 1 AS x")
@@ -205,6 +210,13 @@ class DockerDatabasesTest : BasePlatformTestCase() {
         val changed = session.execute("db.orders.findOne({total: 99})") as QueryResult.Table
         assertEquals("Ada L.", changed.rows.single()[1])
         assertNull((session.execute("db.orders.aggregate([])") as QueryResult.Table).editTarget)
+        // The server stops a slow read after the statement timeout (maxTimeMS).
+        session.execute("db.slow.insertMany([" + (1..20).joinToString(", ") { "{n: $it}" } + "])")
+        session.setStatementTimeout(1)
+        val slow = runCatching { session.execute("db.slow.find({\$where: 'sleep(200) || true'})") }.exceptionOrNull()
+        assertTrue(slow.toString(), slow?.message.orEmpty().contains("time limit", ignoreCase = true) || slow?.message.orEmpty().contains("MaxTimeMS", ignoreCase = true))
+        session.setStatementTimeout(0)
+        assertEquals(20, (session.execute("db.slow.find({\$where: 'sleep(1) || true'})") as QueryResult.Table).rows.size)
         checkMongoEditor(session)
         val people = DataNode(NodeKind.COLLECTION, "people", mapOf("database" to "shop", "collection" to "people"))
         checkSourceEditorUi(project, testRootDisposable, config, "secret", listOf(SourceTab.MONGO_COLLECTION to people, SourceTab.MONGO_SERVER to null))

@@ -76,6 +76,24 @@ class DockerSourcesTest : BasePlatformTestCase() {
         checkKafkaEditors(session) { group, partition, offset -> commit(port, group, partition, offset) }
         val billing = DataNode(NodeKind.OTHER, "billing", mapOf("group" to "billing"))
         checkSourceEditorUi(project, testRootDisposable, config, null, listOf(SourceTab.KAFKA_TOPIC to orders, SourceTab.KAFKA_GROUP to billing))
+
+        // The MCP tools read the topics, the messages and the lag, and change no offset.
+        fun mcp(name: String, json: String) = dev.restudio.data.ai.mcp.McpStoreTools.call(name, session, com.google.gson.JsonParser.parseString(json).asJsonObject).asJsonObject
+        val topics = mcp("kafka_topics", "{}").getAsJsonArray("topics").map { it.asJsonObject }
+        val ordersTopic = topics.single { it.get("topic").asString == "orders" }
+        assertEquals(2, ordersTopic.get("partitions").asInt)
+        assertEquals(3L, ordersTopic.get("messages").asLong)
+        val newest = mcp("kafka_consume", """{"topic":"orders","limit":2}""").getAsJsonArray("messages").map { it.asJsonObject }
+        assertEquals(listOf("{\"n\": 2}", "{\"n\": 3}"), newest.map { it.get("value").asString })
+        val first = mcp("kafka_consume", """{"topic":"orders","start":"beginning","limit":1}""").getAsJsonArray("messages")[0].asJsonObject
+        assertEquals("{\"n\": 1}", first.get("value").asString)
+        assertEquals("source=test", first.get("headers").asString)
+        assertTrue(mcp("kafka_groups", "{}").getAsJsonArray("groups").any { it.asJsonObject.get("group").asString == "billing" })
+        val group = mcp("kafka_group", """{"group":"billing"}""")
+        val lagBefore = group.get("total_lag").asLong
+        assertTrue(group.toString(), group.getAsJsonArray("partitions").size() >= 1)
+        mcp("kafka_consume", """{"topic":"orders","start":"beginning","limit":3}""")
+        assertEquals(lagBefore, mcp("kafka_group", """{"group":"billing"}""").get("total_lag").asLong)
         session.execute("delete-topic orders")
       }
     }
@@ -130,6 +148,14 @@ class DockerSourcesTest : BasePlatformTestCase() {
         assertEquals(listOf("address", "address.city", "customer", "total"), session.completionModel().tables.single { it.name == "orders" }.columns)
         checkElasticEditors(session)
         checkSourceEditorUi(project, testRootDisposable, config, null, listOf(SourceTab.ELASTIC_INDEX to orders))
+
+        // The MCP tools list the index and give its fields as flat names.
+        fun mcp(name: String, json: String) = dev.restudio.data.ai.mcp.McpStoreTools.call(name, session, com.google.gson.JsonParser.parseString(json).asJsonObject).asJsonObject
+        val listed = mcp("es_indices", """{"pattern":"ord*"}""").getAsJsonArray("indices").map { it.asJsonObject }
+        assertEquals(listOf("orders"), listed.map { it.get("index").asString })
+        assertEquals(1L, listed.single().get("documents").asLong)
+        val mapped = mcp("es_mapping", """{"index":"orders"}""").getAsJsonArray("fields").associate { it.asJsonObject.get("name").asString to it.asJsonObject.get("type").asString }
+        assertEquals(mapOf("address.city" to "keyword", "customer" to "keyword", "total" to "integer"), mapped)
       }
     }
   }
