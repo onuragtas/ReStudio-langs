@@ -207,6 +207,13 @@ class AgentTest : TestCase() {
     splitter.finish()
     assertEquals("Run this:\n\nDone.", text.toString())
     assertEquals("fun main() {}\n", code.toString())
+
+    // Text after the fence without a short first line stays.
+    val inline = StringBuilder()
+    val other = dev.restudio.data.ai.agent.TagSplitter("```", "```", {}, { inline.append(it) }, dropOpenLine = true)
+    other.accept("```" + "x".repeat(40) + "```")
+    other.finish()
+    assertEquals("x".repeat(40), inline.toString())
   }
 
   fun `test chats are saved, listed and deleted`() {

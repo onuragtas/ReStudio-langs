@@ -30,12 +30,15 @@ class TagSplitter(
     while (true) {
       if (dropping) {
         val newline = pending.indexOf("\n")
-        if (newline < 0) {
-          if (end) pending.setLength(0)
-          return
+        if (newline in 0..MAX_OPEN_LINE) {
+          pending.delete(0, newline + 1)
+          dropping = false
         }
-        pending.delete(0, newline + 1)
-        dropping = false
+        else if (newline > MAX_OPEN_LINE || pending.length > MAX_OPEN_LINE || end) {
+          // No short line after the tag: it is not a language name, so keep the text.
+          dropping = false
+        }
+        else return
       }
       val tag = if (inside) close else open
       val index = pending.indexOf(tag)
@@ -51,6 +54,11 @@ class TagSplitter(
       pending.delete(0, pending.length - keep)
       return
     }
+  }
+
+  private companion object {
+    /** The longest text after [open] that counts as the rest of the tag line. */
+    const val MAX_OPEN_LINE = 32
   }
 
   private fun emit(text: String) {

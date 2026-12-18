@@ -697,7 +697,7 @@ class IdeAgentHost(private val project: Project, private val mode: () -> AgentMo
   }
 
   override fun run(command: String, directory: Path, timeoutSeconds: Long): CommandResult {
-    ApplicationManager.getApplication().invokeAndWait({ FileDocumentManager.getInstance().saveAllDocuments() }, ModalityState.any())
+    ApplicationManager.getApplication().invokeAndWait({ FileDocumentManager.getInstance().saveAllDocuments() }, ModalityState.defaultModalityState())
     val result = AgentHost.runShell(command, directory, timeoutSeconds, cancelled)
     LocalFileSystem.getInstance().findFileByNioFile(directory)?.let { VfsUtil.markDirtyAndRefresh(true, true, true, it) }
     return result

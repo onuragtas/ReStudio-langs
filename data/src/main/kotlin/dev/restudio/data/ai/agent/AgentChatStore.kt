@@ -31,7 +31,7 @@ class AgentChatStore(private val folder: Path) {
   fun save(chat: AgentSavedChat) {
     Files.createDirectories(folder)
     val file = folder.resolve(chat.id + ".json")
-    val temporary = folder.resolve(chat.id + ".json.tmp")
+    val temporary = Files.createTempFile(folder, chat.id, ".tmp")
     Files.writeString(temporary, GSON.toJson(toJson(chat)))
     Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
   }

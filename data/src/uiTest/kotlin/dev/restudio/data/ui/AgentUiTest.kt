@@ -83,13 +83,12 @@ class AgentUiTest {
         ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-window.png"))
 
         // The chat is saved. A new chat clears the panel, and the history opens the saved chat again.
-        ui.x("//div[@class='ActionButton' and @myaction='New Chat (New Chat)']").click()
+        ui.x("//div[@class='ActionButton' and @accessiblename='New Chat']").click()
         waitFor("The new chat is empty", 10.seconds, getter = { transcript.text }) { it.isBlank() }
-        ui.x("//div[@class='ActionButton' and @myaction='Chat History (Opens an earlier chat of this project)']").click()
-        waitFor("The history shows the chat", 10.seconds, interval = 1.seconds) {
-          ui.xx("//div[contains(@visible_text, 'Change the README text.')]").list().isNotEmpty()
-        }
-        ui.keyboard { enter() }
+        ui.x("//div[@class='ActionButton' and @accessiblename='Chat History']").click()
+        val list = ui.x("//div[@class='HeavyWeightWindow']//div[@class='MyList' or @class='JBList']")
+        waitFor("The history shows the chat", 10.seconds) { list.present() && list.getAllTexts().any { "Change the README text." in it.text } }
+        list.getAllTexts().first { "Change the README text." in it.text }.click()
         waitFor("The saved chat opens", 10.seconds, getter = { transcript.text }) { "Done: README.txt has the new text." in it }
         check("Change the README text." in transcript.text) { transcript.text }
       }
@@ -109,8 +108,8 @@ class AgentUiTest {
         """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"echo agent-ran-$((6*7))\"}"}}]},"finish_reason":"tool_calls"}]}""",
       )
       else listOf(
-        """{"choices":[{"index":0,"delta":{"content":"The command printed:\\n```text\\nagent-ran-42\\n"}}]}""",
-        """{"choices":[{"index":0,"delta":{"content":"```\\nThe command printed its output."},"finish_reason":"stop"}]}""",
+        """{"choices":[{"index":0,"delta":{"content":"The command printed:\n```text\nagent-ran-42\n"}}]}""",
+        """{"choices":[{"index":0,"delta":{"content":"```\nThe command printed its output."},"finish_reason":"stop"}]}""",
       )
       exchange.sendResponseHeaders(200, 0)
       exchange.responseBody.use { out -> out.write((events.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n").toByteArray()) }
