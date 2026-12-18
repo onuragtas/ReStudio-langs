@@ -26,6 +26,9 @@ dependencies {
   intellijPlatform {
     intellijIdea(providers.gradleProperty("restudio.platformVersion"))
     bundledPlugin("org.jetbrains.plugins.textmate")
+    // The MCP tools of GitLab use the GitLab accounts of the IDE. The dependency is optional.
+    bundledPlugin("org.jetbrains.plugins.gitlab")
+    bundledModule("intellij.platform.collaborationTools")
     testFramework(TestFrameworkType.Platform)
   }
   // The JDBC drivers. Their licenses permit bundling: BSD-2-Clause (PostgreSQL), LGPL-2.1 (MariaDB), Apache-2.0 (SQLite).

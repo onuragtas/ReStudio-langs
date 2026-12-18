@@ -1,0 +1,5 @@
+<idea-plugin>
+  <extensions defaultExtensionNs="dev.restudio.data">
+    <mcpToolProvider implementation="dev.restudio.data.ai.mcp.McpGitLabTools"/>
+  </extensions>
+</idea-plugin>

@@ -74,6 +74,10 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
           checkBox(DataBundle.message("ai.settings.mcp.writes")).bindSelected(AiSettings::mcpAllowWrites)
             .comment(DataBundle.message("ai.settings.mcp.writes.comment"), COMMENT_WIDTH)
         }.enabledIf(enabled.selected)
+        row {
+          checkBox(DataBundle.message("ai.settings.mcp.kubernetes")).bindSelected(AiSettings::mcpKubernetes)
+            .comment(DataBundle.message("ai.settings.mcp.kubernetes.comment"), COMMENT_WIDTH)
+        }.enabledIf(enabled.selected)
         row { cell(mcpStatus) }
         row(DataBundle.message("ai.settings.mcp.config")) {
           cell(mcpConfig).align(AlignX.FILL)

@@ -38,6 +38,7 @@ class McpTools(
   private val allowWrites: () -> Boolean,
   private val password: (ConnectionConfig) -> String?,
   private val sshSecret: (ConnectionConfig) -> String?,
+  private val providers: () -> List<McpToolProvider> = McpToolProvider::all,
 ) : AutoCloseable {
   private val sessions = ConcurrentHashMap<String, DataSession>()
   private val locks = ConcurrentHashMap<String, Any>()
@@ -105,6 +106,7 @@ class McpTools(
     ))
     McpLogTools.definitions { name, description, properties, required -> tool(name, description, properties, *required) }.forEach(::add)
     McpStoreTools.definitions { name, description, properties, required -> tool(name, description, properties, *required) }.forEach(::add)
+    providers().forEach { provider -> provider.definitions().forEach(::add) }
   }
 
   /** Runs the tool [name] with [arguments]. It gives the JSON result, or throws [McpToolError]. */
@@ -117,7 +119,7 @@ class McpTools(
     "read_key" -> readKey(find(arguments.text("connection")), arguments.text("key"))
     in McpLogTools.ALL -> logs(find(arguments.text("connection")), name, arguments)
     in McpStoreTools.ALL -> stores(find(arguments.text("connection")), name, arguments)
-    else -> throw McpToolError("Unknown tool: $name")
+    else -> providers().firstOrNull { name in it.names }?.call(name, arguments) ?: throw McpToolError("Unknown tool: $name")
   }
 
   private fun visible(): List<ConnectionConfig> = connections().filter { it.effectiveAiAccess.allows(AiAccess.NAMES) }

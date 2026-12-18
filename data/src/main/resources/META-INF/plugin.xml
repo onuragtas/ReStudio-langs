@@ -10,8 +10,17 @@
 
   <depends>com.intellij.modules.platform</depends>
   <depends>org.jetbrains.plugins.textmate</depends>
+  <depends optional="true" config-file="data-gitlab.xml">org.jetbrains.plugins.gitlab</depends>
 
   <resource-bundle>messages.DataBundle</resource-bundle>
+
+  <extensionPoints>
+    <extensionPoint qualifiedName="dev.restudio.data.mcpToolProvider" interface="dev.restudio.data.ai.mcp.McpToolProvider" dynamic="true"/>
+  </extensionPoints>
+
+  <extensions defaultExtensionNs="dev.restudio.data">
+    <mcpToolProvider implementation="dev.restudio.data.ai.mcp.McpKubernetesTools"/>
+  </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
     <toolWindow id="Databases" anchor="left" icon="AllIcons.Nodes.DataTables"

@@ -67,6 +67,11 @@ object AiSettings {
     get() = properties.getBoolean(PREFIX + "mcp.allowWrites", false)
     set(value) = properties.setValue(PREFIX + "mcp.allowWrites", value, false)
 
+  /** True when the MCP server can read the Kubernetes pods and their logs with kubectl. */
+  var mcpKubernetes: Boolean
+    get() = properties.getBoolean(PREFIX + "mcp.kubernetes", true)
+    set(value) = properties.setValue(PREFIX + "mcp.kubernetes", value, true)
+
   /** The port of the MCP server. 0 means that the server selects a random free port and keeps it here. */
   var mcpPort: Int
     get() = properties.getInt(PREFIX + "mcp.port", 0)
