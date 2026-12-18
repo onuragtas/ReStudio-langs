@@ -48,6 +48,7 @@ class McpTools(
       "list_connections",
       "Lists the database connections that the AI can see, with their kinds, environments and access levels. " +
       "The environment \"$UNKNOWN\" means that the user did not set it, so the connection can be a production database. " +
+      "\"writes\" tells whether run_query can change data: allowed, off_in_settings, read_only, confirm or unknown_environment. " +
       "\"hidden\" is the number of connections that the user hides from the AI.",
       props("environment" to string("Gives only the connections of this environment.").apply {
         add("enum", JsonArray().apply { ConnectionType.entries.forEach { add(it.environment) } })
@@ -126,6 +127,7 @@ class McpTools(
             addProperty("environment", config.connectionType.environment)
             addProperty("access", config.effectiveAiAccess.name.lowercase())
             addProperty("readOnly", config.readOnly || config.confirmWrites)
+            addProperty("writes", writeState(config))
           })
         }
       })
@@ -238,12 +240,26 @@ class McpTools(
     }
   }
 
+  /**
+   * Whether the MCP server writes to [config], and if not, why: off_in_settings, read_only, confirm,
+   * unknown_environment or allowed. A connection without an environment can be a production database, so the MCP
+   * server does not write to it. The user sets the environment in the connection settings.
+   */
+  private fun writeState(config: ConnectionConfig): String = when {
+    !allowWrites() -> "off_in_settings"
+    WriteGuard.decide(config, write = true) == WriteDecision.DENY -> "read_only"
+    WriteGuard.decide(config, write = true) == WriteDecision.CONFIRM -> "confirm"
+    config.connectionType == ConnectionType.NONE -> "unknown_environment"
+    else -> "allowed"
+  }
+
   private fun checkWrite(config: ConnectionConfig) {
-    if (!allowWrites()) throw McpToolError("The statement changes data or schema. Writes from MCP are off in the ReStudio | Data AI settings.")
-    when (WriteGuard.decide(config, write = true)) {
-      WriteDecision.DENY -> throw McpToolError("The connection is read-only.")
-      WriteDecision.CONFIRM -> throw McpToolError("The connection asks the user to confirm each change. The MCP server cannot ask, so it refuses the change.")
-      WriteDecision.ALLOW -> Unit
+    when (writeState(config)) {
+      "off_in_settings" -> throw McpToolError("The statement changes data or schema. Writes from MCP are off in the ReStudio | Data AI settings.")
+      "read_only" -> throw McpToolError("The connection is read-only.")
+      "confirm" -> throw McpToolError("The connection asks the user to confirm each change. The MCP server cannot ask, so it refuses the change.")
+      "unknown_environment" -> throw McpToolError("The environment of the connection is not set, so it can be a production database. " +
+                                                  "The MCP server writes only when the user sets the environment in the connection settings.")
     }
   }
 

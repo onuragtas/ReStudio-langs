@@ -35,6 +35,14 @@ class DockerLogsTest : TestCase() {
 
   fun `test Graylog 6`() = graylog("graylog/graylog:6.3")
 
+  // The aggregation API of these versions has no time group, so the histogram uses the views search API.
+  fun `test Graylog 7_0_0`() = graylog("graylog/graylog:7.0.0")
+
+  fun `test Graylog 6_3_6`() = graylog("graylog/graylog:6.3.6")
+
+  // Graylog 5.1 has no aggregation API at all.
+  fun `test Graylog 5_1`() = graylog("graylog/graylog:5.1")
+
   private fun graylog(image: String) {
     if (!DockerSupport.enabled) return
     val tag = image.substringAfter(':').replace(".", "")
@@ -75,6 +83,16 @@ class DockerLogsTest : TestCase() {
         check(count == 120L) { "Graylog has $count messages" }
       }
       checkSource(logs, stream, QueryLanguage.GRAYLOG, "level:3", levelField = "level", serviceField = "service", traceField = "trace_id", total = 120)
+      // Without a stream, the MCP tools search all messages.
+      val found = McpLogTools.call("search_logs", logs, JsonObject().apply { addProperty("last", "3h"); addProperty("limit", 1) }).asJsonObject
+      assertTrue(found.toString(), found.get("total").asLong >= 120)
+      val bars = McpLogTools.call("log_histogram", logs, JsonObject().apply { addProperty("last", "3h"); addProperty("level_field", "level") }).asJsonObject
+      assertTrue(bars.toString(), bars.get("total").asLong >= 120)
+      // Graylog refuses a leading wildcard by default. The error tells what to do.
+      val wildcard = runCatching {
+        McpLogTools.call("search_logs", logs, JsonObject().apply { addProperty("last", "3h"); addProperty("query", "service:*ders") })
+      }.exceptionOrNull()
+      assertTrue(wildcard.toString(), wildcard is McpToolError && "quoted value" in wildcard.message.orEmpty())
       // The access token of a user works without the user name.
       // Graylog gives no token to the root user, so the test makes a user.
       val graylogHeaders = mapOf("X-Requested-By" to "test", "Content-Type" to "application/json", "Accept" to "application/json")

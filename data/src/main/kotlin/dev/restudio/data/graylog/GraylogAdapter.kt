@@ -172,7 +172,91 @@ class GraylogLogs(private val client: ElasticClient) : LogSource {
 
   override fun cancel() = client.cancel()
 
+  /** True after the aggregation API refused a request. Then the session uses the views search API. */
+  @Volatile
+  private var viewsOnly = false
+
+  /**
+   * Counts the records of [query] in the [groups]. Each row has the group keys and the count. The aggregation API of
+   * Graylog is short, but the time group came only in 6.3.7 and 7.0.1, and the API itself only in 5.2. When the server
+   * refuses the request, the views search API does the work, as the search page of Graylog does.
+   */
   private fun aggregate(query: LogQuery, groups: JsonArray): List<List<JsonElement>> {
+    if (!viewsOnly) {
+      try {
+        return scriptingAggregate(query, groups)
+      }
+      // The transport gives an HTTP error status as IllegalStateException. A cancel or a lost connection is another error.
+      catch (e: IllegalStateException) {
+        viewsOnly = true
+        try {
+          return pivot(query, groups)
+        }
+        catch (second: Exception) {
+          viewsOnly = false
+          second.addSuppressed(e)
+          throw second
+        }
+      }
+    }
+    return pivot(query, groups)
+  }
+
+  /** [aggregate] through the views search API. Graylog 5.0 and later have it. */
+  private fun pivot(query: LogQuery, groups: JsonArray): List<List<JsonElement>> {
+    val (from, to) = query.resolved
+    val rowGroups = JsonArray().apply {
+      for (group in groups.map { it.asJsonObject }) {
+        add(JsonObject().apply {
+          val unit = group.get("timeunit")?.asString
+          addProperty("type", if (unit != null) "time" else "values")
+          addProperty("field", group.get("field").asString)
+          if (unit != null) add("interval", JsonObject().apply { addProperty("type", "timeunit"); addProperty("timeunit", unit) })
+          else addProperty("limit", group.get("limit")?.asInt ?: 10)
+        })
+      }
+    }
+    val body = JsonObject().apply {
+      add("queries", JsonArray().apply {
+        add(JsonObject().apply {
+          addProperty("id", "q")
+          add("query", JsonObject().apply { addProperty("type", "elasticsearch"); addProperty("query_string", queryText(query)) })
+          add("timerange", JsonObject().apply { addProperty("type", "absolute"); addProperty("from", time(from)); addProperty("to", time(to)) })
+          if (query.stream.id != ALL) {
+            add("filter", JsonObject().apply {
+              addProperty("type", "or")
+              add("filters", JsonArray().apply { add(JsonObject().apply { addProperty("type", "stream"); addProperty("id", query.stream.id) }) })
+            })
+          }
+          add("search_types", JsonArray().apply {
+            add(JsonObject().apply {
+              addProperty("id", "p")
+              addProperty("type", "pivot")
+              add("row_groups", rowGroups)
+              add("column_groups", JsonArray())
+              add("series", JsonArray().apply { add(JsonObject().apply { addProperty("type", "count"); addProperty("id", "count()") }) })
+              addProperty("rollup", false)
+            })
+          })
+        })
+      })
+    }
+    val response = client.request("POST", "/api/views/search/sync", body.toString()).asJsonObject
+    val result = response.getAsJsonObject("results")?.getAsJsonObject("q")
+    val errors = result?.getAsJsonArray("errors")?.takeIf { it.size() > 0 }
+    if (errors != null) {
+      throw IllegalStateException(errors.joinToString("; ") { it.asJsonObject.get("description")?.asString ?: it.toString() })
+    }
+    val rows = result?.getAsJsonObject("search_types")?.getAsJsonObject("p")?.getAsJsonArray("rows") ?: JsonArray()
+    return rows.map { it.asJsonObject }.filter { it.get("source")?.asString == "leaf" }.mapNotNull { row ->
+      // Graylog marks the value of a leaf row as a rollup too, so the series id finds the count.
+      val count = row.getAsJsonArray("values").map { it.asJsonObject }.firstOrNull { it.getAsJsonArray("key")?.lastOrNull()?.asString == "count()" }?.get("value")
+                  ?: return@mapNotNull null
+      row.getAsJsonArray("key").toList() + count
+    }
+  }
+
+  private fun scriptingAggregate(query: LogQuery, groups: JsonArray): List<List<JsonElement>> {
     val (from, to) = query.resolved
     val body = JsonObject().apply {
       addProperty("query", queryText(query))

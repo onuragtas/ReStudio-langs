@@ -31,6 +31,8 @@ object McpLogTools {
   private const val MAX_BUCKETS = 200
   private const val MAX_VALUES = 50
   private const val MAX_CONTEXT = 100
+  private const val MAX_LISTED = 20
+  private const val MAX_FULL_RECORDS = 20
 
   /** The tools that need only the names: the streams and the fields. */
   val NAME_TOOLS = setOf("list_log_streams", "list_log_fields")
@@ -38,14 +40,17 @@ object McpLogTools {
 
   fun definitions(tool: (String, String, JsonObject, Array<String>) -> JsonObject): List<JsonObject> {
     val connection = string("The id or the name of a Kibana, Graylog, Elasticsearch or OpenSearch connection.")
-    val stream = string("The id or the title of the stream from list_log_streams. For Elasticsearch, an index pattern such as logs-* works too.")
+    val stream = string("The id or the title of the stream from list_log_streams. For Elasticsearch, an index pattern such as logs-* works too. " +
+                        "Without it, Graylog searches all messages. Another source needs it when it has more than one stream.")
     val range = arrayOf(
       "last" to string("A range that ends now, for example 15m, 2h, 1d or 7d. Use it, or from and to."),
       "from" to string("The start: an ISO time, a local date and time such as 2026-12-18 09:30, or now-2h."),
       "to" to string("The end, in the same forms as from. The default is now."),
     )
     val query = arrayOf(
-      "query" to string("The search text in the language of the stream: KQL or Lucene for Kibana and Elasticsearch, the Graylog syntax for Graylog. Empty means all records."),
+      "query" to string("The search text in the language of the stream: KQL or Lucene for Kibana and Elasticsearch, the Graylog syntax for Graylog. Empty means all records. " +
+                          "Graylog and Elasticsearch refuse a leading wildcard (field:*text*) by default. Search an exact quoted value " +
+                          "(field:\"text\") or a word of the message field instead."),
       "language" to string("kql, lucene or graylog. The default is the first language of the source."),
       "filters" to JsonObject().apply {
         addProperty("type", "array")
@@ -57,24 +62,28 @@ object McpLogTools {
       tool("list_log_streams", "Lists the log streams of a connection: the Kibana data views and saved searches, the Graylog streams, or the " +
            "Elasticsearch data streams and index patterns. It also gives the query languages of the source.", props("connection" to connection), arrayOf("connection")),
       tool("list_log_fields", "Lists the fields of a log stream with their types. Use the names in queries and filters.",
-           props("connection" to connection, "stream" to stream), arrayOf("connection", "stream")),
+           props("connection" to connection, "stream" to stream), arrayOf("connection")),
       tool("search_logs", "Searches the records of a log stream in a time range, the newest first. A long value is cut at $MAX_VALUE_TEXT " +
            "characters. Give the cursor of an answer to get the next page.",
            props("connection" to connection, "stream" to stream, *range, *query,
                  "fields" to stringArray("Gives only these fields of each record. The default is all fields."),
                  "limit" to integer("The number of records. The default is $DEFAULT_RECORDS, the maximum $MAX_RECORDS."),
                  "order" to string("newest (the default) or oldest."),
-                 "cursor" to string("The cursor of the last answer, for the next page.")),
-           arrayOf("connection", "stream")),
+                 "cursor" to string("The cursor of the last answer, for the next page."),
+                 "full_values" to JsonObject().apply {
+                   addProperty("type", "boolean")
+                   addProperty("description", "Gives the long values in full, for example a whole stack trace. Then the maximum limit is $MAX_FULL_RECORDS.")
+                 }),
+           arrayOf("connection")),
       tool("log_histogram", "Counts the records of a search over time, split by the log level. Use it to find a spike before you read the records.",
            props("connection" to connection, "stream" to stream, *range, *query,
                  "buckets" to integer("About how many intervals. The default is $DEFAULT_BUCKETS, the maximum $MAX_BUCKETS."),
                  "level_field" to string("The field of the level. The default is the first of ${LogFields.LEVEL.joinToString(", ")} that the stream has.")),
-           arrayOf("connection", "stream")),
+           arrayOf("connection")),
       tool("log_field_values", "Gives the most frequent values of a field in a search, with their counts.",
            props("connection" to connection, "stream" to stream, "field" to string("The field name."), *range, *query,
                  "size" to integer("The number of values. The default is 10, the maximum $MAX_VALUES.")),
-           arrayOf("connection", "stream", "field")),
+           arrayOf("connection", "field")),
       tool("log_context", "Gives the records just before and just after a time, like the surrounding documents of Kibana. Add filters such as " +
            "host.name or kubernetes.pod.name to stay on one machine.",
            props("connection" to connection, "stream" to stream, "time" to string("The time of the record, as search_logs gives it."),
@@ -86,7 +95,18 @@ object McpLogTools {
     )
   }
 
-  fun call(name: String, logs: LogSource, arguments: JsonObject): JsonElement {
+  fun call(name: String, logs: LogSource, arguments: JsonObject): JsonElement =
+    try {
+      run(name, logs, arguments)
+    }
+    catch (e: McpToolError) {
+      throw e
+    }
+    catch (e: Exception) {
+      throw explain(e, arguments.get("query")?.takeIf { it.isJsonPrimitive }?.asString)
+    }
+
+  private fun run(name: String, logs: LogSource, arguments: JsonObject): JsonElement {
     val streamName = text(arguments, "stream")
     return when (name) {
       "list_log_streams" -> JsonObject().apply {
@@ -105,7 +125,7 @@ object McpLogTools {
         add("languages", JsonArray().apply { logs.languages.forEach { add(it.name.lowercase()) } })
       }
       "list_log_fields" -> {
-        val stream = stream(logs, streamName!!)
+        val stream = stream(logs, streamName)
         JsonObject().apply {
           addProperty("time_field", stream.timeField)
           add("fields", JsonArray().apply {
@@ -120,8 +140,9 @@ object McpLogTools {
         }
       }
       "search_logs" -> {
-        val stream = stream(logs, streamName!!)
-        val limit = (arguments.get("limit")?.asInt ?: DEFAULT_RECORDS).coerceIn(1, MAX_RECORDS)
+        val stream = stream(logs, streamName)
+        val full = arguments.get("full_values")?.asBoolean == true
+        val limit = (arguments.get("limit")?.asInt ?: DEFAULT_RECORDS).coerceIn(1, if (full) MAX_FULL_RECORDS else MAX_RECORDS)
         val ascending = when (text(arguments, "order")?.lowercase()) {
           null, "newest", "desc" -> false
           "oldest", "asc" -> true
@@ -135,12 +156,12 @@ object McpLogTools {
           if (page.totalIsLowerBound) addProperty("total_is_lower_bound", true)
           addProperty("from", query.resolved.first.toString())
           addProperty("to", query.resolved.second.toString())
-          add("records", JsonArray().apply { page.records.forEach { add(record(it, stream, query.fields)) } })
+          add("records", JsonArray().apply { page.records.forEach { add(record(it, stream, query.fields, full)) } })
           page.next?.let { addProperty("cursor", encodeCursor(it)) }
         }
       }
       "log_histogram" -> {
-        val stream = stream(logs, streamName!!)
+        val stream = stream(logs, streamName)
         val buckets = (arguments.get("buckets")?.asInt ?: DEFAULT_BUCKETS).coerceIn(1, MAX_BUCKETS)
         val level = text(arguments, "level_field") ?: LogFields.first(LogFields.LEVEL, logs.fields(stream).map { it.name })
         val query = query(logs, stream, arguments)
@@ -161,7 +182,7 @@ object McpLogTools {
         }
       }
       "log_field_values" -> {
-        val stream = stream(logs, streamName!!)
+        val stream = stream(logs, streamName)
         val field = text(arguments, "field") ?: throw McpToolError("The argument \"field\" is missing.")
         val size = (arguments.get("size")?.asInt ?: 10).coerceIn(1, MAX_VALUES)
         val values = logs.values(query(logs, stream, arguments), field, size)
@@ -175,7 +196,7 @@ object McpLogTools {
         }
       }
       "log_context" -> {
-        val stream = stream(logs, streamName!!)
+        val stream = stream(logs, streamName)
         val time = text(arguments, "time")?.let { TimeRange.parseTime(it) } ?: throw McpToolError("The argument \"time\" is missing or is not a time.")
         val before = (arguments.get("before")?.asInt ?: 10).coerceIn(0, MAX_CONTEXT)
         val after = (arguments.get("after")?.asInt ?: 10).coerceIn(0, MAX_CONTEXT)
@@ -191,14 +212,37 @@ object McpLogTools {
   }
 
   /** The stream with the id or the title [name]. An Elasticsearch source also takes an index pattern. */
-  fun stream(logs: LogSource, name: String): LogStream {
+  /**
+   * The stream [name]. Without a name, the stream with all records is the default: Graylog has it. A source with only
+   * one stream uses it too. Otherwise the error lists the streams.
+   */
+  fun stream(logs: LogSource, name: String?): LogStream {
     val streams = logs.streams()
+    if (name.isNullOrBlank()) {
+      streams.firstOrNull { it.id.isEmpty() }?.let { return it }
+      streams.singleOrNull()?.let { return it }
+      throw McpToolError("Give the stream. The streams are: ${streams.take(MAX_LISTED).joinToString(", ") { "\"${it.title}\"" }}" +
+                         (if (streams.size > MAX_LISTED) ", and ${streams.size - MAX_LISTED} more. Call list_log_streams." else "."))
+    }
     streams.firstOrNull { it.id == name }?.let { return it }
     val titled = streams.filter { it.title == name }
     if (titled.size > 1) throw McpToolError("More than one stream has the title \"$name\". Use the id: ${titled.joinToString(", ") { it.id }}.")
     titled.singleOrNull()?.let { return it }
     if (QueryLanguage.KQL in logs.languages && name.isNotBlank()) return LogStream(name, name, LogStream.Kind.INDEX, name)
     throw McpToolError("No stream \"$name\". Call list_log_streams.")
+  }
+
+  /**
+   * [error] with a hint when the server refused a leading wildcard. The default settings of Graylog, Elasticsearch and
+   * OpenSearch refuse it, and the raw message does not say what to do.
+   */
+  private fun explain(error: Exception, query: String?): Exception {
+    // Graylog gives only "all shards failed" for it, so the query text decides.
+    val message = error.message.orEmpty()
+    val leading = query != null && Regex("""(^|[\s:(])[*?][^\s]""").containsMatchIn(query)
+    if (!leading) return error
+    return McpToolError("$message\nThe server refuses a leading wildcard such as field:*text*. Search an exact quoted value " +
+                        "(field:\"text\") or a word of the message field instead.")
   }
 
   private fun query(logs: LogSource, stream: LogStream, arguments: JsonObject): LogQuery {
@@ -231,14 +275,14 @@ object McpLogTools {
               filter.get("negate")?.asBoolean ?: false)
   }.orEmpty()
 
-  private fun record(record: LogRecord, stream: LogStream, only: List<String>): JsonObject = JsonObject().apply {
+  private fun record(record: LogRecord, stream: LogStream, only: List<String>, full: Boolean = false): JsonObject = JsonObject().apply {
     record.time?.let { addProperty("time", it.toString()) }
     addProperty("id", record.id)
     if (record.index.isNotEmpty()) addProperty("index", record.index)
     add("fields", JsonObject().apply {
       for ((name, value) in record.fields) {
         if (name == stream.timeField || only.isNotEmpty() && name !in only) continue
-        add(name, if (value is JsonPrimitive && value.isString) JsonPrimitive(cut(value.asString)) else cutJson(value))
+        add(name, if (full) value else if (value is JsonPrimitive && value.isString) JsonPrimitive(cut(value.asString)) else cutJson(value))
       }
     })
   }

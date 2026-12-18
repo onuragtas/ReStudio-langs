@@ -345,6 +345,11 @@ class AiFeaturesTest : BasePlatformTestCase() {
 
       // With the setting, a connection without write rules takes the write. A connection that confirms writes refuses it.
       AiSettings.mcpAllowWrites = true
+      // A connection without an environment can be a production database, so the MCP server does not write to it.
+      val (unknown, unknownError) = tool("run_query", """{"connection":"mcp shop","sql":"DELETE FROM orders WHERE id = 1"}""")
+      assertTrue(unknown, unknownError && unknown.contains("environment"))
+      assertTrue(tool("list_connections", "{}").first.contains("\"writes\":\"unknown_environment\""))
+      DataConnections.getInstance().save(shop.copy().apply { connectionType = ConnectionType.DEV })
       assertFalse(tool("run_query", """{"connection":"mcp shop","sql":"DELETE FROM orders WHERE id = 1"}""").second)
       assertTrue(tool("run_query", """{"connection":"mcp prod","sql":"DELETE FROM orders"}""").second)
       DataConnections.getInstance().save(shop.copy().apply { confirmWrites = true })
