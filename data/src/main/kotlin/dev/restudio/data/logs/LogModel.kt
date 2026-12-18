@@ -236,5 +236,14 @@ object LogFields {
     }
   }
 
+  /** The syslog names of the levels 0 to 7, as Graylog shows them. */
+  private val SYSLOG = listOf("emerg", "alert", "crit", "error", "warn", "notice", "info", "debug")
+
+  /** The text of a level badge: the syslog name for a syslog number, else the value itself. */
+  fun levelLabel(value: String?): String {
+    val text = value?.trim().orEmpty()
+    return text.toIntOrNull()?.let { SYSLOG.getOrNull(it) } ?: text
+  }
+
   enum class Level { FATAL, ERROR, WARN, INFO, DEBUG, TRACE }
 }

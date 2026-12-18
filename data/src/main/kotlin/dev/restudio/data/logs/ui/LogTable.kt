@@ -248,7 +248,7 @@ class LogCellRenderer(private val look: LogLook, private val model: LogTableMode
     val raw = LogCells.text(record, spec.field, spec.format, look.timeField)
     val isLevel = spec.format == ColumnFormat.LEVEL || spec.format == ColumnFormat.AUTO && spec.field == look.levelField
     if (isLevel && raw != null) {
-      badge.set(raw, LogCells.levelColor(raw), background, stripe)
+      badge.set(LogFields.levelLabel(raw), LogCells.levelColor(raw), background, stripe)
       return badge
     }
     val limit = look.maxCellText.takeIf { it > 0 } ?: Int.MAX_VALUE

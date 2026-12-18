@@ -44,6 +44,9 @@ interface LogFieldHost {
   fun toggleColumn(field: String)
   fun addFilter(filter: LogFilter)
 
+  /** Adds `field:"value"` to the query text, or its negation, and runs the search. */
+  fun addToSearch(field: String, value: String, negate: Boolean)
+
   /** Loads the most frequent values of [field] in the background and gives them, or the error text, on the EDT. */
   fun loadValues(field: LogField, done: (FieldValues?, String?) -> Unit)
 }
@@ -181,6 +184,7 @@ class LogFieldList(private val host: LogFieldHost) : JPanel(BorderLayout()) {
       body.add(com.intellij.ui.InplaceButton(DataBundle.message("logs.filter.for"), AllIcons.General.Add) { popup?.cancel(); host.addFilter(LogFilter(field.name, value)) }, constraints)
       constraints.gridx = 2
       body.add(com.intellij.ui.InplaceButton(DataBundle.message("logs.filter.out"), AllIcons.General.Remove) { popup?.cancel(); host.addFilter(LogFilter(field.name, value, negate = true)) }, constraints)
+      body.add(com.intellij.ui.InplaceButton(DataBundle.message("logs.search.add"), AllIcons.Actions.Find) { popup?.cancel(); host.addToSearch(field.name, value, false) }, constraints)
     }
     constraints.gridy = values.values.size
     constraints.gridx = 0

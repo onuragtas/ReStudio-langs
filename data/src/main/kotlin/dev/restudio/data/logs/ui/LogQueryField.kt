@@ -7,6 +7,7 @@ import com.intellij.ui.TextFieldWithAutoCompletion
 import com.intellij.ui.TextFieldWithAutoCompletionListProvider
 import com.intellij.util.ui.JBUI
 import dev.restudio.data.DataBundle
+import dev.restudio.data.logs.QueryLanguage
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -67,6 +68,22 @@ class LogQueryField(project: Project, private val fields: () -> Collection<Strin
         start--
       }
       return text.substring(start, offset.coerceAtMost(text.length))
+    }
+
+    /**
+     * [query] with one more condition: [field] has [value], or does not have it when [negate] is true. The condition joins
+     * the query with AND, so the result finds fewer records. A query with an OR keeps its meaning, because it goes into
+     * parentheses.
+     */
+    fun withTerm(query: String, field: String, value: String, negate: Boolean, language: QueryLanguage): String {
+      val kql = language == QueryLanguage.KQL
+      val term = field + ":" + "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+      val condition = if (negate) (if (kql) "not " else "NOT ") + term else term
+      val current = query.trim()
+      if (current.isEmpty() || current == "*") return condition
+      val and = if (kql) " and " else " AND "
+      val grouped = if (Regex("\\s(or|OR)\\s").containsMatchIn(current) && !(current.startsWith("(") && current.endsWith(")"))) "($current)" else current
+      return grouped + and + condition
     }
 
     private fun quote(value: String) = if (value.any { it.isWhitespace() || it in ":()\"" }) "\"" + value.replace("\"", "\\\"") + "\"" else value

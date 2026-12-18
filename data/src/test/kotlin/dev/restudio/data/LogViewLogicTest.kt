@@ -8,6 +8,7 @@ import dev.restudio.data.logs.LogCursor
 import dev.restudio.data.logs.LogFilter
 import dev.restudio.data.logs.LogPatterns
 import dev.restudio.data.logs.LogRecord
+import dev.restudio.data.logs.QueryLanguage
 import dev.restudio.data.logs.TimeRange
 import dev.restudio.data.logs.ui.ColumnFormat
 import dev.restudio.data.logs.ui.Density
@@ -103,5 +104,13 @@ class LogViewLogicTest : TestCase() {
     val cursor = LogCursor(listOf(JsonPrimitive(1734512400000L), JsonPrimitive(42)), 25)
     assertEquals(cursor, McpLogTools.decodeCursor(McpLogTools.encodeCursor(cursor)))
     assertTrue(runCatching { McpLogTools.decodeCursor("nope") }.exceptionOrNull() is McpToolError)
+  }
+
+  fun `test add to search`() {
+    assertEquals("service.name:\"checkout\"", LogQueryField.withTerm("", "service.name", "checkout", false, QueryLanguage.KQL))
+    assertEquals("log.level:error and not host.name:\"node-1\"", LogQueryField.withTerm("log.level:error", "host.name", "node-1", true, QueryLanguage.KQL))
+    assertEquals("(a:1 or b:2) and c:\"x\"", LogQueryField.withTerm("a:1 or b:2", "c", "x", false, QueryLanguage.KQL))
+    assertEquals("level:3 AND message:\"say \\\"hi\\\" C:\\\\tmp\"", LogQueryField.withTerm("level:3", "message", "say \"hi\" C:\\tmp", false, QueryLanguage.GRAYLOG))
+    assertEquals("NOT source:\"a\"", LogQueryField.withTerm("*", "source", "a", true, QueryLanguage.LUCENE))
   }
 }

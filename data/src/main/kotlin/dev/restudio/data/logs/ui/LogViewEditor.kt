@@ -116,7 +116,7 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
   private val detailModel = object : DefaultTableModel(arrayOf<Any>(DataBundle.message("logs.detail.field"), DataBundle.message("logs.detail.value")), 0) {
     override fun isCellEditable(row: Int, column: Int) = false
   }
-  private val detailTable = JBTable(detailModel).apply { setShowGrid(false); accessibleContext.accessibleName = DataBundle.message("logs.detail.name") }
+  private val detailTable = DetailTable(detailModel).apply { setShowGrid(false); accessibleContext.accessibleName = DataBundle.message("logs.detail.name") }
   private val detailJson = TextView(project, this)
   private val detailText = LogLinks.console(project).also { Disposer.register(this, it) }
   private val detail = JBTabbedPane().apply {
@@ -589,6 +589,8 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
           if (value != null) {
             add(item("logs.filter.for.value", spec.field) { filterBar.add(LogFilter(spec.field, value)) })
             add(item("logs.filter.out.value", spec.field) { filterBar.add(LogFilter(spec.field, value, negate = true)) })
+            add(item("logs.search.add") { addToSearch(spec.field, value, false) })
+            add(item("logs.search.exclude") { addToSearch(spec.field, value, true) })
             add(item("logs.copy.value") { CopyPasteManager.getInstance().setContents(StringSelection(value)) })
             addSeparator()
           }
@@ -614,7 +616,7 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
     }
     val time = record.time?.let { LogCells.time(it, ColumnFormat.TIME_LOCAL) }
     if (time != null) detailModel.addRow(arrayOf(stream.timeField, time))
-    record.fields.toSortedMap().forEach { (name, value) -> if (name != stream.timeField) detailModel.addRow(arrayOf(name, LogCells.pretty(value))) }
+    record.fields.toSortedMap().forEach { (name, value) -> if (name != stream.timeField && name != "_id" && name != "_index") detailModel.addRow(arrayOf(name, LogCells.pretty(value))) }
     detailModel.addRow(arrayOf("_index", record.index))
     detailModel.addRow(arrayOf("_id", record.id))
     detailJson.show(PRETTY.toJson(json(record)), "json")
@@ -669,6 +671,8 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
           add(item("logs.filter.out.value", field) { filterBar.add(LogFilter(field, raw, negate = true)) })
           add(item("logs.filter.exists") { filterBar.add(LogFilter(field, null)) })
           add(item(if (isColumn(field)) "logs.column.remove" else "logs.column.add") { toggleColumn(field) })
+          add(item("logs.search.add") { addToSearch(field, raw, false) })
+          add(item("logs.search.exclude") { addToSearch(field, raw, true) })
           addSeparator()
         }
         add(item("logs.copy.value") { CopyPasteManager.getInstance().setContents(StringSelection(value)) })
@@ -701,6 +705,100 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
   // ---- The field list ----
 
   override fun addFilter(filter: LogFilter) = filterBar.add(filter)
+
+  override fun addToSearch(field: String, value: String, negate: Boolean) {
+    val language = language.selectedItem as? QueryLanguage ?: languages.first()
+    queryField.text = LogQueryField.withTerm(queryField.text, field, value, negate, language)
+    search()
+  }
+
+  /** The actions of a field row in the detail table, in the order of their icons. */
+  private enum class DetailAction(val key: String) { FILTER_FOR("logs.filter.for"), FILTER_OUT("logs.filter.out"), COLUMN("logs.column.toggle"), SEARCH("logs.search.add") }
+
+  private fun detailAction(row: Int, action: DetailAction) {
+    val field = detailModel.getValueAt(row, 0) as String
+    if (field.startsWith("_")) return
+    val value = selectedRecords().firstOrNull()?.text(field) ?: detailModel.getValueAt(row, 1) as String
+    when (action) {
+      DetailAction.FILTER_FOR -> filterBar.add(LogFilter(field, value))
+      DetailAction.FILTER_OUT -> filterBar.add(LogFilter(field, value, negate = true))
+      DetailAction.COLUMN -> toggleColumn(field)
+      DetailAction.SEARCH -> addToSearch(field, value, false)
+    }
+  }
+
+  private fun detailIcon(row: Int, action: DetailAction): javax.swing.Icon = when (action) {
+    DetailAction.FILTER_FOR -> AllIcons.General.Add
+    DetailAction.FILTER_OUT -> AllIcons.General.Remove
+    DetailAction.COLUMN -> if (isColumn(detailModel.getValueAt(row, 0) as String)) AllIcons.Actions.Close else AllIcons.Nodes.DataTables
+    DetailAction.SEARCH -> AllIcons.Actions.Find
+  }
+
+  /**
+   * The field table of the record detail. The row under the mouse and the selected row show icon buttons at the right
+   * end: filter for the value, filter it out, add or remove the column, and add the value to the query text.
+   */
+  private inner class DetailTable(model: DefaultTableModel) : JBTable(model) {
+    private var hoverRow = -1
+    private val gap get() = JBUI.scale(4)
+
+    init {
+      val mouse = object : MouseAdapter() {
+        override fun mouseMoved(e: MouseEvent) {
+          val row = rowAtPoint(e.point)
+          if (row != hoverRow) { hoverRow = row; repaint() }
+        }
+
+        override fun mouseExited(e: MouseEvent) { hoverRow = -1; repaint() }
+
+        override fun mouseClicked(e: MouseEvent) {
+          if (e.button != MouseEvent.BUTTON1) return
+          val row = rowAtPoint(e.point).takeIf { it >= 0 } ?: return
+          actionAt(row, e.x)?.let { detailAction(row, it) }
+        }
+      }
+      addMouseListener(mouse)
+      addMouseMotionListener(mouse)
+    }
+
+    private fun shows(row: Int) = (row == hoverRow || isRowSelected(row)) && !(model.getValueAt(row, 0) as String).startsWith("_")
+
+    private fun iconSize() = AllIcons.General.Add.iconWidth
+
+    /** The x of the first icon in [row]. The icons sit at the right end of the value cell. */
+    private fun iconsStart(row: Int): Int {
+      val cell = getCellRect(row, columnCount - 1, false)
+      return cell.x + cell.width - DetailAction.entries.size * (iconSize() + gap) - gap
+    }
+
+    fun actionAt(row: Int, x: Int): DetailAction? {
+      if (!shows(row)) return null
+      val index = (x - iconsStart(row)) / (iconSize() + gap)
+      return if (x >= iconsStart(row) && index in DetailAction.entries.indices) DetailAction.entries[index] else null
+    }
+
+    override fun getToolTipText(e: MouseEvent): String? {
+      val row = rowAtPoint(e.point)
+      return actionAt(row, e.x)?.let { DataBundle.message(it.key) } ?: super.getToolTipText(e)
+    }
+
+    override fun paintComponent(g: java.awt.Graphics) {
+      super.paintComponent(g)
+      val clip = g.clipBounds
+      for (row in 0 until rowCount) {
+        if (!shows(row)) continue
+        val cell = getCellRect(row, columnCount - 1, false)
+        if (clip != null && !clip.intersects(cell)) continue
+        val start = iconsStart(row)
+        g.color = if (isRowSelected(row)) selectionBackground else com.intellij.util.ui.UIUtil.getTableBackground()
+        g.fillRect(start - gap, cell.y, cell.x + cell.width - start + gap, cell.height)
+        DetailAction.entries.forEachIndexed { index, action ->
+          val icon = detailIcon(row, action)
+          icon.paintIcon(this, g, start + index * (iconSize() + gap), cell.y + (cell.height - icon.iconHeight) / 2)
+        }
+      }
+    }
+  }
 
   override fun loadValues(field: LogField, done: (FieldValues?, String?) -> Unit) {
     val query = lastQuery ?: query()

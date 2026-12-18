@@ -18,6 +18,9 @@ data class SeedConnection(
   val mongoDriver: String = "AUTO",
   val user: String = "",
   val database: String = "",
+  /** The login source by its name, for example COMMAND. Empty means the password of the password safe. */
+  val login: String = "",
+  val loginReference: String = "",
 ) {
   companion object {
     /**
@@ -47,6 +50,8 @@ data class SeedConnection(
           if (c.user.isNotEmpty()) add("user" to c.user)
           if (c.database.isNotEmpty()) add("database" to c.database)
           if (c.mongoDriver != "AUTO") add("mongoDriver" to c.mongoDriver)
+          if (c.login.isNotEmpty()) add("login" to c.login)
+          if (c.loginReference.isNotEmpty()) add("loginReference" to c.loginReference)
         }
         "      <ConnectionConfig>\n" + options.joinToString("\n") { (k, v) -> "        <option name=\"$k\" value=\"${xml(v)}\" />" } + "\n      </ConnectionConfig>"
       }

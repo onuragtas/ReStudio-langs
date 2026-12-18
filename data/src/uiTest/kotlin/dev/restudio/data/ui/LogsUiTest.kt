@@ -92,6 +92,114 @@ class LogsUiTest {
     }
   }
 
+  @Test
+  fun graylogLogView() {
+    assumeTrue(UiTestIde.docker, "Docker is off")
+    val network = "restudio-ui-graylog"
+    val names = listOf("restudio-ui-graylog-os", "restudio-ui-graylog-mongo", "restudio-ui-graylog")
+    val web = Docker.freePort()
+    val gelf = Docker.freePort()
+    Docker.cleanup(names[2]) {
+      Docker.cleanup(names[1]) {
+        Docker.cleanup(names[0]) {
+          Docker.run("network", "rm", network, check = false)
+          Docker.run("network", "create", network)
+          try {
+            Docker.run("run", "-d", "--name", names[0], "--network", network, "-e", "discovery.type=single-node", "-e", "DISABLE_SECURITY_PLUGIN=true",
+                       "-e", "DISABLE_INSTALL_DEMO_CONFIG=true", "-e", "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m", "opensearchproject/opensearch:2.19.2")
+            Docker.run("run", "-d", "--name", names[1], "--network", network, "mongo:7.0")
+            val sha = java.security.MessageDigest.getInstance("SHA-256").digest("admin".toByteArray()).joinToString("") { "%02x".format(it) }
+            Docker.run("run", "-d", "--name", names[2], "--network", network, "-p", "127.0.0.1:$web:9000", "-p", "127.0.0.1:$gelf:12201",
+                       "-e", "GRAYLOG_PASSWORD_SECRET=somepasswordpepper1234", "-e", "GRAYLOG_ROOT_PASSWORD_SHA2=$sha",
+                       "-e", "GRAYLOG_HTTP_EXTERNAL_URI=http://127.0.0.1:$web/", "-e", "GRAYLOG_ELASTICSEARCH_HOSTS=http://${names[0]}:9200",
+                       "-e", "GRAYLOG_MONGODB_URI=mongodb://${names[1]}:27017/graylog", "graylog/graylog:7.0")
+            val api = "http://127.0.0.1:$web/api"
+            val auth = "Basic " + java.util.Base64.getEncoder().encodeToString("admin:admin".toByteArray())
+            // Graylog answers before its index set exists, and then an input request times out.
+            Docker.retry(300) { check("\"status\":\"green\"" in graylog("GET", "$api/system/indexer/cluster/health", auth, null)) }
+            Docker.retry(120) { check("\"default\":true" in graylog("GET", "$api/system/indices/index_sets", auth, null)) }
+            Docker.retry(240) {
+              graylog("POST", "$api/system/inputs", auth, """{"title":"gelf","type":"org.graylog2.inputs.gelf.tcp.GELFTCPInput","global":true,"configuration":{"bind_address":"0.0.0.0","port":12201,"recv_buffer_size":1048576,"number_worker_threads":2,"use_null_delimiter":true,"max_message_size":2097152}}""")
+            }
+            Docker.retry(120) { check("RUNNING" in graylog("GET", "$api/system/inputstates", auth, null)) }
+            java.net.Socket("127.0.0.1", gelf).use { socket -> socket.getOutputStream().write(gelfLogs(1200)) }
+            Docker.retry(90) { check("\"total_results\":1200" in graylog("GET", "$api/search/universal/relative?query=*&range=14400&limit=1", auth, null)) }
+            val connection = SeedConnection("ui-graylog", "graylog", "Graylog", host = "127.0.0.1", port = web, user = "admin",
+                                            login = "COMMAND", loginReference = "echo admin")
+            UiTestIde.run("graylogLogView", UiTestIde.newProject("graylog"), listOf(connection)) {
+              resizeIde(1440, 860)
+              val tree = openDatabases()
+              tree.open("graylog", "Default Stream")
+              tree.doubleClickPath("graylog", "Default Stream", fullMatch = false)
+              val table = ui.dataTable("//div[@class='EditorsSplitters']//div[@accessiblename='Log records']")
+              waitFor("The log table shows records", 60.seconds, getter = { table.rowCount() }, checker = { it >= 50 })
+              hideDatabases()
+              Thread.sleep(2000)
+              val window = "//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"
+              ScreenReference.paint(ui.x(window), UiTestIde.screenshotDir.resolve("logs-graylog.png"))
+              ui.codeEditor("//div[@class='EditorsSplitters']//div[@class='EditorComponentImpl' and (@accessiblename='Log query' or ../@accessiblename='Log query')]").text =
+                "level:3"
+              ui.action("Search").click()
+              waitFor("The query finds only errors and warnings", 60.seconds, getter = { table.rowCount() }, checker = { it in 1..400 })
+              table.clickCell(0, 1)
+              // The detail table shows its row buttons for the selected row.
+              ui.dataTable("//div[@class='EditorsSplitters']//div[@accessiblename='Record fields']").clickCell(8, 0)
+              Thread.sleep(1000)
+              ScreenReference.paint(ui.x(window), UiTestIde.screenshotDir.resolve("logs-graylog-query.png"))
+              selectTab("Text")
+              Thread.sleep(1500)
+              ScreenReference.paint(ui.x(window), UiTestIde.screenshotDir.resolve("logs-graylog-trace.png"))
+            }
+          }
+          finally {
+            Docker.run("rm", "-f", names[2], names[1], names[0], check = false)
+            Docker.run("network", "rm", network, check = false)
+          }
+        }
+      }
+    }
+  }
+
+  private fun graylog(method: String, url: String, auth: String, body: String?): String {
+    // An HTTP/2 upgrade request with a body times out in Graylog, so the request uses HTTP/1.1.
+    val request = HttpRequest.newBuilder(URI(url)).version(java.net.http.HttpClient.Version.HTTP_1_1).header("Authorization", auth).header("X-Requested-By", "test")
+      .header("Content-Type", "application/json").header("Accept", "application/json")
+      .method(method, body?.let { HttpRequest.BodyPublishers.ofString(it) } ?: HttpRequest.BodyPublishers.noBody()).build()
+    val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+    check(response.statusCode() < 300) { "$method $url: HTTP ${response.statusCode()} ${response.body().take(500)}" }
+    return response.body()
+  }
+
+  /** GELF messages of a small shop over the last three hours, with the null byte after each. */
+  private fun gelfLogs(count: Int): ByteArray {
+    val random = Random(11)
+    val services = listOf("checkout", "payments", "catalog", "auth", "gateway")
+    val now = Instant.now()
+    val out = java.io.ByteArrayOutputStream()
+    repeat(count) { index ->
+      val roll = random.nextInt(100)
+      val level = when { roll < 4 -> 3; roll < 12 -> 4; roll < 25 -> 7; else -> 6 }
+      val service = services[random.nextInt(services.size)]
+      val message = when (level) {
+        3 -> "Order ${1000 + index} failed: ${listOf("connection refused by payment provider", "timeout after 3000 ms", "deadlock found when trying to get lock")[index % 3]}"
+        4 -> "Slow query in $service: ${200 + random.nextInt(2000)} ms"
+        7 -> "Cache lookup key=product:${random.nextInt(900)} hit=${random.nextBoolean()}"
+        else -> "${listOf("GET", "POST")[random.nextInt(2)]} /api/${listOf("cart", "orders", "products")[random.nextInt(3)]} 200"
+      }
+      val full = if (level == 3) "$message\ngoroutine 42 [running]:\nmain.(*OrderService).Place(0xc000124000)\n\t/app/internal/order/service.go:${40 + index % 50} +0x1d\nmain.handler()\n\t/app/cmd/api/main.go:27 +0x65" else ""
+      val time = now.minusSeconds((random.nextDouble() * 3 * 3600).toLong())
+      val json = buildString {
+        append("{\"version\":\"1.1\",\"host\":\"node-${random.nextInt(3) + 1}\",\"short_message\":\"$message\",\"level\":$level,")
+        if (full.isNotEmpty()) append("\"full_message\":\"${full.replace("\n", "\\n").replace("\t", "\\t")}\",")
+        append("\"_service\":\"$service\",\"_trace_id\":\"%016x\",\"_http_status\":${if (level == 3) 500 else 200},".format(random.nextLong()))
+        append("\"timestamp\":${time.toEpochMilli() / 1000.0}}")
+      }
+      out.write(json.toByteArray())
+      out.write(0)
+    }
+    return out.toByteArray()
+  }
+
   /** Selects the tab [title] of the tabbed pane in the log view that has it. */
   private fun com.intellij.driver.client.Driver.selectTab(title: String) {
     val panes = ui.xx("//div[@class='EditorsSplitters']//div[@class='JBTabbedPane']").list()
