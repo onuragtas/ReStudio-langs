@@ -63,8 +63,10 @@ class AgentChat(
     tools: List<AgentTool>,
     cancelled: () -> Boolean = { false },
     onText: (String) -> Unit = {},
+    /** Gets the reasoning of the model while it arrives. It does not go back into the conversation. */
+    onThinking: (String) -> Unit = {},
   ): AgentReply {
-    val parser = if (endpoint.provider == AiProvider.ANTHROPIC) AnthropicReader() else OpenAiReader()
+    val parser = if (endpoint.provider == AiProvider.ANTHROPIC) AnthropicReader(onText, onThinking) else OpenAiReader(onText, onThinking)
     client.stream(body(system, messages, tools)).use { lines ->
       for (line in lines.iterator()) {
         if (cancelled()) throw CancellationException()
@@ -72,8 +74,7 @@ class AgentChat(
         val data = line.removePrefix("data:").trim()
         if (data.isEmpty()) continue
         if (data == "[DONE]") break
-        val text = parser.accept(JsonParser.parseString(data).asJsonObject)
-        if (text.isNotEmpty()) onText(text)
+        parser.accept(JsonParser.parseString(data).asJsonObject)
         if (parser.done) break
       }
     }
@@ -203,26 +204,70 @@ class AgentChat(
 
   private interface Reader {
     val done: Boolean
-    fun accept(event: JsonObject): String
+    fun accept(event: JsonObject)
     fun reply(): AgentReply
+  }
+
+  /**
+   * Separates the `<think>` part of a text stream. Some models write their reasoning into the content in these
+   * tags. A tag can arrive in two parts, so the end of the text waits until the next part.
+   */
+  class ThinkSplitter(private val onText: (String) -> Unit, private val onThinking: (String) -> Unit) {
+    private var inside = false
+    private val pending = StringBuilder()
+
+    fun accept(part: String) {
+      pending.append(part)
+      drain(end = false)
+    }
+
+    fun finish() = drain(end = true)
+
+    private fun drain(end: Boolean) {
+      while (true) {
+        val tag = if (inside) "</think>" else "<think>"
+        val index = pending.indexOf(tag)
+        if (index >= 0) {
+          emit(pending.substring(0, index))
+          pending.delete(0, index + tag.length)
+          inside = !inside
+          continue
+        }
+        val keep = if (end) 0 else (tag.length - 1 downTo 1).firstOrNull { pending.endsWith(tag.substring(0, it)) } ?: 0
+        emit(pending.substring(0, pending.length - keep))
+        pending.delete(0, pending.length - keep)
+        return
+      }
+    }
+
+    private fun emit(text: String) {
+      if (text.isEmpty()) return
+      if (inside) onThinking(text) else onText(text)
+    }
   }
 
   private class PartialCall(var id: String = "", var name: String = "", val arguments: StringBuilder = StringBuilder())
 
-  private class OpenAiReader : Reader {
+  private class OpenAiReader(onText: (String) -> Unit, private val onThinking: (String) -> Unit) : Reader {
     override var done = false
     private val text = StringBuilder()
+    private val splitter = ThinkSplitter({
+      text.append(it)
+      onText(it)
+    }, onThinking)
     private val calls = sortedMapOf<Int, PartialCall>()
     private var stopReason: String? = null
 
-    override fun accept(event: JsonObject): String {
+    override fun accept(event: JsonObject) {
       event.getAsJsonObject("error")?.let { throw AiException(it.string("message") ?: "The AI service stopped with an error") }
-      val choice = event.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject ?: return ""
+      val choice = event.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject ?: return
       choice.string("finish_reason")?.let {
         stopReason = it
         done = true
       }
-      val delta = choice.getAsJsonObject("delta") ?: choice.getAsJsonObject("message") ?: return ""
+      val delta = choice.getAsJsonObject("delta") ?: choice.getAsJsonObject("message") ?: return
+      // llama-server, vLLM and DeepSeek give the reasoning in reasoning_content, OpenRouter and Ollama in reasoning.
+      (delta.string("reasoning_content") ?: delta.string("reasoning"))?.takeIf { it.isNotEmpty() }?.let(onThinking)
       delta.getAsJsonArray("tool_calls")?.forEachIndexed { position, element ->
         val part = element.asJsonObject
         val index = part.get("index")?.takeIf { it.isJsonPrimitive }?.asInt ?: position
@@ -233,27 +278,25 @@ class AgentChat(
           function.get("arguments")?.let { call.arguments.append(if (it.isJsonPrimitive) it.asString else it.toString()) }
         }
       }
-      val content = delta.string("content").orEmpty()
-      text.append(content)
-      return content
+      delta.string("content")?.let(splitter::accept)
     }
 
-    override fun reply() = AgentReply(
+    override fun reply() = splitter.finish().let { AgentReply(
       text.toString(),
       calls.values.filter { it.name.isNotEmpty() }.mapIndexed { index, call ->
         AgentToolCall(call.id.ifEmpty { "call_$index" }, call.name, call.arguments.toString().ifBlank { "{}" })
       },
       stopReason,
-    )
+    ) }
   }
 
-  private class AnthropicReader : Reader {
+  private class AnthropicReader(private val onText: (String) -> Unit, private val onThinking: (String) -> Unit) : Reader {
     override var done = false
     private val text = StringBuilder()
     private val calls = sortedMapOf<Int, PartialCall>()
     private var stopReason: String? = null
 
-    override fun accept(event: JsonObject): String {
+    override fun accept(event: JsonObject) {
       val index = event.get("index")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
       when (event.string("type")) {
         "content_block_start" -> {
@@ -261,13 +304,14 @@ class AgentChat(
           if (block?.string("type") == "tool_use") calls[index] = PartialCall(block.string("id").orEmpty(), block.string("name").orEmpty())
         }
         "content_block_delta" -> {
-          val delta = event.getAsJsonObject("delta") ?: return ""
+          val delta = event.getAsJsonObject("delta") ?: return
           when (delta.string("type")) {
             "text_delta" -> {
               val part = delta.string("text").orEmpty()
               text.append(part)
-              return part
+              onText(part)
             }
+            "thinking_delta" -> delta.string("thinking")?.let(onThinking)
             "input_json_delta" -> calls[index]?.arguments?.append(delta.string("partial_json").orEmpty())
           }
         }
@@ -275,7 +319,6 @@ class AgentChat(
         "message_stop" -> done = true
         "error" -> throw AiException(event.getAsJsonObject("error")?.string("message") ?: "The AI service stopped with an error")
       }
-      return ""
     }
 
     override fun reply(): AgentReply {

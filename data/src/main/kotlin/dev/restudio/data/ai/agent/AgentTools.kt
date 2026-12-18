@@ -110,6 +110,8 @@ class AgentTools(
   private val sshHost: () -> String = { "" },
   /** The folder of the commands on the SSH host. Empty means the home folder. */
   private val sshFolder: () -> String = { "" },
+  /** The files and folders that the user attached. read_file and search can read them also outside the project. */
+  private val attached: () -> Set<Path> = { emptySet() },
 ) {
   private val rootPath: Path = root.toAbsolutePath().normalize()
 
@@ -118,7 +120,7 @@ class AgentTools(
       "list_files",
       "Lists the files of a folder of the project. With a glob pattern such as \"**/*.kt\", it lists the matching files of all subfolders.",
       schema(
-        "path" to prop("string", "The folder, relative to the project root. Empty means the root."),
+        "path" to prop("string", "The folder, relative to the project root, or the full path of an attached folder. Empty means the root."),
         "pattern" to prop("string", "A glob pattern for the file paths, for example \"src/**/*.ts\"."),
       ),
     ))
@@ -126,7 +128,7 @@ class AgentTools(
       "read_file",
       "Reads a text file of the project. The lines have numbers. Read a file before you change it.",
       schema(
-        "path" to prop("string", "The file, relative to the project root."),
+        "path" to prop("string", "The file, relative to the project root, or the full path of an attached file."),
         "start_line" to prop("integer", "The first line, from 1."),
         "line_count" to prop("integer", "The number of lines. The default is $READ_LINES."),
         required = listOf("path"),
@@ -232,10 +234,24 @@ class AgentTools(
     return resolved
   }
 
-  private fun relative(path: Path): String = path.relativeTo(rootPath).toString().replace(File.separatorChar, '/').ifEmpty { "." }
+  /** The path for a read: an attached file or folder by its full path, or else a path in the project. */
+  fun resolveRead(path: String?): Path {
+    val text = path.orEmpty().trim()
+    if (text.isNotEmpty()) {
+      val full = runCatching { Path.of(text.replaceFirst("~", System.getProperty("user.home"))) }.getOrNull()
+      if (full != null && full.isAbsolute) {
+        val normalized = full.toAbsolutePath().normalize()
+        if (attached().any { normalized.startsWith(it.toAbsolutePath().normalize()) }) return normalized
+      }
+    }
+    return resolve(path)
+  }
+
+  private fun relative(path: Path): String =
+    if (path.startsWith(rootPath)) path.relativeTo(rootPath).toString().replace(File.separatorChar, '/').ifEmpty { "." } else path.toString()
 
   private fun listFiles(path: String?, pattern: String?): String {
-    val folder = resolve(path)
+    val folder = resolveRead(path)
     if (!folder.isDirectory()) throw AgentToolError("${path ?: "."} is not a folder")
     val lines = mutableListOf<String>()
     var more = false
@@ -268,7 +284,7 @@ class AgentTools(
   }
 
   private fun readFile(path: String, startLine: Int, lineCount: Int): String {
-    val file = resolve(path)
+    val file = resolveRead(path)
     if (!file.isRegularFile()) throw AgentToolError("$path is not a file. Use list_files to find the file.")
     val lines = text(file).lines()
     val first = startLine.coerceIn(1, lines.size.coerceAtLeast(1))
@@ -282,7 +298,7 @@ class AgentTools(
   private fun search(text: String, path: String?, regex: Boolean): String {
     if (text.isEmpty()) throw AgentToolError("text is empty")
     val pattern = if (regex) runCatching { Regex(text) }.getOrElse { throw AgentToolError("The regular expression is not valid: ${it.message}") } else null
-    val start = resolve(path)
+    val start = resolveRead(path)
     val hits = mutableListOf<String>()
     var more = false
     val visit = visit@{ file: Path ->

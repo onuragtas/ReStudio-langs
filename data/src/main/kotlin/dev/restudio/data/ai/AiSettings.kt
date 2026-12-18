@@ -112,6 +112,12 @@ object AiSettings {
     get() = properties.getValue(PREFIX + "agent.reasoningEffort").orEmpty()
     set(value) = properties.setValue(PREFIX + "agent.reasoningEffort", value.trim(), "")
 
+  /** The approval mode of the agent panel. */
+  var agentMode: dev.restudio.data.ai.agent.AgentMode
+    get() = properties.getValue(PREFIX + "agent.mode")?.let { name -> dev.restudio.data.ai.agent.AgentMode.entries.firstOrNull { it.name == name } }
+      ?: dev.restudio.data.ai.agent.AgentMode.ASK
+    set(value) = properties.setValue(PREFIX + "agent.mode", value.name, dev.restudio.data.ai.agent.AgentMode.ASK.name)
+
   val agentAllowedCommandList: List<String> get() = agentAllowedCommands.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
   val enabled: Boolean get() = provider != AiProvider.OFF

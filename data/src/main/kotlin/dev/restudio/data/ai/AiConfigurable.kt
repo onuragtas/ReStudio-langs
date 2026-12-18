@@ -92,7 +92,7 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
           checkBox(DataBundle.message("ai.settings.agent.data")).bindSelected(AiSettings::agentDataTools)
             .comment(DataBundle.message("ai.settings.agent.data.comment"), COMMENT_WIDTH)
         }
-      }.visibleIf(provider.component.selectedValueMatches { it in dev.restudio.data.ai.agent.AgentChat.SUPPORTED })
+      }
       group(DataBundle.message("ai.settings.mcp")) {
         lateinit var enabled: com.intellij.ui.dsl.builder.Cell<javax.swing.JCheckBox>
         row {

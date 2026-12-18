@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpServer
 import dev.restudio.data.ai.AiEndpoint
 import dev.restudio.data.ai.AiException
 import dev.restudio.data.ai.AiProvider
+import dev.restudio.data.ai.agent.AgentAttachments
 import dev.restudio.data.ai.agent.AgentChat
 import dev.restudio.data.ai.agent.AgentHost
 import dev.restudio.data.ai.agent.AgentListener
@@ -158,6 +159,44 @@ class AgentTest : TestCase() {
     assertEquals("Exit code 0.\nup 3 days", tools.call(AgentToolCall("1", "run_remote", """{"command":"uptime"}""")).text)
     assertEquals(listOf("vm|/srv|uptime"), remote)
     assertEquals(listOf("vm: uptime"), commands)
+  }
+
+  fun `test attachments go into the message or give their path`() {
+    val outside = Files.createTempDirectory("agent-attach")
+    try {
+      val notes = Files.writeString(outside.resolve("notes.txt"), "line one\nline two")
+      val capture = Files.write(outside.resolve("trace.pcap"), byteArrayOf(0xd4.toByte(), 0xc3.toByte(), 0xb2.toByte(), 0xa1.toByte(), 0, 2, 0, 4))
+      val message = AgentAttachments.message("Look at these.", listOf(notes, capture))
+      assertTrue(message, message.startsWith("Look at these."))
+      assertTrue(message, message.contains("Attached file $notes (2 lines):\n```\nline one\nline two\n```"))
+      assertTrue(message, message.contains("Attached file $capture (binary, 8 bytes). It is not in this message."))
+      // A file larger than the inline room gives only its path.
+      assertTrue(AgentAttachments.message("x", listOf(notes), inlineChars = 5).contains("(large, 17 bytes)"))
+
+      // The tools read an attached file outside the project, but no other file outside the project.
+      val attached = setOf(notes, outside.resolve("sub"))
+      val tools = AgentTools(root, host, { emptyList() }, null, { "" }, { "" }, { attached })
+      val read = tools.call(AgentToolCall("1", "read_file", """{"path":"$notes"}"""))
+      assertFalse(read.text, read.isError)
+      assertTrue(read.text.contains("line two"))
+      assertTrue(tools.call(AgentToolCall("2", "read_file", """{"path":"$capture"}""")).isError)
+      assertTrue(tools.call(AgentToolCall("3", "search", """{"text":"two","path":"$notes"}""")).text.contains("line two"))
+      assertTrue(tools.call(AgentToolCall("4", "edit_file", """{"path":"$notes","old_text":"one","new_text":"1"}""")).isError)
+    }
+    finally {
+      outside.toFile().deleteRecursively()
+    }
+  }
+
+  fun `test the reasoning is separate from the answer`() {
+    val text = StringBuilder()
+    val thinking = StringBuilder()
+    val splitter = AgentChat.ThinkSplitter({ text.append(it) }, { thinking.append(it) })
+    // A tag can arrive in parts.
+    listOf("Hi <thi", "nk>I plan", " the edit.</th", "ink>Done.").forEach(splitter::accept)
+    splitter.finish()
+    assertEquals("Hi Done.", text.toString())
+    assertEquals("I plan the edit.", thinking.toString())
   }
 
   fun `test a long output keeps the start and the end`() {

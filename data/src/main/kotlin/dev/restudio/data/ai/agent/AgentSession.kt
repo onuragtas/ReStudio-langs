@@ -5,6 +5,9 @@ interface AgentListener {
   /** A part of the text of the model while it arrives. */
   fun onText(text: String) = Unit
 
+  /** A part of the reasoning of the model while it arrives. */
+  fun onThinking(text: String) = Unit
+
   /** The model ended one answer. */
   fun onAnswer(reply: AgentReply) = Unit
 
@@ -57,7 +60,7 @@ class AgentSession {
     val fixed = estimate(system) + estimate(definitions.joinToString { it.name + it.description + it.schema })
     for (step in 1..maxSteps) {
       trim(fixed, setup.contextTokens - setup.answerTokens, listener)
-      val reply = chat.send(system, messages, definitions, cancelled, listener::onText)
+      val reply = chat.send(system, messages, definitions, cancelled, listener::onText, listener::onThinking)
       add(AgentMessage(AgentRole.ASSISTANT, reply.text, reply.calls))
       listener.onAnswer(reply)
       if (reply.calls.isEmpty()) return
