@@ -248,6 +248,22 @@ class AiFeaturesTest : BasePlatformTestCase() {
     }
   }
 
+  fun `test the environment guess from the name and the host`() {
+    fun guess(name: String = "", host: String = "", url: String = "") =
+      ConnectionType.guess(ConnectionConfig().also { it.name = name; it.host = host; it.url = url })
+    assertEquals(ConnectionType.PROD, guess(name = "orders-prod"))
+    assertEquals(ConnectionType.PROD, guess(host = "db.prd2.example.com"))
+    assertEquals(ConnectionType.PROD, guess(url = "jdbc:postgresql://live-db:5432/shop"))
+    assertEquals(ConnectionType.STAGING, guess(name = "Shop (staging)"))
+    assertEquals(ConnectionType.TEST, guess(host = "qa.internal"))
+    assertEquals(ConnectionType.DEV, guess(host = "localhost"))
+    assertEquals(ConnectionType.DEV, guess(host = "127.0.0.1"))
+    // A production word wins, and a word inside another word does not count.
+    assertEquals(ConnectionType.PROD, guess(name = "dev copy of prod"))
+    assertNull(guess(name = "product catalog", host = "devops-tools"))
+    assertNull(guess(name = "shop"))
+  }
+
   fun `test the MCP server with a SQLite connection`() {
     val file = Files.createTempFile("restudio-mcp", ".db")
     val shop = ConnectionConfig().apply {
@@ -353,6 +369,15 @@ class AiFeaturesTest : BasePlatformTestCase() {
       DataConnections.getInstance().save(shop.copy().apply { connectionType = ConnectionType.DEV })
       assertFalse(tool("run_query", """{"connection":"mcp shop","sql":"DELETE FROM orders WHERE id = 1"}""").second)
       assertTrue(tool("run_query", """{"connection":"mcp prod","sql":"DELETE FROM orders"}""").second)
+      // The switch of the connection blocks the MCP writes, also when the setting allows them.
+      DataConnections.getInstance().save(shop.copy().apply { connectionType = ConnectionType.DEV; aiReadOnly = true })
+      val (aiOnly, aiOnlyError) = tool("run_query", """{"connection":"mcp shop","sql":"DELETE FROM orders"}""")
+      assertTrue(aiOnly, aiOnlyError && aiOnly.contains("does not allow changes from AI"))
+      assertTrue(tool("list_connections", "{}").first.contains("\"writes\":\"ai_read_only\""))
+      // A production word in the host refuses a write on a connection that the user marked dev.
+      DataConnections.getInstance().save(shop.copy().apply { connectionType = ConnectionType.DEV; host = "orders-prod.example.com" })
+      val (looks, looksError) = tool("run_query", """{"connection":"mcp shop","sql":"DELETE FROM orders"}""")
+      assertTrue(looks, looksError && looks.contains("looks like production"))
       DataConnections.getInstance().save(shop.copy().apply { confirmWrites = true })
       val (confirm, confirmError) = tool("run_query", """{"connection":"mcp shop","sql":"DELETE FROM orders"}""")
       assertTrue(confirm, confirmError)

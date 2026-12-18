@@ -161,13 +161,16 @@ class ConnectionConfig {
   /** The Java driver of a MongoDB connection. */
   var mongoDriver: MongoDriver = MongoDriver.AUTO
 
+  /** True when the MCP server must never change the data or the schema of the connection, also when MCP writes are on. */
+  var aiReadOnly: Boolean = false
+
   /** What the AI can see of the connection. */
   var aiAccess: dev.restudio.data.ai.AiAccess = dev.restudio.data.ai.AiAccess.DEFAULT
 
   /** True when an option of the Environment section has a value that is not the default, so the dialog opens the section. */
   val hasEnvironment: Boolean
     get() = connectionType != ConnectionType.NONE || color.isNotBlank() || group.isNotBlank() || confirmWrites || readOnly ||
-            aiAccess != dev.restudio.data.ai.AiAccess.DEFAULT
+            aiAccess != dev.restudio.data.ai.AiAccess.DEFAULT || aiReadOnly
 
   /** The number of rows of each table that the AI sees with [dev.restudio.data.ai.AiAccess.SAMPLE_ROWS]. */
   var aiSampleRows: Int = 5
@@ -181,7 +184,7 @@ class ConnectionConfig {
     it.login = login; it.loginReference = loginReference; it.loginField = loginField
     it.connectionType = connectionType; it.color = color; it.group = group; it.confirmWrites = confirmWrites; it.readOnly = readOnly
     it.queryTimeout = queryTimeout; it.mongoDriver = mongoDriver
-    it.aiAccess = aiAccess; it.aiSampleRows = aiSampleRows
+    it.aiAccess = aiAccess; it.aiSampleRows = aiSampleRows; it.aiReadOnly = aiReadOnly
   }
 
   /** Takes the SSH, the proxy and the tunnel settings of [other]. */

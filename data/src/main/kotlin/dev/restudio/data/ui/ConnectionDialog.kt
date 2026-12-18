@@ -69,6 +69,12 @@ class ConnectionDialog(
   private lateinit var groupBox: JComboBox<String>
   private lateinit var confirmBox: javax.swing.JCheckBox
   private lateinit var readOnlyBox: javax.swing.JCheckBox
+  private val nameField = JBTextField()
+  private val hostField = JBTextField()
+
+  /** True when the user chose the connection type. Until then, the dialog guesses it from the name and the host. */
+  private var typeChosen = config.connectionType != ConnectionType.NONE || config.name.isNotBlank()
+  private var guessing = false
 
   /** The password that the user typed. */
   val password: String get() = String(passwordField.password)
@@ -86,7 +92,7 @@ class ConnectionDialog(
   }
 
   private val content = panel {
-    row(DataBundle.message("dialog.name")) { textField().bindText(config::name).align(AlignX.FILL).focused() }
+    row(DataBundle.message("dialog.name")) { cell(nameField).bindText(config::name).align(AlignX.FILL).focused() }
     row(DataBundle.message("dialog.kind")) {
       kindBox = comboBox(DataKind.entries).bindItem({ config.kind }, { config.kind = it ?: DataKind.POSTGRESQL }).component
     }
@@ -126,7 +132,7 @@ class ConnectionDialog(
       urlComment = cell(urlField).bindText(config::url).align(AlignX.FILL).comment(" ").comment!!
     }.visibleIf(hasUrl)
     row(DataBundle.message("dialog.host")) {
-      textField().bindText(config::host).align(AlignX.FILL)
+      cell(hostField).bindText(config::host).align(AlignX.FILL)
       label(DataBundle.message("dialog.port"))
       cell(portField)
     }.visibleIf(server).enabledIf(noUrl)
@@ -293,6 +299,8 @@ class ConnectionDialog(
       }
       row { confirmBox = checkBox(DataBundle.message("dialog.confirm.writes")).bindSelected(config::confirmWrites).component }
       row { readOnlyBox = checkBox(DataBundle.message("dialog.read.only")).bindSelected(config::readOnly).component }
+      row { checkBox(DataBundle.message("dialog.ai.read.only")).bindSelected(config::aiReadOnly) }
+        .rowComment(DataBundle.message("dialog.ai.read.only.comment"))
       row(DataBundle.message("dialog.ai.access")) {
         // What the AI features and the MCP server can see of the connection.
         val access = comboBox(dev.restudio.data.ai.AiAccess.entries, com.intellij.ui.dsl.listCellRenderer.textListCellRenderer("") { it: dev.restudio.data.ai.AiAccess ->
@@ -338,11 +346,30 @@ class ConnectionDialog(
     }
     // A new type gives its defaults: the color, the confirmation and the read-only mode.
     typeBox.addItemListener {
+      if (it.stateChange != java.awt.event.ItemEvent.SELECTED) return@addItemListener
+      if (!guessing) typeChosen = true
       val type = typeBox.selectedItem as ConnectionType
       if (!customColor.isSelected) colorPanel.selectedColor = typeColor()
       confirmBox.isSelected = type.defaultConfirmWrites
       readOnlyBox.isSelected = type.defaultReadOnly
     }
+    // A name or a host such as "orders-prod" sets the type, until the user chooses one.
+    val guess = object : com.intellij.ui.DocumentAdapter() {
+      override fun textChanged(e: javax.swing.event.DocumentEvent) {
+        if (typeChosen) return
+        val probe = ConnectionConfig().also { it.name = nameField.text; it.host = hostField.text; it.url = urlField.text }
+        val type = ConnectionType.guess(probe) ?: ConnectionType.NONE
+        if (typeBox.selectedItem == type) return
+        guessing = true
+        try {
+          typeBox.selectedItem = type
+        }
+        finally {
+          guessing = false
+        }
+      }
+    }
+    listOf(nameField, hostField, urlField).forEach { it.document.addDocumentListener(guess) }
     init()
     SwingUtilities.invokeLater(::fitHeight)
   }

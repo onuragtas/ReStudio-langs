@@ -48,7 +48,9 @@ class McpTools(
       "list_connections",
       "Lists the database connections that the AI can see, with their kinds, environments and access levels. " +
       "The environment \"$UNKNOWN\" means that the user did not set it, so the connection can be a production database. " +
-      "\"writes\" tells whether run_query can change data: allowed, off_in_settings, read_only, confirm or unknown_environment. " +
+      "\"environment_guess\" is the environment that the name or the host suggests, when the user did not set one. " +
+      "\"writes\" tells whether run_query can change data: allowed, off_in_settings, ai_read_only, read_only, confirm, " +
+      "unknown_environment or looks_like_production. " +
       "\"hidden\" is the number of connections that the user hides from the AI.",
       props("environment" to string("Gives only the connections of this environment.").apply {
         add("enum", JsonArray().apply { ConnectionType.entries.forEach { add(it.environment) } })
@@ -137,6 +139,7 @@ class McpTools(
             addProperty("name", config.name)
             addProperty("kind", config.kind.displayName)
             addProperty("environment", config.connectionType.environment)
+            if (config.connectionType == ConnectionType.NONE) ConnectionType.guess(config)?.let { addProperty("environment_guess", it.environment) }
             addProperty("access", config.effectiveAiAccess.name.lowercase())
             addProperty("readOnly", config.readOnly || config.confirmWrites)
             addProperty("writes", writeState(config))
@@ -282,15 +285,18 @@ class McpTools(
   }
 
   /**
-   * Whether the MCP server writes to [config], and if not, why: off_in_settings, read_only, confirm,
-   * unknown_environment or allowed. A connection without an environment can be a production database, so the MCP
-   * server does not write to it. The user sets the environment in the connection settings.
+   * Whether the MCP server writes to [config], and if not, why: off_in_settings, ai_read_only, read_only, confirm,
+   * unknown_environment, looks_like_production or allowed. A connection without an environment can be a production
+   * database, so the MCP server does not write to it. A connection whose name or host has a production word, but
+   * whose environment is not production, gets no writes too. The user sets the environment in the connection settings.
    */
   private fun writeState(config: ConnectionConfig): String = when {
     !allowWrites() -> "off_in_settings"
+    config.aiReadOnly -> "ai_read_only"
     WriteGuard.decide(config, write = true) == WriteDecision.DENY -> "read_only"
     WriteGuard.decide(config, write = true) == WriteDecision.CONFIRM -> "confirm"
     config.connectionType == ConnectionType.NONE -> "unknown_environment"
+    config.connectionType != ConnectionType.PROD && ConnectionType.guess(config) == ConnectionType.PROD -> "looks_like_production"
     else -> "allowed"
   }
 
@@ -298,6 +304,9 @@ class McpTools(
     when (writeState(config)) {
       "off_in_settings" -> throw McpToolError("The statement changes data or schema. Writes from MCP are off in the ReStudio | Data AI settings.")
       "read_only" -> throw McpToolError("The connection is read-only.")
+      "ai_read_only" -> throw McpToolError("The user does not allow changes from AI on this connection. Ask the user to make the change.")
+      "looks_like_production" -> throw McpToolError("The name or the host of the connection looks like production, but its environment is " +
+                                                    "${config.connectionType.name.lowercase()}. The MCP server writes only when the user corrects the environment.")
       "confirm" -> throw McpToolError("The connection asks the user to confirm each change. The MCP server cannot ask, so it refuses the change.")
       "unknown_environment" -> throw McpToolError("The environment of the connection is not set, so it can be a production database. " +
                                                   "The MCP server writes only when the user sets the environment in the connection settings.")

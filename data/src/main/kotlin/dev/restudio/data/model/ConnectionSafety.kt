@@ -15,6 +15,25 @@ enum class ConnectionType(
   TEST("#D9A400", false),
   STAGING("#E0752D", false),
   PROD("#D9443F", true);
+
+  companion object {
+    private val WORDS = listOf(
+      PROD to setOf("prod", "prd", "production", "live", "canli"),
+      STAGING to setOf("staging", "stage", "stg", "preprod", "uat"),
+      TEST to setOf("test", "testing", "qa", "sit"),
+      DEV to setOf("dev", "development", "local", "localhost", "sandbox"),
+    )
+
+    /**
+     * Guesses the environment from the words of the name, the host, the URL and the database of [config], for example
+     * "orders-prod" or "db.stg.example.com". A production word wins over the others. Gives null when no word matches.
+     */
+    fun guess(config: ConnectionConfig): ConnectionType? {
+      val words = listOf(config.name, config.host, config.url, config.database).flatMap { it.lowercase().split(Regex("[^a-z0-9]+")) }.toSet()
+      if ("127" in words && config.host.trim().startsWith("127.")) return DEV
+      return WORDS.firstOrNull { (_, names) -> names.any { it in words } || words.any { word -> names.any { word.startsWith(it) && word.drop(it.length).all(Char::isDigit) && word.length > it.length } } }?.first
+    }
+  }
 }
 
 /** The color of [ConnectionConfig] as `#RRGGBB`: its own color, or else the color of its type. Empty means no color. */
