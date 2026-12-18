@@ -60,6 +60,12 @@ interface DataSession : AutoCloseable {
   fun command(args: List<Any>, keyIndex: Int = 1): Any? = throw UnsupportedOperationException()
 
   /**
+   * True while the connection to the server works. A server closes an idle connection after its timeout, and a network
+   * change breaks it. The check takes a few seconds at most. A session that connects again by itself gives true.
+   */
+  fun isAlive(): Boolean = true
+
+  /**
    * Stops the statement that runs now. Another thread calls it, while [execute] blocks. A session that cannot stop a
    * statement does nothing.
    */

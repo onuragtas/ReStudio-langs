@@ -47,6 +47,11 @@ class QueryLog {
     add(Entry(System.currentTimeMillis(), connectionId, "", if (error == null) Kind.INFO else Kind.ERROR, text))
   }
 
+  /** Logs a connection that the server closed. The next call connects again. */
+  fun lost(connectionId: String) {
+    add(Entry(System.currentTimeMillis(), connectionId, "", Kind.ERROR, DataBundle.message("log.connection.lost")))
+  }
+
   /**
    * Logs one statement of [source] that started at [start] and ran [millis] milliseconds. A table result gives its
    * row count; [firstRow] is the number of its first row, for a page of the data editor.

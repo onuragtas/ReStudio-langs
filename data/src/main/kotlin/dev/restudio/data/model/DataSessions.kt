@@ -5,6 +5,7 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
+import dev.restudio.data.DataBundle
 import dev.restudio.data.api.DataSession
 import dev.restudio.data.completion.DataCompletionCache
 import kotlinx.coroutines.CoroutineScope
@@ -25,17 +26,66 @@ class DataSessions(private val project: Project, val scope: CoroutineScope) : Di
   private val sessions = ConcurrentHashMap<String, DataSession>()
   private val locks = ConcurrentHashMap<String, Mutex>()
 
+  /** A session idle for this time is checked before its next call. A test sets a shorter time. */
+  internal var idleCheckMillis = IDLE_CHECK_MILLIS
+
+  /** The end of the last call of each session, for the check of an idle session. */
+  private val lastUse = ConcurrentHashMap<String, Long>()
+
   fun isConnected(id: String): Boolean = sessions.containsKey(id)
 
-  /** Runs [block] with the session of the connection [id] on a background thread. It connects first if necessary. */
+  /**
+   * Runs [block] with the session of the connection [id] on a background thread. It connects first if necessary.
+   *
+   * A server closes an idle connection after its timeout. Thus a session that was idle for [idleCheckMillis] is checked
+   * first, and a dead session connects again. When the server closed the connection before the call, the call runs
+   * again on a new session. A call that fails while the connection breaks does not run again, because the server could
+   * have done its change. The next call then connects again.
+   */
   suspend fun <T> use(id: String, block: (DataSession) -> T): T {
     val lock = locks.computeIfAbsent(id) { Mutex() }
     return lock.withLock {
       withContext(Dispatchers.IO) {
-        val session = sessions[id] ?: logged(id).also { sessions[id] = it }
-        block(session)
+        try {
+          val session = sessions[id]?.takeIf { alive(id, it) } ?: logged(id).also { sessions[id] = it }
+          try {
+            block(session)
+          }
+          catch (e: Exception) {
+            if (!ConnectionErrors.isLost(e) || session.isAlive()) throw e
+            val hadChanges = Transactions.getInstance(project).isPending(id)
+            drop(id, session)
+            if (hadChanges) throw ConnectionErrors.LostException(DataBundle.message("connection.lost.transaction"), e)
+            if (!ConnectionErrors.isClosedBefore(e)) throw ConnectionErrors.LostException(DataBundle.message("connection.lost"), e)
+            block(logged(id).also { sessions[id] = it })
+          }
+        }
+        finally {
+          lastUse[id] = System.currentTimeMillis()
+        }
       }
     }
+  }
+
+  /** True when [session] works. A session in use a short time ago is not checked again. A dead session closes. */
+  private fun alive(id: String, session: DataSession): Boolean {
+    val last = lastUse[id] ?: 0L
+    if (System.currentTimeMillis() - last < idleCheckMillis) return true
+    if (session.isAlive()) return true
+    LOG.info("The session of $id is dead. It connects again.")
+    val hadChanges = Transactions.getInstance(project).isPending(id)
+    drop(id, session)
+    if (hadChanges) throw ConnectionErrors.LostException(DataBundle.message("connection.lost.transaction"), null)
+    return false
+  }
+
+  /** Closes a dead session and forgets it. The next call connects again. */
+  private fun drop(id: String, session: DataSession) {
+    sessions.remove(id, session)
+    session.closeQuietly()
+    Transactions.getInstance(project).closed(id)
+    DataCompletionCache.getInstance(project).invalidate(id)
+    dev.restudio.data.log.QueryLog.getInstance(project).lost(id)
   }
 
   /** Opens the session of [id] and writes the result into the query log. */
@@ -93,6 +143,9 @@ class DataSessions(private val project: Project, val scope: CoroutineScope) : Di
 
   companion object {
     private val LOG = logger<DataSessions>()
+
+    /** A session idle for this time is checked before its next call. */
+    const val IDLE_CHECK_MILLIS = 30_000L
 
     fun getInstance(project: Project): DataSessions = project.service()
   }

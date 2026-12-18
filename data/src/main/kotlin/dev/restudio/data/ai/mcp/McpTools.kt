@@ -248,6 +248,8 @@ class McpTools(
   /** Runs [block] with the session of [config]. Only one call at a time uses a session. A failed session closes. */
   private fun <T> withSession(config: ConnectionConfig, block: (DataSession) -> T): T {
     synchronized(locks.computeIfAbsent(config.id) { Any() }) {
+      // A server closes an idle connection after its timeout. A dead session connects again.
+      sessions[config.id]?.takeIf { !it.isAlive() }?.let { sessions.remove(config.id)?.closeQuietly() }
       val session = sessions[config.id] ?: try {
         DataConnector.connect(config, password(config), sshSecret(config)).also { sessions[config.id] = it }
       }

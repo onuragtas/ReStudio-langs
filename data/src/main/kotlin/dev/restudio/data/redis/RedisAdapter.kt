@@ -220,6 +220,8 @@ class RedisSession(
     return others.computeIfAbsent(db) { RedisSession(open(it), database = it) }
   }
 
+  override fun isAlive(): Boolean = runCatching { jedis.ping(); true }.getOrDefault(false)
+
   fun ping() {
     try {
       jedis.ping()

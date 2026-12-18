@@ -432,6 +432,8 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
 
   override fun isAutoCommit(): Boolean = connection.autoCommit
 
+  override fun isAlive(): Boolean = runCatching { !connection.isClosed && connection.isValid(ALIVE_SECONDS) }.getOrDefault(false)
+
   // MySQL and MariaDB read a backslash in a text as an escape, unless the server has NO_BACKSLASH_ESCAPES.
   override fun sqlStyle(): SqlStyle = SqlStyle(quote, backslashEscapes = dialect == JdbcDialect.MYSQL)
 
@@ -717,6 +719,7 @@ class JdbcSession(val dialect: JdbcDialect, val connection: Connection) : DataSe
   companion object {
     const val MAX_ROWS = 500
     const val PREVIEW_ROWS = 100
+    private const val ALIVE_SECONDS = 5
     private const val MAX_COMPLETION_TABLES = 5000
     private const val MAX_FOREIGN_KEY_TABLES = 500
     private const val QUALIFIED = "qualified"
