@@ -6,6 +6,7 @@ import com.google.gson.JsonObject
 import dev.restudio.data.api.DataSession
 import dev.restudio.data.api.QueryResult
 import dev.restudio.data.elastic.ElasticSession
+import dev.restudio.data.graylog.GraylogSession
 import dev.restudio.data.kafka.KafkaBrowse
 import dev.restudio.data.kafka.KafkaData
 import dev.restudio.data.kafka.KafkaSession
@@ -33,13 +34,15 @@ object McpStoreTools {
   private const val DEFAULT_MESSAGES = 20
   private const val MAX_MESSAGES = 200
   private const val MAX_FULL = 20
+  private const val MAX_WIDGET_ROWS = 100
   private const val TIMEOUT = 30L
 
   val REDIS = setOf("redis_scan_keys", "redis_read_key")
   val KAFKA = setOf("kafka_topics", "kafka_consume", "kafka_groups", "kafka_group")
-  val ELASTIC = setOf("es_indices", "es_mapping", "rabbitmq_queues")
+  val ELASTIC = setOf("es_indices", "es_mapping", "rabbitmq_queues", "graylog_dashboards")
   val RABBIT = setOf("rabbitmq_queues", "rabbitmq_peek")
-  val ALL = REDIS + KAFKA + ELASTIC + RABBIT
+  val GRAYLOG = setOf("graylog_dashboards", "graylog_dashboard")
+  val ALL = REDIS + KAFKA + ELASTIC + RABBIT + GRAYLOG
   private const val MAX_INDICES = 500
   private const val MAX_FIELDS = 2000
 
@@ -49,6 +52,7 @@ object McpStoreTools {
   fun definitions(tool: (String, String, JsonObject, Array<String>) -> JsonObject): List<JsonObject> {
     val redis = string("The id or the name of a Redis connection.")
     val kafka = string("The id or the name of a Kafka connection.")
+    val graylog = string("The id or the name of a Graylog connection.")
     val rabbit = string("The id or the name of a RabbitMQ connection.")
     val elastic = string("The id or the name of an Elasticsearch, OpenSearch or Kibana connection.")
     val database = integer("The Redis database number. The default is the database of the connection.")
@@ -101,6 +105,12 @@ object McpStoreTools {
            "A field with other types in other indices shows all its types.",
            props("connection" to elastic, "index" to string("An index, an alias, a data stream or a pattern.")),
            arrayOf("connection", "index")),
+      tool("graylog_dashboards", "Lists the Graylog dashboards with their ids and descriptions.", props("connection" to graylog), arrayOf("connection")),
+      tool("graylog_dashboard", "Runs a Graylog dashboard and gives each widget as a table: the group values and the series, such as " +
+           "count() or avg(took_ms). A message table widget gives its newest messages. A long table is cut at $MAX_WIDGET_ROWS rows.",
+           props("connection" to graylog, "dashboard" to string("The id or the title of the dashboard."),
+                 "last" to string("One time range for all widgets, such as 15m, 1h or 7d. Without it, each widget uses its own range.")),
+           arrayOf("connection", "dashboard")),
       tool("rabbitmq_queues", "Lists the RabbitMQ queues of a virtual host with their messages (ready and unacknowledged) and consumers.",
            props("connection" to rabbit, "vhost" to string("The virtual host. The default is the virtual host of the connection, or /."),
                  "pattern" to string("A glob for the queue names, such as order*.")),
@@ -117,6 +127,7 @@ object McpStoreTools {
   fun call(name: String, session: DataSession, arguments: JsonObject): JsonElement = when (name) {
     in REDIS -> redis(name, session as? RedisSession ?: throw McpToolError("$name needs a Redis connection."), arguments)
     in KAFKA -> kafka(name, session as? KafkaSession ?: throw McpToolError("$name needs a Kafka connection."), arguments)
+    in GRAYLOG -> graylog(name, session as? GraylogSession ?: throw McpToolError("$name needs a Graylog connection."), arguments)
     in RABBIT -> rabbit(name, session as? RabbitSession ?: throw McpToolError("$name needs a RabbitMQ connection."), arguments)
     in ELASTIC -> elastic(name, session as? ElasticSession ?: throw McpToolError("$name needs an Elasticsearch connection."), arguments)
     else -> throw McpToolError("Unknown tool: $name")
@@ -347,6 +358,50 @@ object McpStoreTools {
           addProperty("truncated", types.size > MAX_FIELDS)
         }
       }
+    }
+  }
+
+  private fun graylog(name: String, session: GraylogSession, arguments: JsonObject): JsonElement {
+    if (name == "graylog_dashboards") {
+      return JsonObject().apply {
+        add("dashboards", JsonArray().apply {
+          session.dashboards.list().forEach { dashboard ->
+            add(JsonObject().apply {
+              addProperty("id", dashboard.id)
+              addProperty("title", dashboard.title)
+              if (dashboard.description.isNotBlank()) addProperty("description", dashboard.description)
+            })
+          }
+        })
+      }
+    }
+    val key = text(arguments, "dashboard") ?: throw McpToolError("dashboard is required.")
+    val dashboard = session.dashboards.find(key) ?: throw McpToolError("No dashboard \"$key\". Use graylog_dashboards for the list.")
+    val seconds = text(arguments, "last")?.let { last ->
+      val match = Regex("(\\d+)\\s*([smhdw])").matchEntire(last.trim().lowercase()) ?: throw McpToolError("last is a number and a unit, such as 15m, 1h or 7d.")
+      match.groupValues[1].toLong() * mapOf("s" to 1L, "m" to 60L, "h" to 3600L, "d" to 86400L, "w" to 604800L).getValue(match.groupValues[2])
+    }
+    val widgets = session.dashboards.run(dashboard.id, seconds)
+    return JsonObject().apply {
+      addProperty("dashboard", dashboard.title)
+      add("widgets", JsonArray().apply {
+        widgets.forEach { widget ->
+          add(JsonObject().apply {
+            if (widget.tab.isNotBlank()) addProperty("page", widget.tab)
+            addProperty("title", widget.title)
+            addProperty("type", widget.type)
+            widget.total?.let { addProperty("total", it) }
+            widget.error?.let { addProperty("error", it) }
+            if (widget.columns.isNotEmpty()) {
+              add("columns", JsonArray().apply { widget.columns.forEach(::add) })
+              add("rows", JsonArray().apply {
+                widget.rows.take(MAX_WIDGET_ROWS).forEach { row -> add(JsonArray().apply { row.forEach { add(it?.let(::cut)) } }) }
+              })
+              if (widget.rows.size > MAX_WIDGET_ROWS) addProperty("truncated", true)
+            }
+          })
+        }
+      })
     }
   }
 

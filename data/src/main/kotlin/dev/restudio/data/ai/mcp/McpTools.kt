@@ -270,6 +270,7 @@ class McpTools(
       in McpStoreTools.REDIS -> setOf(DataKind.REDIS)
       in McpStoreTools.KAFKA -> setOf(DataKind.KAFKA)
       in McpStoreTools.RABBIT -> setOf(DataKind.RABBITMQ)
+      in McpStoreTools.GRAYLOG -> setOf(DataKind.GRAYLOG)
       else -> setOf(DataKind.ELASTICSEARCH, DataKind.KIBANA)
     }
     if (config.kind !in kinds) {

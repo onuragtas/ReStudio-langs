@@ -53,10 +53,18 @@ class GraylogAdapter : DataAdapter {
 /** The tree of a Graylog connection: the streams. A stream opens in the log view. Graylog has no console. */
 class GraylogSession(private val client: ElasticClient, val version: String) : DataSession, LogSession {
   override val logs: GraylogLogs = GraylogLogs(client)
+  val dashboards = GraylogDashboards(client)
   override val consoleExtension: String = "txt"
 
-  override fun children(parent: DataNode?): List<DataNode> =
-    if (parent == null) logs.streams().map { DataNode(NodeKind.VIEW, it.title, mapOf(STREAM to it.id), leaf = true) } else emptyList()
+  /** The streams, then a folder with the dashboards. */
+  override fun children(parent: DataNode?): List<DataNode> = when {
+    parent == null -> logs.streams().map { DataNode(NodeKind.VIEW, it.title, mapOf(STREAM to it.id), leaf = true) } +
+                      DataNode(NodeKind.FOLDER, DataBundle.message("graylog.node.dashboards"), mapOf(FOLDER to DASHBOARDS))
+    parent.path[FOLDER] == DASHBOARDS -> dashboards.list().map {
+      DataNode(NodeKind.OTHER, it.title, mapOf(DASHBOARD to it.id), detail = it.description.lineSequence().firstOrNull()?.take(80), leaf = true)
+    }
+    else -> emptyList()
+  }
 
   override fun execute(text: String): QueryResult = throw UnsupportedOperationException(DataBundle.message("graylog.error.console"))
 
@@ -68,6 +76,9 @@ class GraylogSession(private val client: ElasticClient, val version: String) : D
 
   companion object {
     const val STREAM = "logStream"
+    const val DASHBOARD = "graylogDashboard"
+    private const val FOLDER = "graylogFolder"
+    private const val DASHBOARDS = "dashboards"
   }
 }
 

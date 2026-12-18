@@ -93,6 +93,19 @@ class DockerLogsTest : TestCase() {
         McpLogTools.call("search_logs", logs, JsonObject().apply { addProperty("last", "3h"); addProperty("query", "service:*ders") })
       }.exceptionOrNull()
       assertTrue(wildcard.toString(), wildcard is McpToolError && "quoted value" in wildcard.message.orEmpty())
+      // Graylog makes the "Sources" dashboard. Its widgets come as tables, and the counts match the messages.
+      val sources = session.dashboards.find("Sources")
+      assertNotNull(session.dashboards.list().toString(), sources)
+      val widgets = session.dashboards.run(sources!!.id, 3 * 3600)
+      val perSource = widgets.first { it.title == "Messages per Source" }
+      assertEquals(perSource.toString(), "source", perSource.columns.first())
+      assertTrue(perSource.toString(), perSource.rows.sumOf { it.last()?.toLong() ?: 0 } >= 120)
+      val dashboardNode = session.children(session.children(null).single { it.kind == dev.restudio.data.api.NodeKind.FOLDER }).single { it.name == "Sources" }
+      assertEquals(sources.id, dashboardNode.path[GraylogSession.DASHBOARD])
+      val viaMcp = dev.restudio.data.ai.mcp.McpStoreTools.call("graylog_dashboard", session, JsonObject().apply {
+        addProperty("dashboard", "sources"); addProperty("last", "3h")
+      }).asJsonObject
+      assertTrue(viaMcp.toString(), viaMcp.getAsJsonArray("widgets").any { it.asJsonObject.get("title").asString == "Messages per Source" && it.asJsonObject.has("rows") })
       // The access token of a user works without the user name.
       // Graylog gives no token to the root user, so the test makes a user.
       val graylogHeaders = mapOf("X-Requested-By" to "test", "Content-Type" to "application/json", "Accept" to "application/json")
