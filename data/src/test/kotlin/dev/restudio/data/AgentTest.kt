@@ -1,0 +1,341 @@
+package dev.restudio.data
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.sun.net.httpserver.HttpServer
+import dev.restudio.data.ai.AiEndpoint
+import dev.restudio.data.ai.AiException
+import dev.restudio.data.ai.AiProvider
+import dev.restudio.data.ai.agent.AgentChat
+import dev.restudio.data.ai.agent.AgentHost
+import dev.restudio.data.ai.agent.AgentListener
+import dev.restudio.data.ai.agent.AgentMessage
+import dev.restudio.data.ai.agent.AgentReply
+import dev.restudio.data.ai.agent.AgentRole
+import dev.restudio.data.ai.agent.AgentSession
+import dev.restudio.data.ai.agent.AgentSetup
+import dev.restudio.data.ai.agent.AgentToolCall
+import dev.restudio.data.ai.agent.AgentToolResult
+import dev.restudio.data.ai.agent.AgentTools
+import dev.restudio.data.ai.agent.CommandResult
+import junit.framework.TestCase
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** The coding agent without a real model: the request format, the streamed tool calls, the tools and the loop. */
+class AgentTest : TestCase() {
+  private lateinit var root: Path
+  private val edits = mutableListOf<String>()
+  private val commands = mutableListOf<String>()
+  private var acceptEdits = true
+  private var acceptCommands = true
+
+  private val host = object : AgentHost {
+    override fun approveEdit(path: Path, before: String?, after: String): Boolean {
+      edits.add(root.relativize(path).toString())
+      return acceptEdits
+    }
+
+    override fun approveCommand(command: String): Boolean {
+      commands.add(command)
+      return acceptCommands
+    }
+  }
+
+  override fun setUp() {
+    super.setUp()
+    root = Files.createTempDirectory("agent-test")
+    Files.createDirectories(root.resolve("src"))
+    Files.writeString(root.resolve("src/Main.kt"), "fun main() {\n  println(\"hello\")\n}\n")
+    Files.writeString(root.resolve("src/Util.kt"), "val a = 1\nval a = 1\n")
+    Files.createDirectories(root.resolve("node_modules/x"))
+    Files.writeString(root.resolve("node_modules/x/index.js"), "hello")
+  }
+
+  override fun tearDown() {
+    root.toFile().deleteRecursively()
+    super.tearDown()
+  }
+
+  private fun tools(allowed: List<String> = emptyList()) = AgentTools(root, host, { allowed })
+
+  private fun call(name: String, arguments: String) = tools().call(AgentToolCall("1", name, arguments))
+
+  fun `test the file tools stay in the project and skip the build folders`() {
+    val list = call("list_files", "{}").text
+    assertTrue(list, list.contains("src/"))
+    assertFalse(list, list.contains("node_modules"))
+    assertEquals("src/Main.kt\nsrc/Util.kt", call("list_files", """{"pattern":"**/*.kt"}""").text)
+    val outside = call("read_file", """{"path":"../etc/passwd"}""")
+    assertTrue(outside.isError)
+    assertTrue(outside.text, outside.text.contains("outside the project"))
+    assertTrue(call("read_file", """{"path":"/etc/passwd"}""").isError)
+
+    val read = call("read_file", """{"path":"src/Main.kt","start_line":2,"line_count":1}""").text
+    assertTrue(read, read.startsWith("2\t  println(\"hello\")"))
+    assertTrue(read, read.contains("start_line=3"))
+
+    val hits = call("search", """{"text":"hello"}""").text
+    assertEquals("src/Main.kt:2: println(\"hello\")", hits)
+    assertEquals("src/Util.kt:1: val a = 1\nsrc/Util.kt:2: val a = 1", call("search", """{"text":"va[l] a","regex":true}""").text)
+    assertTrue(call("read_file", "not json").isError)
+  }
+
+  fun `test an edit needs a unique text and the approval`() {
+    val twice = call("edit_file", """{"path":"src/Util.kt","old_text":"val a = 1","new_text":"val b = 2"}""")
+    assertTrue(twice.text, twice.isError && twice.text.contains("more than once"))
+    val missing = call("edit_file", """{"path":"src/Main.kt","old_text":"nothing","new_text":"x"}""")
+    assertTrue(missing.isError)
+
+    acceptEdits = false
+    assertEquals(AgentTools.REJECTED, call("edit_file", """{"path":"src/Main.kt","old_text":"hello","new_text":"world"}""").text)
+    assertTrue(Files.readString(root.resolve("src/Main.kt")).contains("hello"))
+
+    acceptEdits = true
+    // The model changed the spaces at the line end. The second try ignores them.
+    val edit = call("edit_file", """{"path":"src/Main.kt","old_text":"fun main() {  \n  println(\"hello\")","new_text":"fun main() {\n  println(\"world\")"}""")
+    assertFalse(edit.text, edit.isError)
+    assertEquals("fun main() {\n  println(\"world\")\n}\n", Files.readString(root.resolve("src/Main.kt")))
+
+    assertEquals("Created src/new/File.kt.", call("write_file", """{"path":"src/new/File.kt","content":"x"}""").text)
+    assertEquals("x", Files.readString(root.resolve("src/new/File.kt")))
+    assertEquals(listOf("src/Main.kt", "src/Main.kt", "src/new/File.kt"), edits)
+  }
+
+  fun `test commands need the approval unless they are allowed`() {
+    assertTrue(AgentTools.isAllowed("git status", listOf("git status")))
+    assertTrue(AgentTools.isAllowed("git status --short", listOf("git status")))
+    assertFalse(AgentTools.isAllowed("git statusx", listOf("git status")))
+    assertFalse(AgentTools.isAllowed("git status; rm -rf /", listOf("git status")))
+    assertFalse(AgentTools.isAllowed("git status && rm x", listOf("git status")))
+    assertFalse(AgentTools.isAllowed("ls > out", listOf("ls")))
+    assertFalse(AgentTools.isAllowed("ls $(rm x)", listOf("ls")))
+
+    val allowed = tools(listOf("echo")).call(AgentToolCall("1", "run_command", """{"command":"echo hi"}"""))
+    assertEquals("Exit code 0.\nhi\n", allowed.text)
+    assertTrue(commands.isEmpty())
+
+    acceptCommands = false
+    assertEquals(AgentTools.REJECTED, call("run_command", """{"command":"touch made"}""").text)
+    assertFalse(Files.exists(root.resolve("made")))
+    acceptCommands = true
+    assertTrue(call("run_command", """{"command":"exit 3"}""").text.startsWith("Exit code 3."))
+    assertEquals(listOf("touch made", "exit 3"), commands)
+    val slow = call("run_command", """{"command":"sleep 5","timeout_seconds":1}""").text
+    assertTrue(slow, slow.contains("did not stop in 1 seconds"))
+  }
+
+  fun `test the ssh command line`() {
+    assertEquals(
+      listOf("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "vm", "cd '/srv/my app' && tshark -c 1"),
+      AgentHost.sshCommand("vm", "/srv/my app", "tshark -c 1"),
+    )
+    assertEquals("uptime", AgentHost.sshCommand("vm", "", "uptime").last())
+    assertEquals("'it'\\''s'", AgentHost.shellQuote("it's"))
+  }
+
+  fun `test run_remote exists only with an SSH server`() {
+    assertFalse(tools().definitions().any { it.name == "run_remote" })
+    assertTrue(call("run_remote", """{"command":"uptime"}""").isError)
+    val remote = mutableListOf<String>()
+    val sshHost = object : AgentHost by host {
+      override fun runRemote(host: String, folder: String, command: String, timeoutSeconds: Long): CommandResult {
+        remote.add("$host|$folder|$command")
+        return CommandResult(0, "up 3 days")
+      }
+
+      override fun approveRemoteCommand(host: String, command: String): Boolean {
+        commands.add("$host: $command")
+        return true
+      }
+    }
+    val tools = AgentTools(root, sshHost, { emptyList() }, null, { "vm" }, { "/srv" })
+    val definition = tools.definitions().single { it.name == "run_remote" }
+    assertTrue(definition.description, definition.description.contains("vm") && definition.description.contains("/srv"))
+    assertEquals("Exit code 0.\nup 3 days", tools.call(AgentToolCall("1", "run_remote", """{"command":"uptime"}""")).text)
+    assertEquals(listOf("vm|/srv|uptime"), remote)
+    assertEquals(listOf("vm: uptime"), commands)
+  }
+
+  fun `test a long output keeps the start and the end`() {
+    val output = "START\n" + "x".repeat(50_000) + "\nEND"
+    val short = AgentTools.shorten(output)
+    assertTrue(short.length < 13_000)
+    assertTrue(short.startsWith("START"))
+    assertTrue(short.endsWith("END"))
+    assertTrue(short.contains("characters are not shown"))
+    assertEquals("short", AgentTools.shorten("short"))
+  }
+
+  fun `test the reasoning effort is sent only when it is set`() {
+    val endpoint = AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://x/v1", "m", null, 100)
+    assertFalse(AgentChat(endpoint).body("s", emptyList(), emptyList()).has("reasoning_effort"))
+    assertEquals("high", AgentChat(endpoint, reasoningEffort = "high").body("s", emptyList(), emptyList()).get("reasoning_effort").asString)
+  }
+
+  fun `test the OpenAI request has the tools and the tool results`() {
+    val chat = AgentChat(AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://x/v1", "qwen", null, 1000))
+    val messages = listOf(
+      AgentMessage(AgentRole.USER, "fix it"),
+      AgentMessage(AgentRole.ASSISTANT, "", listOf(AgentToolCall("c1", "read_file", """{"path":"a"}"""))),
+      AgentMessage(AgentRole.TOOL, "1\tx", callId = "c1", toolName = "read_file"),
+    )
+    val body = chat.body("sys", messages, tools().definitions())
+    val sent = body.getAsJsonArray("messages")
+    assertEquals(listOf("system", "user", "assistant", "tool"), sent.map { it.asJsonObject.get("role").asString })
+    val call = sent[2].asJsonObject.getAsJsonArray("tool_calls")[0].asJsonObject
+    assertEquals("read_file", call.getAsJsonObject("function").get("name").asString)
+    assertEquals("c1", sent[3].asJsonObject.get("tool_call_id").asString)
+    val tool = body.getAsJsonArray("tools")[0].asJsonObject
+    assertEquals("function", tool.get("type").asString)
+    assertEquals("list_files", tool.getAsJsonObject("function").get("name").asString)
+  }
+
+  fun `test the Anthropic request joins the tool results`() {
+    val chat = AgentChat(AiEndpoint(AiProvider.ANTHROPIC, "http://x", "claude", null, 1000))
+    val messages = listOf(
+      AgentMessage(AgentRole.USER, "fix it"),
+      AgentMessage(AgentRole.ASSISTANT, "Looking.", listOf(AgentToolCall("a", "read_file", """{"path":"a"}"""), AgentToolCall("b", "search", """{"text":"x"}"""))),
+      AgentMessage(AgentRole.TOOL, "A", callId = "a"),
+      AgentMessage(AgentRole.TOOL, "B", callId = "b"),
+    )
+    val sent = chat.body("sys", messages, emptyList()).getAsJsonArray("messages")
+    assertEquals(3, sent.size())
+    val use = sent[1].asJsonObject.getAsJsonArray("content")
+    assertEquals(listOf("text", "tool_use", "tool_use"), use.map { it.asJsonObject.get("type").asString })
+    assertEquals("a", use[1].asJsonObject.getAsJsonObject("input").get("path").asString)
+    val results = sent[2].asJsonObject.getAsJsonArray("content")
+    assertEquals(listOf("a", "b"), results.map { it.asJsonObject.get("tool_use_id").asString })
+  }
+
+  fun `test a call written as text is read`() {
+    val reply = AgentChat.textCalls(AgentReply("I read it.\n<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"a.kt\"}}\n</tool_call>", emptyList(), "stop"))
+    assertEquals("I read it.", reply.text)
+    assertEquals("read_file", reply.calls.single().name)
+    assertEquals("a.kt", JsonParser.parseString(reply.calls.single().arguments).asJsonObject.get("path").asString)
+  }
+
+  fun `test the loop runs the streamed tool calls until the answer`() {
+    val requests = CopyOnWriteArrayList<JsonObject>()
+    // The first answer streams a call in parts, like llama-server. The second answer is the summary.
+    val answers = listOf(
+      listOf(
+        """{"choices":[{"index":0,"delta":{"role":"assistant","content":null,"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":""}}]}}]}""",
+        """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\": \"src/"}}]}}]}""",
+        """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"Main.kt\"}"}}]}}]}""",
+        """{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}""",
+      ),
+      listOf(
+        """{"choices":[{"index":0,"delta":{"content":"The file "}}]}""",
+        """{"choices":[{"index":0,"delta":{"content":"prints hello."}}]}""",
+        """{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""",
+      ),
+    )
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      requests.add(JsonParser.parseString(exchange.requestBody.readAllBytes().decodeToString()).asJsonObject)
+      val events = answers[(requests.size - 1).coerceAtMost(answers.size - 1)]
+      val body = events.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n"
+      exchange.responseHeaders.add("Content-Type", "text/event-stream")
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    try {
+      val endpoint = AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://127.0.0.1:${server.address.port}/v1", "qwen", null, 500)
+      val session = AgentSession()
+      val answer = StringBuilder()
+      val results = mutableListOf<AgentToolResult>()
+      session.run(AgentSetup(AgentChat(endpoint), tools(), "sys", 5, 8_000, 500), "What does Main.kt print?", object : AgentListener {
+        override fun onText(text: String) {
+          answer.append(text)
+        }
+        override fun onToolResult(call: AgentToolCall, result: AgentToolResult) {
+          results.add(result)
+        }
+      })
+      assertEquals("The file prints hello.", answer.toString())
+      assertTrue(results.single().text, results.single().text.contains("println(\"hello\")"))
+      assertEquals(2, requests.size)
+      val second = requests[1].getAsJsonArray("messages")
+      assertEquals("tool", second.last().asJsonObject.get("role").asString)
+      assertEquals("call_1", second.last().asJsonObject.get("tool_call_id").asString)
+      assertEquals(listOf(AgentRole.USER, AgentRole.ASSISTANT, AgentRole.TOOL, AgentRole.ASSISTANT), session.messages.map { it.role })
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  fun `test an HTTP error of the server is an AI error`() {
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      val body = """{"error":{"message":"tools param requires --jinja flag"}}""".toByteArray()
+      exchange.sendResponseHeaders(500, body.size.toLong())
+      exchange.responseBody.use { it.write(body) }
+    }
+    server.start()
+    try {
+      val chat = AgentChat(AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://127.0.0.1:${server.address.port}/v1", "m", null, 100))
+      try {
+        chat.send("sys", listOf(AgentMessage(AgentRole.USER, "x")), tools().definitions())
+        fail("no error")
+      }
+      catch (error: AiException) {
+        assertTrue(error.message, error.message!!.contains("--jinja"))
+      }
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  fun `test old tool outputs go first when the context is full`() {
+    val big = ("x".repeat(80) + "\n").repeat(100)
+    var trimmed = false
+    val session = AgentSession()
+    Files.writeString(root.resolve("src/Main.kt"), big)
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    var count = 0
+    server.createContext("/v1/chat/completions") { exchange ->
+      val request = JsonParser.parseString(exchange.requestBody.readAllBytes().decodeToString()).asJsonObject
+      assertTrue(request.getAsJsonArray("messages").size() > 1)
+      val event = if (count++ % 2 == 0) {
+        """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c$count","function":{"name":"read_file","arguments":"{\"path\":\"src/Main.kt\"}"}}]},"finish_reason":"tool_calls"}]}"""
+      }
+      else """{"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}"""
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write("data: $event\n\n".toByteArray()) }
+    }
+    server.start()
+    try {
+      val endpoint = AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://127.0.0.1:${server.address.port}/v1", "m", null, 500)
+      val setup = AgentSetup(AgentChat(endpoint), tools(), "sys", 5, 5_000, 500)
+      val listener = object : AgentListener {
+        override fun onContextTrimmed(tokens: Int) {
+          trimmed = true
+        }
+      }
+      session.run(setup, "first", listener)
+      session.run(setup, "second", listener)
+      assertTrue(trimmed)
+      // The first read result was replaced, the newest one stays complete.
+      val tools = session.messages.filter { it.role == AgentRole.TOOL }
+      assertEquals(AgentSession.REMOVED, tools.first().text)
+      assertTrue(tools.last().text.length > 1_000)
+      assertTrue(session.usedTokens <= 5_000)
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  fun `test the shell runs in the project folder`() {
+    val result: CommandResult = AgentHost.runShell("pwd", root, 10)
+    assertEquals(0, result.exitCode)
+    assertEquals(root.toRealPath().toString(), result.output.trim())
+  }
+}

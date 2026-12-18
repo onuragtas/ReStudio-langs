@@ -25,6 +25,8 @@
   <extensions defaultExtensionNs="com.intellij">
     <toolWindow id="Databases" anchor="left" icon="AllIcons.Nodes.DataTables"
                 factoryClass="dev.restudio.data.ui.DataToolWindowFactory"/>
+    <toolWindow id="AI Agent" anchor="right" icon="AllIcons.Actions.Lightning" doNotActivateOnStart="true"
+                factoryClass="dev.restudio.data.ai.agent.AgentToolWindowFactory"/>
     <toolWindow id="Query Log" anchor="bottom" icon="AllIcons.Vcs.History" doNotActivateOnStart="true"
                 factoryClass="dev.restudio.data.log.QueryLogToolWindowFactory"/>
     <fileIconProvider implementation="dev.restudio.data.ui.DataFileIcons"/>

@@ -1,0 +1,88 @@
+package dev.restudio.data.ui
+
+import com.intellij.driver.client.Remote
+import com.intellij.driver.model.OnDispatcher
+import com.intellij.driver.sdk.openToolWindow
+import com.intellij.driver.sdk.ui.components.elements.textComponent
+import com.intellij.driver.sdk.ui.ui
+import com.intellij.driver.sdk.waitFor
+import com.intellij.driver.sdk.waitForProjectOpen
+import com.sun.net.httpserver.HttpServer
+import org.junit.jupiter.api.Test
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+@Remote("javax.swing.AbstractButton")
+interface RemoteButton {
+  fun doClick()
+}
+
+/**
+ * The AI Agent tool window with a scripted OpenAI-compatible server: the task, the streamed tool call, the diff
+ * approval and the answer. The server answers like `llama-server --jinja`.
+ */
+class AgentUiTest {
+  @Test
+  fun agentEditsWithApproval() {
+    val requests = CopyOnWriteArrayList<String>()
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      val request = exchange.requestBody.readAllBytes().decodeToString()
+      requests.add(request)
+      val events = if ("\"role\":\"tool\"" !in request) listOf(
+        """{"choices":[{"index":0,"delta":{"content":"I change the file."}}]}""",
+        """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"edit_file","arguments":""}}]}}]}""",
+        """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\"README.txt\",\"old_text\":\"data UI test project.\",\"new_text\":\"agent test project.\"}"}}]}}]}""",
+        """{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}""",
+      )
+      else listOf(
+        """{"choices":[{"index":0,"delta":{"content":"Done: README.txt has the new text."}}]}""",
+        """{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""",
+      )
+      exchange.responseHeaders.add("Content-Type", "text/event-stream")
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { out -> out.write((events.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n").toByteArray()) }
+    }
+    server.start()
+    try {
+      val properties = mapOf(
+        "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+        "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
+        "restudio.data.ai.model" to "test-model",
+      )
+      UiTestIde.run("agentEditsWithApproval", UiTestIde.newProject("agent"), properties = properties) {
+        waitForProjectOpen(3.minutes)
+        resizeIde(1440, 860)
+        waitFor("The AI Agent tool window opens", 2.minutes, interval = 2.seconds) {
+          runCatching { openToolWindow("AI Agent") }
+          ui.xx("//div[@accessiblename='Agent task']").list().isNotEmpty()
+        }
+        ui.textComponent("//div[@accessiblename='Agent task']").text = "Change the README text."
+        // A notification can cover the button, so the test presses it through Swing.
+        val send = ui.x("//div[@class='JButton' and @visible_text='Send']")
+        withContext(OnDispatcher.EDT) { cast(send.component, RemoteButton::class).doClick() }
+
+        val dialog = "//div[@title='Change README.txt']"
+        waitFor("The diff of the change opens", 60.seconds) { ui.xx(dialog).list().isNotEmpty() }
+        Thread.sleep(1500)
+        ScreenReference.paint(ui.x("$dialog//div[@class='DialogRootPane']"), UiTestIde.screenshotDir.resolve("agent-diff.png"))
+        val apply = ui.x("$dialog//div[@class='JButton' and @visible_text='Apply']")
+        withContext(OnDispatcher.EDT) { cast(apply.component, RemoteButton::class).doClick() }
+
+        val transcript = ui.textComponent("//div[@accessiblename='Agent conversation']")
+        waitFor("The agent answers", 60.seconds, getter = { transcript.text }) { "Done: README.txt has the new text." in it }
+        check("Changed README.txt." in transcript.text) { transcript.text }
+        check(requests.size == 2) { "requests: ${requests.size}" }
+        check("\"tool_call_id\":\"call_1\"" in requests[1] && "Changed README.txt." in requests[1]) { requests[1] }
+        Thread.sleep(1000)
+        ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-window.png"))
+      }
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+}

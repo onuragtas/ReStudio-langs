@@ -14,6 +14,7 @@ import com.intellij.ui.dsl.builder.bindSelected
 import com.intellij.ui.dsl.builder.bindText
 import com.intellij.ui.dsl.builder.columns
 import com.intellij.ui.dsl.builder.panel
+import com.intellij.ui.dsl.builder.rows
 import com.intellij.ui.dsl.builder.selected
 import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
 import com.intellij.ui.layout.selectedValueMatches
@@ -64,6 +65,34 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
       row(DataBundle.message("ai.settings.max.tokens")) {
         intTextField(256..128_000).bindIntText(AiSettings::maxTokens).columns(8)
       }.visibleIf(service)
+      group(DataBundle.message("ai.settings.agent")) {
+        row { comment(DataBundle.message("ai.settings.agent.comment"), COMMENT_WIDTH) }
+        row(DataBundle.message("ai.settings.agent.context")) {
+          intTextField(2_048..2_000_000).bindIntText(AiSettings::agentContextTokens).columns(8)
+            .comment(DataBundle.message("ai.settings.agent.context.comment"), COMMENT_WIDTH)
+        }
+        row(DataBundle.message("ai.settings.agent.reasoning")) {
+          textField().bindText(AiSettings::agentReasoningEffort).columns(8)
+            .comment(DataBundle.message("ai.settings.agent.reasoning.comment"), COMMENT_WIDTH)
+        }.visibleIf(provider.component.selectedValueMatches { it == AiProvider.OPENAI_COMPATIBLE })
+        row(DataBundle.message("ai.settings.agent.steps")) {
+          intTextField(1..500).bindIntText(AiSettings::agentMaxSteps).columns(5)
+        }
+        row(DataBundle.message("ai.settings.agent.commands")) {
+          textArea().rows(4).bindText(AiSettings::agentAllowedCommands).align(AlignX.FILL)
+            .comment(DataBundle.message("ai.settings.agent.commands.comment"), COMMENT_WIDTH)
+        }
+        row(DataBundle.message("ai.settings.agent.ssh")) {
+          textField().bindText(AiSettings::agentSshHost).columns(24).comment(DataBundle.message("ai.settings.agent.ssh.comment"), COMMENT_WIDTH)
+        }
+        row(DataBundle.message("ai.settings.agent.ssh.folder")) {
+          textField().bindText(AiSettings::agentSshFolder).columns(24)
+        }
+        row {
+          checkBox(DataBundle.message("ai.settings.agent.data")).bindSelected(AiSettings::agentDataTools)
+            .comment(DataBundle.message("ai.settings.agent.data.comment"), COMMENT_WIDTH)
+        }
+      }.visibleIf(provider.component.selectedValueMatches { it in dev.restudio.data.ai.agent.AgentChat.SUPPORTED })
       group(DataBundle.message("ai.settings.mcp")) {
         lateinit var enabled: com.intellij.ui.dsl.builder.Cell<javax.swing.JCheckBox>
         row {

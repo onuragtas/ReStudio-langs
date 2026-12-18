@@ -1,0 +1,125 @@
+package dev.restudio.data.ai.agent
+
+/** Gets the events of [AgentSession.run]. The session calls it on its background thread. */
+interface AgentListener {
+  /** A part of the text of the model while it arrives. */
+  fun onText(text: String) = Unit
+
+  /** The model ended one answer. */
+  fun onAnswer(reply: AgentReply) = Unit
+
+  fun onToolCall(call: AgentToolCall) = Unit
+
+  fun onToolResult(call: AgentToolCall, result: AgentToolResult) = Unit
+
+  /** The session removed old tool outputs or old messages to stay in the context size. */
+  fun onContextTrimmed(tokens: Int) = Unit
+
+  /** The task used all steps. */
+  fun onStepLimit(steps: Int) = Unit
+}
+
+/**
+ * One conversation of the coding agent. [run] sends the task of the user, runs the tool calls of the model, and
+ * sends the results back until the model answers without a tool call or the steps end.
+ *
+ * Local models have a small context. Before each request, the session estimates the tokens with 4 characters for
+ * one token. When the conversation is larger than the context size less the answer tokens, it first replaces the
+ * old tool outputs with a short note, then it removes the oldest turns.
+ */
+/** The model, the tools and the limits of one run. The IDE makes a new setup for each task, so a settings change applies. */
+data class AgentSetup(
+  val chat: AgentChat,
+  val tools: AgentTools,
+  val system: String,
+  val maxSteps: Int,
+  val contextTokens: Int,
+  val answerTokens: Int,
+)
+
+class AgentSession {
+  private val history = mutableListOf<AgentMessage>()
+
+  val messages: List<AgentMessage> get() = synchronized(history) { history.toList() }
+
+  /** The estimated tokens of the last request. */
+  @Volatile
+  var usedTokens: Int = 0
+    private set
+
+  fun clear() = synchronized(history) { history.clear() }
+
+  /** Runs the task. The call blocks until the model ends, so do not call it on the EDT. */
+  fun run(setup: AgentSetup, task: String, listener: AgentListener, cancelled: () -> Boolean = { false }) {
+    val (chat, tools, system, maxSteps) = setup
+    add(AgentMessage(AgentRole.USER, task))
+    val definitions = tools.definitions()
+    val fixed = estimate(system) + estimate(definitions.joinToString { it.name + it.description + it.schema })
+    for (step in 1..maxSteps) {
+      trim(fixed, setup.contextTokens - setup.answerTokens, listener)
+      val reply = chat.send(system, messages, definitions, cancelled, listener::onText)
+      add(AgentMessage(AgentRole.ASSISTANT, reply.text, reply.calls))
+      listener.onAnswer(reply)
+      if (reply.calls.isEmpty()) return
+      for (call in reply.calls) {
+        if (cancelled()) throw java.util.concurrent.CancellationException()
+        listener.onToolCall(call)
+        val result = tools.call(call)
+        add(AgentMessage(AgentRole.TOOL, result.text, callId = call.id, toolName = call.name))
+        listener.onToolResult(call, result)
+      }
+    }
+    listener.onStepLimit(maxSteps)
+  }
+
+  private fun add(message: AgentMessage) = synchronized(history) { history.add(message) }
+
+  /** Makes the conversation fit into the context. [fixed] is the size of the system prompt and the tools. */
+  private fun trim(fixed: Int, room: Int, listener: AgentListener) = synchronized(history) {
+    val budget = (room - fixed).coerceAtLeast(MIN_BUDGET)
+    var size = history.sumOf(::estimate)
+    var trimmed = false
+    // The last answer and its tool results stay complete: the model needs them for the next step.
+    val keep = history.indexOfLast { it.role == AgentRole.ASSISTANT }.coerceAtLeast(0)
+    var index = 0
+    while (size > budget && index < keep) {
+      val message = history[index]
+      if (message.role == AgentRole.TOOL && message.text.length > REMOVED.length * 2) {
+        history[index] = message.copy(text = REMOVED)
+        size = history.sumOf(::estimate)
+        trimmed = true
+      }
+      index++
+    }
+    // Then the oldest turns go. A turn starts with a user message, so a tool result never loses its call.
+    while (size > budget) {
+      val next = history.withIndex().indexOfFirst { (i, message) -> i > 0 && message.role == AgentRole.USER }
+      if (next <= 0 || next >= history.size - 1) break
+      repeat(next) { history.removeAt(0) }
+      size = history.sumOf(::estimate)
+      trimmed = true
+    }
+    usedTokens = size + fixed
+    if (trimmed) listener.onContextTrimmed(usedTokens)
+  }
+
+  companion object {
+    const val REMOVED = "[The output was removed to save context. Run the tool again when you need it.]"
+    private const val MIN_BUDGET = 1_000
+
+    fun estimate(text: String): Int = text.length / 4 + 1
+
+    fun estimate(message: AgentMessage): Int = estimate(message.text) + message.calls.sumOf { estimate(it.name + it.arguments) } + 4
+
+    /** The system prompt. It is short, because local models follow a long prompt badly. */
+    fun systemPrompt(root: String, os: String, extra: String = ""): String = buildString {
+      append("You are a coding agent in the ReStudio IDE. You work in the project at ").append(root).append(" on ").append(os).append(".\n")
+      append("Use the tools to look at the project and to change it. Do not guess the content of a file: read it.\n")
+      append("To change a file, use edit_file with an exact, unique old_text. Keep each change small.\n")
+      append("Use run_command for builds, tests and git. The user must accept changes and commands.\n")
+      append("When the task is done, stop calling tools and give a short summary of what you did.\n")
+      append("Answer in the language of the user.")
+      if (extra.isNotBlank()) append("\n\n").append(extra.trim())
+    }
+  }
+}

@@ -33,6 +33,24 @@ class AiException(message: String) : IOException(message)
  */
 class AiClient(private val endpoint: AiEndpoint, private val http: HttpClient = defaultHttp) {
   /**
+   * Sends [body] and gives the lines of the event stream. It throws [AiException] when the service cannot be reached or
+   * answers with an HTTP error. Close the stream after the read.
+   */
+  fun stream(body: JsonObject): java.util.stream.Stream<String> {
+    val response = try {
+      http.send(httpRequest(body), HttpResponse.BodyHandlers.ofLines())
+    }
+    catch (e: IOException) {
+      throw AiException("Cannot reach the AI service at ${endpoint.baseUrl}: ${e.message ?: e.javaClass.simpleName}")
+    }
+    if (response.statusCode() !in 200..299) {
+      val text = response.body().use { lines -> lines.iterator().asSequence().joinToString("\n") }
+      throw AiException(errorMessage(response.statusCode(), text))
+    }
+    return response.body()
+  }
+
+  /**
    * Sends [request] and gives the full answer. [onText] gets each part of the answer while it arrives. The call blocks,
    * so do not call it on the EDT. [cancelled] stops the read when it gives true.
    */
@@ -71,7 +89,10 @@ class AiClient(private val endpoint: AiEndpoint, private val http: HttpClient = 
   }
 
   /** The HTTP request of [request], with its JSON body. */
-  fun httpRequest(request: AiRequest): HttpRequest {
+  fun httpRequest(request: AiRequest): HttpRequest = httpRequest(body(request))
+
+  /** The streaming HTTP request with the JSON [body], with the headers of the provider. */
+  fun httpRequest(body: JsonObject): HttpRequest {
     val builder = HttpRequest.newBuilder(URI.create(url()))
       .timeout(REQUEST_TIMEOUT)
       .header("Content-Type", "application/json")
@@ -83,7 +104,7 @@ class AiClient(private val endpoint: AiEndpoint, private val http: HttpClient = 
       if (usesFallbacks()) builder.header("anthropic-beta", FALLBACK_BETA)
     }
     else if (key != null) builder.header("Authorization", "Bearer $key")
-    return builder.POST(HttpRequest.BodyPublishers.ofString(body(request).toString())).build()
+    return builder.POST(HttpRequest.BodyPublishers.ofString(body.toString())).build()
   }
 
   fun url(): String = endpoint.baseUrl.trimEnd('/') + if (endpoint.provider == AiProvider.ANTHROPIC) "/v1/messages" else "/chat/completions"

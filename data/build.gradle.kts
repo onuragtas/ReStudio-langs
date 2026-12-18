@@ -105,6 +105,9 @@ intellijPlatformTesting.runIde.register("runFork") {
 tasks.test {
   // -Prestudio.data.docker=true also runs the tests against PostgreSQL and MySQL in Docker (DockerDatabasesTest).
   systemProperty("restudio.data.docker", providers.gradleProperty("restudio.data.docker").getOrElse("false"))
+  // -Prestudio.agent.llm=http://127.0.0.1:8080/v1 also runs the agent against a real OpenAI-compatible server (AgentLiveTest).
+  systemProperty("restudio.agent.llm", providers.gradleProperty("restudio.agent.llm").getOrElse(""))
+  systemProperty("restudio.agent.model", providers.gradleProperty("restudio.agent.model").getOrElse(""))
   dependsOn(mongoLegacyLibs)
   systemProperty("restudio.data.mongoLegacyDir", layout.buildDirectory.dir("mongo-legacy").get().asFile.absolutePath)
 }

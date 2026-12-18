@@ -66,11 +66,26 @@ object UiTestIde {
    * Starts the IDE with [projectDir], runs [block] and closes the IDE.
    * When [block] fails, the test saves a screenshot under `build/ui-test/screenshots`.
    */
-  fun run(testName: String, projectDir: Path, connections: List<SeedConnection> = emptyList(), block: Driver.() -> Unit) {
+  fun run(
+    testName: String,
+    projectDir: Path,
+    connections: List<SeedConnection> = emptyList(),
+    /** The application settings of `PropertiesComponent`, such as the AI settings. */
+    properties: Map<String, String> = emptyMap(),
+    block: Driver.() -> Unit,
+  ) {
     val ide = IdeInfo.IdeaCommunity.copy(getInstaller = { ExistingIdeInstaller(idePath) })
     val context = Starter.newContext(testName, TestCase(ide, LocalProjectInfo(projectDir)))
     pluginPaths.forEach { PluginConfigurator(context).installPluginFromPath(it) }
     SeedConnection.writeConfig(context.paths.configDir, connections)
+    if (properties.isNotEmpty()) {
+      // The IDE keeps the application PropertiesComponent as JSON in the component PropertyService.
+      val json = com.google.gson.JsonObject().apply {
+        add("keyToString", com.google.gson.JsonObject().apply { properties.forEach { (key, value) -> addProperty(key, value) } })
+      }
+      context.paths.configDir.resolve("options").createDirectories().resolve("other.xml")
+        .writeText("<application>\n  <component name=\"PropertyService\"><![CDATA[$json]]></component>\n</application>\n")
+    }
     context.applyVMOptionsPatch {
       addSystemProperty("driver.robot.use.input.events", "true")
       addSystemProperty("ide.show.tips.on.startup.default.value", "false")

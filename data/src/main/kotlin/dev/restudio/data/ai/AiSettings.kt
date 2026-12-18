@@ -77,6 +77,43 @@ object AiSettings {
     get() = properties.getInt(PREFIX + "mcp.port", 0)
     set(value) = properties.setValue(PREFIX + "mcp.port", value, 0)
 
+  /** The context size of the model in tokens. The agent removes old messages to stay in it. */
+  var agentContextTokens: Int
+    get() = properties.getInt(PREFIX + "agent.contextTokens", DEFAULT_AGENT_CONTEXT)
+    set(value) = properties.setValue(PREFIX + "agent.contextTokens", value, DEFAULT_AGENT_CONTEXT)
+
+  /** The most model calls of one task of the agent. */
+  var agentMaxSteps: Int
+    get() = properties.getInt(PREFIX + "agent.maxSteps", DEFAULT_AGENT_STEPS)
+    set(value) = properties.setValue(PREFIX + "agent.maxSteps", value, DEFAULT_AGENT_STEPS)
+
+  /** The commands that the agent runs without the approval of the user, one on each line. */
+  var agentAllowedCommands: String
+    get() = properties.getValue(PREFIX + "agent.allowedCommands") ?: DEFAULT_AGENT_COMMANDS
+    set(value) = properties.setValue(PREFIX + "agent.allowedCommands", value.trim(), DEFAULT_AGENT_COMMANDS)
+
+  /** True when the agent gets the database, log and cluster tools of the MCP server. */
+  var agentDataTools: Boolean
+    get() = properties.getBoolean(PREFIX + "agent.dataTools", false)
+    set(value) = properties.setValue(PREFIX + "agent.dataTools", value, false)
+
+  /** The SSH server of the tool run_remote, as `ssh` takes it. Empty means no run_remote tool. */
+  var agentSshHost: String
+    get() = properties.getValue(PREFIX + "agent.sshHost").orEmpty()
+    set(value) = properties.setValue(PREFIX + "agent.sshHost", value.trim(), "")
+
+  /** The folder of the commands on [agentSshHost]. Empty means the home folder. */
+  var agentSshFolder: String
+    get() = properties.getValue(PREFIX + "agent.sshFolder").orEmpty()
+    set(value) = properties.setValue(PREFIX + "agent.sshFolder", value.trim(), "")
+
+  /** The `reasoning_effort` of the agent requests to an OpenAI-compatible server. Empty sends none. */
+  var agentReasoningEffort: String
+    get() = properties.getValue(PREFIX + "agent.reasoningEffort").orEmpty()
+    set(value) = properties.setValue(PREFIX + "agent.reasoningEffort", value.trim(), "")
+
+  val agentAllowedCommandList: List<String> get() = agentAllowedCommands.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
   val enabled: Boolean get() = provider != AiProvider.OFF
 
   val effectiveBaseUrl: String get() = baseUrl.ifEmpty { provider.defaultBaseUrl }.trimEnd('/')
@@ -84,6 +121,9 @@ object AiSettings {
   val effectiveModel: String get() = model.ifEmpty { provider.defaultModel }
 
   const val DEFAULT_MAX_TOKENS = 16_000
+  const val DEFAULT_AGENT_CONTEXT = 32_768
+  const val DEFAULT_AGENT_STEPS = 40
+  const val DEFAULT_AGENT_COMMANDS = "git status\ngit diff\ngit log\nls\npwd"
 }
 
 /** The secrets of the AI features, in the IDE password safe. The calls block, so do not call them on the EDT. */
