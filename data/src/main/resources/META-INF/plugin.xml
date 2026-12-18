@@ -11,11 +11,13 @@
   <depends>com.intellij.modules.platform</depends>
   <depends>org.jetbrains.plugins.textmate</depends>
   <depends optional="true" config-file="data-gitlab.xml">org.jetbrains.plugins.gitlab</depends>
+  <depends optional="true" config-file="data-github.xml">org.jetbrains.plugins.github</depends>
 
   <resource-bundle>messages.DataBundle</resource-bundle>
 
   <extensionPoints>
     <extensionPoint qualifiedName="dev.restudio.data.mcpToolProvider" interface="dev.restudio.data.ai.mcp.McpToolProvider" dynamic="true"/>
+    <extensionPoint qualifiedName="dev.restudio.data.agentGithubToken" interface="dev.restudio.data.ai.agent.AgentGithubToken" dynamic="true"/>
   </extensionPoints>
 
   <extensions defaultExtensionNs="dev.restudio.data">

@@ -25,7 +25,7 @@ class AgentWeb(
   private val http: HttpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(Duration.ofSeconds(15)).build(),
   private val githubApi: String = "https://api.github.com",
   /** The GitHub token. Null means none. */
-  private val githubToken: () -> String? = ::defaultGithubToken,
+  private val githubToken: () -> String? = AgentGithubToken::find,
 ) {
   val enabled: Boolean get() = provider() != AgentSearchProvider.OFF
 
@@ -62,7 +62,7 @@ class AgentWeb(
    */
   fun searchGithubCode(query: String, language: String?, repository: String?): String {
     val token = githubToken()?.takeIf { it.isNotBlank() }
-      ?: throw AgentToolError("GitHub code search needs a GitHub login. The user can run `gh auth login`, or set GITHUB_TOKEN.")
+      ?: throw AgentToolError("GitHub code search needs a GitHub login. The user can add a GitHub account in Settings | Version Control | GitHub.")
     val full = listOfNotNull(query.trim(), language?.takeIf { it.isNotBlank() }?.let { "language:$it" }, repository?.takeIf { it.isNotBlank() }?.let { "repo:$it" }).joinToString(" ")
     val page = get("$githubApi/search/code?per_page=$MAX_CODE_RESULTS&q=" + URLEncoder.encode(full, Charsets.UTF_8), mapOf(
       "Accept" to "application/vnd.github.text-match+json",

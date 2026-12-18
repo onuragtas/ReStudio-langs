@@ -1,0 +1,5 @@
+<idea-plugin>
+  <extensions defaultExtensionNs="dev.restudio.data">
+    <agentGithubToken implementation="dev.restudio.data.ai.agent.AgentGithubAccountToken"/>
+  </extensions>
+</idea-plugin>

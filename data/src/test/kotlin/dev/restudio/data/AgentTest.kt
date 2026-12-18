@@ -334,7 +334,7 @@ class AgentTest : TestCase() {
 
       val noToken = dev.restudio.data.ai.agent.AgentWeb({ dev.restudio.data.ai.agent.AgentSearchProvider.DUCKDUCKGO }, githubApi = api, githubToken = { null })
       val error = AgentTools(root, host, web = noToken).call(AgentToolCall("2", "code_search", """{"query":"x"}"""))
-      assertTrue(error.text, error.isError && error.text.contains("gh auth login"))
+      assertTrue(error.text, error.isError && error.text.contains("Settings | Version Control | GitHub"))
     }
     finally {
       server.stop(0)

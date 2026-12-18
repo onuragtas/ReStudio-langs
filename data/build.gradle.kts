@@ -28,6 +28,8 @@ dependencies {
     bundledPlugin("org.jetbrains.plugins.textmate")
     // The MCP tools of GitLab use the GitLab accounts of the IDE. The dependency is optional.
     bundledPlugin("org.jetbrains.plugins.gitlab")
+    // The agent tool code_search uses the GitHub account of the IDE. The dependency is optional.
+    bundledPlugin("org.jetbrains.plugins.github")
     bundledModule("intellij.platform.collaborationTools")
     testFramework(TestFrameworkType.Platform)
   }
