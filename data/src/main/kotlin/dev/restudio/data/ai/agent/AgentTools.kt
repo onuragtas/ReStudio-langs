@@ -45,12 +45,15 @@ interface AgentHost {
   /** True when the user stopped the task. A running command then stops. */
   fun isCancelled(): Boolean = false
 
+  /** Gets the new output of a running command while it runs. */
+  fun onCommandOutput(text: String) = Unit
+
   /** Runs [command] in [directory]. The IDE saves the open files first and reloads the changed files after it. */
-  fun run(command: String, directory: Path, timeoutSeconds: Long): CommandResult = runShell(command, directory, timeoutSeconds, ::isCancelled)
+  fun run(command: String, directory: Path, timeoutSeconds: Long): CommandResult = runShell(command, directory, timeoutSeconds, ::isCancelled, ::onCommandOutput)
 
   /** Runs [command] on the SSH [host] in [folder]. */
   fun runRemote(host: String, folder: String, command: String, timeoutSeconds: Long): CommandResult =
-    runSsh(host, folder, command, Path.of(System.getProperty("user.home")), timeoutSeconds, ::isCancelled)
+    runSsh(host, folder, command, Path.of(System.getProperty("user.home")), timeoutSeconds, ::isCancelled, ::onCommandOutput)
 
   /** Asks the user to accept the command on the SSH [host]. */
   fun approveRemoteCommand(host: String, command: String): Boolean = approveCommand(command)
@@ -62,9 +65,9 @@ interface AgentHost {
     private val windows = System.getProperty("os.name").startsWith("Windows")
 
     /** Runs [command] with the shell of the system and gives the joined output. */
-    fun runShell(command: String, directory: Path, timeoutSeconds: Long, cancelled: () -> Boolean = { false }): CommandResult {
+    fun runShell(command: String, directory: Path, timeoutSeconds: Long, cancelled: () -> Boolean = { false }, output: (String) -> Unit = {}): CommandResult {
       val shell = if (windows) listOf("cmd.exe", "/c", command) else listOf(System.getenv("SHELL")?.takeIf { File(it).canExecute() } ?: "/bin/sh", "-c", command)
-      return runProcess(shell, directory, timeoutSeconds, cancelled)
+      return runProcess(shell, directory, timeoutSeconds, cancelled, output)
     }
 
     /**
@@ -77,13 +80,28 @@ interface AgentHost {
     }
 
     /** Runs [command] on the SSH [host]. */
-    fun runSsh(host: String, folder: String, command: String, directory: Path, timeoutSeconds: Long, cancelled: () -> Boolean = { false }): CommandResult =
-      runProcess(sshCommand(host, folder, command), directory, timeoutSeconds, cancelled)
+    fun runSsh(
+      host: String, folder: String, command: String, directory: Path, timeoutSeconds: Long,
+      cancelled: () -> Boolean = { false }, output: (String) -> Unit = {},
+    ): CommandResult = runProcess(sshCommand(host, folder, command), directory, timeoutSeconds, cancelled, output)
+
+    /** Gives the bytes of [file] after [from] to [onOutput] and gives the new size. */
+    private fun sendNew(file: Path, from: Long, onOutput: (String) -> Unit): Long {
+      val size = runCatching { Files.size(file) }.getOrDefault(from)
+      if (size <= from) return from
+      val count = (size - from).coerceAtMost(64_000L).toInt()
+      val bytes = java.io.RandomAccessFile(file.toFile(), "r").use { input ->
+        input.seek(from)
+        ByteArray(count).also { input.readFully(it) }
+      }
+      runCatching { onOutput(String(bytes, Charsets.UTF_8)) }
+      return from + count
+    }
 
     fun shellQuote(text: String): String = "'" + text.replace("'", "'\\''") + "'"
 
     /** Runs the process until it ends, the timeout ends or [cancelled] gives true. Then it stops the process and its children. */
-    private fun runProcess(commandLine: List<String>, directory: Path, timeoutSeconds: Long, cancelled: () -> Boolean): CommandResult {
+    private fun runProcess(commandLine: List<String>, directory: Path, timeoutSeconds: Long, cancelled: () -> Boolean, onOutput: (String) -> Unit): CommandResult {
       val output = Files.createTempFile("restudio-agent", ".out")
       try {
         val process = ProcessBuilder(commandLine).directory(directory.toFile()).redirectErrorStream(true)
@@ -91,9 +109,11 @@ interface AgentHost {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
         var finished = false
         var stopped = false
+        var read = 0L
         while (!finished) {
           finished = process.waitFor(200, TimeUnit.MILLISECONDS)
           if (finished) break
+          read = sendNew(output, read, onOutput)
           stopped = cancelled()
           if (stopped || System.nanoTime() > deadline) break
         }
@@ -130,10 +150,14 @@ class AgentTools(
   private val attached: () -> Set<Path> = { emptySet() },
   /** The web tools. Null or off means no web_search and no web_fetch. */
   private val web: AgentWeb? = null,
+  /** True in the plan mode: the tools that change files or run commands are not given. */
+  private val readOnly: () -> Boolean = { false },
 ) {
   private val rootPath: Path = root.toAbsolutePath().normalize()
 
-  fun definitions(): List<AgentTool> = buildList {
+  fun definitions(): List<AgentTool> = allDefinitions().filter { !readOnly() || it.name !in CHANGING_TOOLS }
+
+  private fun allDefinitions(): List<AgentTool> = buildList {
     add(AgentTool(
       "list_files",
       "Lists the files of a folder of the project. With a glob pattern such as \"**/*.kt\", it lists the matching files of all subfolders.",
@@ -251,7 +275,12 @@ class AgentTools(
     }
   }
 
-  private fun run(name: String, arguments: JsonObject): String = when (name) {
+  private fun run(name: String, arguments: JsonObject): String {
+    if (readOnly() && name in CHANGING_TOOLS) throw AgentToolError("The plan mode cannot change files or run commands. Give the plan to the user.")
+    return runTool(name, arguments)
+  }
+
+  private fun runTool(name: String, arguments: JsonObject): String = when (name) {
     "list_files" -> listFiles(arguments.text("path"), arguments.text("pattern"))
     "read_file" -> readFile(arguments.required("path"), arguments.int("start_line") ?: 1, arguments.int("line_count") ?: READ_LINES)
     "search" -> search(arguments.required("text", trim = false), arguments.text("path"), arguments.bool("regex"))
@@ -474,6 +503,9 @@ class AgentTools(
   private fun JsonObject.bool(name: String): Boolean = get(name)?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asBoolean }.getOrNull() } ?: false
 
   companion object {
+    /** The tools that the plan mode does not give. */
+    val CHANGING_TOOLS = setOf("edit_file", "write_file", "run_command", "run_remote")
+
     const val REJECTED = "The user rejected this. Do not try the same again. Ask the user what to do, or try another way."
     const val READ_LINES = 300
     private const val MAX_READ_LINES = 2000

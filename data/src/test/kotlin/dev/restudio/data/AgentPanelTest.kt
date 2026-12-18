@@ -18,6 +18,59 @@ class AgentPanelTest : BasePlatformTestCase() {
     override fun getTransferData(flavor: DataFlavor): Any = if (isDataFlavorSupported(flavor)) files else throw java.awt.datatransfer.UnsupportedFlavorException(flavor)
   }
 
+  fun `test retry continues the chat after a model error`() {
+    val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
+    val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      requests.add(exchange.requestBody.readAllBytes().decodeToString())
+      if (requests.size == 1) {
+        val body = """{"error":{"message":"The model is loading"}}""".toByteArray()
+        exchange.sendResponseHeaders(503, body.size.toLong())
+        exchange.responseBody.use { it.write(body) }
+      }
+      else {
+        exchange.sendResponseHeaders(200, 0)
+        exchange.responseBody.use { it.write("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello again.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".toByteArray()) }
+      }
+    }
+    server.start()
+    val properties = com.intellij.ide.util.PropertiesComponent.getInstance()
+    val keys = mapOf(
+      "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+      "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
+      "restudio.data.ai.model" to "test",
+    )
+    keys.forEach { (key, value) -> properties.setValue(key, value) }
+    val panel = AgentPanel(project)
+    try {
+      panel.sendForTest("Say hello.")
+      waitUntil(panel) { !panel.isRunning }
+      assertTrue(panel.transcriptText, panel.transcriptText.contains("The model is loading") && panel.transcriptText.contains("Retry"))
+
+      panel.retryForTest()
+      waitUntil(panel) { !panel.isRunning }
+      assertTrue(panel.transcriptText, panel.transcriptText.contains("Hello again."))
+      assertEquals(2, requests.size)
+      // The retry sends the same conversation: one user message, no second copy.
+      assertEquals(1, Regex("Say hello.").findAll(requests[1]).count())
+    }
+    finally {
+      Disposer.dispose(panel)
+      keys.keys.forEach(properties::unsetValue)
+      server.stop(0)
+    }
+  }
+
+  private fun waitUntil(panel: AgentPanel, condition: () -> Boolean) {
+    val end = System.currentTimeMillis() + 30_000
+    while (!condition()) {
+      if (System.currentTimeMillis() > end) fail("timeout: " + panel.transcriptText)
+      com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+      Thread.sleep(50)
+    }
+    com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+  }
+
   fun `test copied files become attachments`() {
     val folder = Files.createTempDirectory("agent-paste")
     val panel = AgentPanel(project)

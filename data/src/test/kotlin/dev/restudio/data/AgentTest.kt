@@ -259,7 +259,7 @@ class AgentTest : TestCase() {
   fun `test stop ends a running command`() {
     if (System.getProperty("os.name").startsWith("Windows")) return
     val started = System.nanoTime()
-    val result = AgentHost.runShell("echo begin; sleep 30", root, 60) { System.nanoTime() - started > 500_000_000L }
+    val result = AgentHost.runShell("echo begin; sleep 30", root, 60, cancelled = { System.nanoTime() - started > 500_000_000L })
     val seconds = (System.nanoTime() - started) / 1e9
     assertTrue("took $seconds s", seconds < 5)
     assertNull(result.exitCode)
@@ -349,6 +349,32 @@ class AgentTest : TestCase() {
     """
     val results = dev.restudio.data.ai.agent.AgentWeb.parseDuckDuckGo(html)
     assertEquals(listOf(dev.restudio.data.ai.agent.AgentSearchResult("Kotlin Docs", "https://kotlinlang.org/docs/", "The Kotlin & Java docs")), results)
+  }
+
+  fun `test the plan mode gives no changing tools`() {
+    var plan = true
+    val tools = AgentTools(root, host, readOnly = { plan })
+    val names = tools.definitions().map { it.name }
+    assertTrue(names.containsAll(listOf("list_files", "read_file", "search")))
+    assertFalse(names.any { it in AgentTools.CHANGING_TOOLS })
+    Files.writeString(root.resolve("a.txt"), "one")
+    val edit = tools.call(AgentToolCall("1", "edit_file", """{"path":"a.txt","old_text":"one","new_text":"two"}"""))
+    assertTrue(edit.text, edit.isError && edit.text.contains("plan mode"))
+    assertTrue(tools.call(AgentToolCall("2", "run_command", """{"command":"ls"}""")).isError)
+    assertEquals("one", Files.readString(root.resolve("a.txt")))
+    plan = false
+    assertTrue(tools.definitions().any { it.name == "edit_file" })
+  }
+
+  fun `test a running command gives its output early`() {
+    if (System.getProperty("os.name").startsWith("Windows")) return
+    val parts = CopyOnWriteArrayList<Pair<Long, String>>()
+    val started = System.nanoTime()
+    val result = AgentHost.runShell("echo first; sleep 2; echo second", root, 30, { false }) { parts.add((System.nanoTime() - started) to it) }
+    assertEquals(0, result.exitCode)
+    val first = parts.firstOrNull { "first" in it.second }
+    assertNotNull(parts.toString(), first)
+    assertTrue("first came after ${first!!.first / 1e9} s", first.first < 1_800_000_000L)
   }
 
   fun `test a long output keeps the start and the end`() {

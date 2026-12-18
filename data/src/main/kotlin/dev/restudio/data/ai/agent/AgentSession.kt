@@ -58,10 +58,13 @@ class AgentSession {
     history.addAll(messages)
   }
 
-  /** Runs the task. The call blocks until the model ends, so do not call it on the EDT. */
-  fun run(setup: AgentSetup, task: String, listener: AgentListener, cancelled: () -> Boolean = { false }) {
+  /**
+   * Runs the task. A null [task] continues the conversation as it is, for example after an error. The call blocks
+   * until the model ends, so do not call it on the EDT.
+   */
+  fun run(setup: AgentSetup, task: String?, listener: AgentListener, cancelled: () -> Boolean = { false }) {
     val (chat, tools, system, maxSteps) = setup
-    add(AgentMessage(AgentRole.USER, task))
+    if (task != null) add(AgentMessage(AgentRole.USER, task))
     val definitions = tools.definitions()
     val fixed = estimate(system) + estimate(definitions.joinToString { it.name + it.description + it.schema })
     for (step in 1..maxSteps) {
@@ -122,6 +125,10 @@ class AgentSession {
     fun estimate(message: AgentMessage): Int = estimate(message.text) + message.calls.sumOf { estimate(it.name + it.arguments) } + 4
 
     /** The system prompt. It is short, because local models follow a long prompt badly. */
+    /** The rule of the plan mode for the system prompt. */
+    const val PLAN_RULES = "Plan mode: you cannot change files or run commands. Read the code, then give a short, numbered plan " +
+      "with the files and the changes. The user switches to another mode to apply the plan."
+
     fun systemPrompt(root: String, os: String, extra: String = ""): String = buildString {
       append("You are a coding agent in the ReStudio IDE. You work in the project at ").append(root).append(" on ").append(os).append(".\n")
       append("Use the tools to look at the project and to change it. Do not guess the content of a file: read it.\n")

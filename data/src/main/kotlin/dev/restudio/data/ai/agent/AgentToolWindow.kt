@@ -335,6 +335,21 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   @get:org.jetbrains.annotations.VisibleForTesting
   val inputComponent: javax.swing.JComponent get() = input
 
+  @get:org.jetbrains.annotations.VisibleForTesting
+  val transcriptText: String get() = transcript.text
+
+  @get:org.jetbrains.annotations.VisibleForTesting
+  val isRunning: Boolean get() = running != null
+
+  @org.jetbrains.annotations.VisibleForTesting
+  fun sendForTest(text: String) {
+    input.text = text
+    submit()
+  }
+
+  @org.jetbrains.annotations.VisibleForTesting
+  fun retryForTest() = resume()
+
   private fun clipboardFiles(): List<Path> {
     val manager = com.intellij.openapi.ide.CopyPasteManager.getInstance()
     if (!manager.areDataFlavorsAvailable(java.awt.datatransfer.DataFlavor.javaFileListFlavor)) return emptyList()
@@ -414,7 +429,17 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     running = ApplicationManager.getApplication().executeOnPooledThread { runTask(message, label) }
   }
 
-  private fun runTask(task: String, label: com.intellij.history.Label?) {
+  /** Continues the conversation after an error, without a new message. */
+  private fun resume() {
+    if (running != null || session.messages.isEmpty()) return
+    cancelled.set(false)
+    send.isEnabled = false
+    status.text = DataBundle.message("agent.status.working")
+    val label = runCatching { com.intellij.history.LocalHistory.getInstance().putSystemLabel(project, DataBundle.message("agent.label", chatTitle)) }.getOrNull()
+    running = ApplicationManager.getApplication().executeOnPooledThread { runTask(null, label) }
+  }
+
+  private fun runTask(task: String?, label: com.intellij.history.Label?) {
     val setup = setup()
     val host = setup.host
     val listener = object : AgentListener {
@@ -490,7 +515,11 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       later { append("\n" + DataBundle.message("agent.stopped") + "\n\n", Style.ERROR) }
     }
     catch (e: Exception) {
-      later { append("\n" + (e.message ?: e.javaClass.simpleName) + "\n\n", Style.ERROR) }
+      later {
+        append("\n" + (e.message ?: e.javaClass.simpleName) + " ", Style.ERROR)
+        appendAction(DataBundle.message("agent.retry")) { resume() }
+        append("\n\n", Style.ERROR)
+      }
     }
     finally {
       val changes = host.changes()
@@ -513,14 +542,19 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val data = if (AiSettings.agentDataTools) dataTools ?: McpService.newTools().also { dataTools = it } else null
     val host = AiSettings.agentSshHost
     val folder = AiSettings.agentSshFolder
-    val ideHost = IdeAgentHost(project, { mode.item }, { cancelled.get() }, webAllowed)
+    val plan = mode.item == AgentMode.PLAN
+    val ideHost = IdeAgentHost(project, { mode.item }, { cancelled.get() }, webAllowed) { output ->
+      val line = output.lines().lastOrNull { it.isNotBlank() }?.trim() ?: return@IdeAgentHost
+      later { if (running != null) status.text = DataBundle.message("agent.status.output", line.take(120)) }
+    }
     val search = AiSettings.agentSearch
     val searxng = AiSettings.agentSearxngUrl
     val web = AgentWeb({ search }, { searxng })
-    val tools = AgentTools(root, ideHost, { AiSettings.agentAllowedCommandList }, data, { host }, { folder }, { attached }, web)
+    val tools = AgentTools(root, ideHost, { AiSettings.agentAllowedCommandList }, data, { host }, { folder }, { attached }, web, { plan })
     val extra = listOf(
       if (host.isEmpty()) "" else "Use run_remote for the commands on the server $host.",
       AgentSession.projectInstructions(root),
+      if (plan) AgentSession.PLAN_RULES else "",
     ).filter { it.isNotBlank() }.joinToString("\n\n")
     val system = AgentSession.systemPrompt(root.toString(), System.getProperty("os.name"), extra)
     val setup = AgentSetup(AgentChat(endpoint, reasoningEffort = AiSettings.agentReasoningEffort), tools, system, AiSettings.agentMaxSteps.coerceAtLeast(1), context, answer)
@@ -655,7 +689,10 @@ class IdeAgentHost(
   private val mode: () -> AgentMode,
   private val cancelled: () -> Boolean = { false },
   private val webAllowed: AtomicBoolean = AtomicBoolean(),
+  private val progress: (String) -> Unit = {},
 ) : AgentHost {
+  override fun onCommandOutput(text: String) = progress(text)
+
   /** The files that the task changed. The value is true when the file existed before the task. */
   private val changed = java.util.Collections.synchronizedMap(LinkedHashMap<Path, Boolean>())
 
@@ -664,7 +701,7 @@ class IdeAgentHost(
   override fun isCancelled(): Boolean = cancelled()
 
   override fun approveEdit(path: Path, before: String?, after: String): Boolean {
-    if (mode() != AgentMode.ASK) return true
+    if (mode() == AgentMode.AUTO_EDIT || mode() == AgentMode.FULL_AUTO) return true
     var accepted = false
     ApplicationManager.getApplication().invokeAndWait({ accepted = AgentEditDialog(project, path, before, after).showAndGet() }, ModalityState.any())
     return accepted
@@ -722,7 +759,7 @@ class IdeAgentHost(
 
   override fun run(command: String, directory: Path, timeoutSeconds: Long): CommandResult {
     ApplicationManager.getApplication().invokeAndWait({ FileDocumentManager.getInstance().saveAllDocuments() }, ModalityState.defaultModalityState())
-    val result = AgentHost.runShell(command, directory, timeoutSeconds, cancelled)
+    val result = AgentHost.runShell(command, directory, timeoutSeconds, cancelled, progress)
     LocalFileSystem.getInstance().findFileByNioFile(directory)?.let { VfsUtil.markDirtyAndRefresh(true, true, true, it) }
     return result
   }
@@ -754,7 +791,7 @@ class AgentEditDialog(project: Project, path: Path, before: String?, after: Stri
 }
 
 /** How much the agent does without a question. */
-enum class AgentMode { ASK, AUTO_EDIT, FULL_AUTO }
+enum class AgentMode { PLAN, ASK, AUTO_EDIT, FULL_AUTO }
 
 /** Takes the dropped files and gives the other drops, such as text, to [delegate]. */
 private class FileDropHandler(private val delegate: javax.swing.TransferHandler?, private val onFiles: (List<Path>) -> Unit) : javax.swing.TransferHandler() {
