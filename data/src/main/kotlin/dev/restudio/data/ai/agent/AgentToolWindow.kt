@@ -114,6 +114,9 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   private var chatTitle = ""
   private var chatCreated = System.currentTimeMillis()
 
+  /** True after "Allow in This Chat" for the internet. */
+  private val webAllowed = AtomicBoolean()
+
   /** The transcript as parts, so the chat can be saved and shown again. Changed only on the EDT. */
   private val parts = mutableListOf<AgentTranscriptPart>()
 
@@ -274,6 +277,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   }
 
   private fun clearView() {
+    webAllowed.set(false)
     attached.clear()
     pending.clear()
     snippets.clear()
@@ -509,8 +513,11 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val data = if (AiSettings.agentDataTools) dataTools ?: McpService.newTools().also { dataTools = it } else null
     val host = AiSettings.agentSshHost
     val folder = AiSettings.agentSshFolder
-    val ideHost = IdeAgentHost(project, { mode.item }, { cancelled.get() })
-    val tools = AgentTools(root, ideHost, { AiSettings.agentAllowedCommandList }, data, { host }, { folder }, { attached })
+    val ideHost = IdeAgentHost(project, { mode.item }, { cancelled.get() }, webAllowed)
+    val search = AiSettings.agentSearch
+    val searxng = AiSettings.agentSearxngUrl
+    val web = AgentWeb({ search }, { searxng })
+    val tools = AgentTools(root, ideHost, { AiSettings.agentAllowedCommandList }, data, { host }, { folder }, { attached }, web)
     val extra = listOf(
       if (host.isEmpty()) "" else "Use run_remote for the commands on the server $host.",
       AgentSession.projectInstructions(root),
@@ -643,7 +650,12 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
 }
 
 /** The IDE side of the agent tools: the dialogs, the editor documents and the commands. */
-class IdeAgentHost(private val project: Project, private val mode: () -> AgentMode, private val cancelled: () -> Boolean = { false }) : AgentHost {
+class IdeAgentHost(
+  private val project: Project,
+  private val mode: () -> AgentMode,
+  private val cancelled: () -> Boolean = { false },
+  private val webAllowed: AtomicBoolean = AtomicBoolean(),
+) : AgentHost {
   /** The files that the task changed. The value is true when the file existed before the task. */
   private val changed = java.util.Collections.synchronizedMap(LinkedHashMap<Path, Boolean>())
 
@@ -663,6 +675,18 @@ class IdeAgentHost(private val project: Project, private val mode: () -> AgentMo
 
   override fun approveRemoteCommand(host: String, command: String): Boolean =
     mode() == AgentMode.FULL_AUTO || ask(DataBundle.message("agent.command.message.ssh", command, host), command)
+
+  override fun approveWeb(what: String): Boolean {
+    if (mode() == AgentMode.FULL_AUTO || webAllowed.get()) return true
+    var accepted = false
+    ApplicationManager.getApplication().invokeAndWait({
+      val buttons = arrayOf(DataBundle.message("agent.web.allow"), DataBundle.message("agent.web.allow.chat"), DataBundle.message("agent.web.deny"))
+      val choice = Messages.showDialog(project, DataBundle.message("agent.web.message", what), DataBundle.message("agent.web.title"), buttons, 0, Messages.getQuestionIcon())
+      accepted = choice == 0 || choice == 1
+      if (choice == 1) webAllowed.set(true)
+    }, ModalityState.defaultModalityState())
+    return accepted
+  }
 
   /** Asks for a command. "Always allow" adds the command to the trusted commands, so it runs without a question next time. */
   private fun ask(message: String, command: String): Boolean {

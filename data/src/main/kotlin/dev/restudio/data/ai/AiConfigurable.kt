@@ -88,6 +88,14 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
         row(DataBundle.message("ai.settings.agent.ssh.folder")) {
           textField().bindText(AiSettings::agentSshFolder).columns(24)
         }
+        row(DataBundle.message("ai.settings.agent.search")) {
+          val search = comboBox(dev.restudio.data.ai.agent.AgentSearchProvider.entries,
+            com.intellij.ui.dsl.listCellRenderer.textListCellRenderer("") { it: dev.restudio.data.ai.agent.AgentSearchProvider -> DataBundle.message("ai.settings.agent.search." + it.name.lowercase()) })
+            .bindItem({ AiSettings.agentSearch }, { AiSettings.agentSearch = it ?: dev.restudio.data.ai.agent.AgentSearchProvider.DUCKDUCKGO })
+          textField().bindText(AiSettings::agentSearxngUrl).columns(22)
+            .applyToComponent { emptyText.text = "https://searx.example.org"; toolTipText = DataBundle.message("ai.settings.agent.search.searxng.url") }
+            .visibleIf(search.component.selectedValueMatches { it == dev.restudio.data.ai.agent.AgentSearchProvider.SEARXNG })
+        }
         row {
           checkBox(DataBundle.message("ai.settings.agent.data")).bindSelected(AiSettings::agentDataTools)
             .comment(DataBundle.message("ai.settings.agent.data.comment"), COMMENT_WIDTH)

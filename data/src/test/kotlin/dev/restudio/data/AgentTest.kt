@@ -266,6 +266,91 @@ class AgentTest : TestCase() {
     assertTrue(result.output, result.output.contains("begin") && result.output.contains("[The user stopped the command.]"))
   }
 
+  fun `test the web tools search and read pages`() {
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/search") { exchange ->
+      val body = """{"results":[{"title":"Kotlin docs","url":"http://127.0.0.1:${server.address.port}/page","content":"The language"}]}"""
+      exchange.responseHeaders.add("Content-Type", "application/json")
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.createContext("/page") { exchange ->
+      val body = "<html><head><style>p{}</style><script>alert(1)</script></head><body><h1>Title &amp; more</h1>" +
+        "<p>First <b>line</b>.</p><ul><li>one</li><li>two</li></ul><a href=\"https://example.org/x\">link</a></body></html>"
+      exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    try {
+      val asked = CopyOnWriteArrayList<String>()
+      var allow = true
+      val webHost = object : AgentHost by host {
+        override fun approveWeb(what: String): Boolean = allow.also { asked.add(what) }
+      }
+      val web = dev.restudio.data.ai.agent.AgentWeb({ dev.restudio.data.ai.agent.AgentSearchProvider.SEARXNG }, { "http://127.0.0.1:${server.address.port}/" })
+      val tools = AgentTools(root, webHost, web = web)
+      assertTrue(tools.definitions().map { it.name }.containsAll(listOf("web_search", "web_fetch")))
+
+      val found = tools.call(AgentToolCall("1", "web_search", """{"query":"kotlin docs"}"""))
+      assertFalse(found.text, found.isError)
+      assertEquals("1. Kotlin docs\n   http://127.0.0.1:${server.address.port}/page\n   The language", found.text)
+
+      val page = tools.call(AgentToolCall("2", "web_fetch", """{"url":"http://127.0.0.1:${server.address.port}/page"}"""))
+      assertFalse(page.text, page.isError)
+      assertEquals("Page http://127.0.0.1:${server.address.port}/page\n\n# Title & more\nFirst line.\n\n- one\n- two\nlink (https://example.org/x)", page.text)
+      assertEquals(listOf("search: kotlin docs", "http://127.0.0.1:${server.address.port}/page"), asked)
+
+      allow = false
+      assertTrue(tools.call(AgentToolCall("3", "web_fetch", """{"url":"http://127.0.0.1:${server.address.port}/page"}""")).text.contains("rejected"))
+      assertTrue(tools.call(AgentToolCall("4", "web_fetch", """{"url":"file:///etc/passwd"}""")).isError)
+
+      val off = AgentTools(root, webHost, web = dev.restudio.data.ai.agent.AgentWeb({ dev.restudio.data.ai.agent.AgentSearchProvider.OFF }))
+      assertFalse(off.definitions().any { it.name.startsWith("web_") })
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  fun `test the GitHub code search sends the token and shows the matches`() {
+    val requests = CopyOnWriteArrayList<String>()
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/search/code") { exchange ->
+      requests.add(exchange.requestURI.rawQuery + " " + exchange.requestHeaders.getFirst("Authorization"))
+      val body = """{"total_count":1,"items":[{"path":"src/Main.kt","html_url":"https://github.com/o/r/blob/main/src/Main.kt",""" +
+        """"repository":{"full_name":"o/r"},"text_matches":[{"fragment":"fun main() {\n  runReadActionBlocking { }\n}"}]}]}"""
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    try {
+      val api = "http://127.0.0.1:${server.address.port}"
+      val web = dev.restudio.data.ai.agent.AgentWeb({ dev.restudio.data.ai.agent.AgentSearchProvider.DUCKDUCKGO }, githubApi = api, githubToken = { "secret" })
+      val result = AgentTools(root, host, web = web).call(AgentToolCall("1", "code_search", """{"query":"runReadActionBlocking","language":"kotlin"}"""))
+      assertFalse(result.text, result.isError)
+      assertTrue(result.text, result.text.contains("1. o/r: src/Main.kt\n   https://github.com/o/r/blob/main/src/Main.kt\n   fun main() {\n     runReadActionBlocking { }"))
+      assertEquals(listOf("per_page=10&q=runReadActionBlocking+language%3Akotlin Bearer secret"), requests)
+
+      val noToken = dev.restudio.data.ai.agent.AgentWeb({ dev.restudio.data.ai.agent.AgentSearchProvider.DUCKDUCKGO }, githubApi = api, githubToken = { null })
+      val error = AgentTools(root, host, web = noToken).call(AgentToolCall("2", "code_search", """{"query":"x"}"""))
+      assertTrue(error.text, error.isError && error.text.contains("gh auth login"))
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  fun `test the DuckDuckGo results are read`() {
+    val html = """
+      <div class="result"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fkotlinlang.org%2Fdocs%2F&amp;rut=x">Kotlin <b>Docs</b></a>
+      <a class="result__snippet" href="x">The <b>Kotlin</b> &amp; Java docs</a></div>
+      <div class="result"><a class="result__a" href="https://duckduckgo.com/y.js?ad=1">Ad</a><a class="result__snippet" href="y">buy</a></div>
+    """
+    val results = dev.restudio.data.ai.agent.AgentWeb.parseDuckDuckGo(html)
+    assertEquals(listOf(dev.restudio.data.ai.agent.AgentSearchResult("Kotlin Docs", "https://kotlinlang.org/docs/", "The Kotlin & Java docs")), results)
+  }
+
   fun `test a long output keeps the start and the end`() {
     val output = "START\n" + "x".repeat(50_000) + "\nEND"
     val short = AgentTools.shorten(output)

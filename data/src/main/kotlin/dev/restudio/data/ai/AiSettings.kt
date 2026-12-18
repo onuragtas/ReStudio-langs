@@ -112,6 +112,17 @@ object AiSettings {
     get() = properties.getValue(PREFIX + "agent.reasoningEffort").orEmpty()
     set(value) = properties.setValue(PREFIX + "agent.reasoningEffort", value.trim(), "")
 
+  /** The search service of the agent tools web_search and web_fetch. OFF removes both tools. */
+  var agentSearch: dev.restudio.data.ai.agent.AgentSearchProvider
+    get() = properties.getValue(PREFIX + "agent.search")?.let { name -> dev.restudio.data.ai.agent.AgentSearchProvider.entries.firstOrNull { it.name == name } }
+      ?: dev.restudio.data.ai.agent.AgentSearchProvider.DUCKDUCKGO
+    set(value) = properties.setValue(PREFIX + "agent.search", value.name, dev.restudio.data.ai.agent.AgentSearchProvider.DUCKDUCKGO.name)
+
+  /** The address of the SearXNG server, for example https://search.example.org. */
+  var agentSearxngUrl: String
+    get() = properties.getValue(PREFIX + "agent.searxng").orEmpty()
+    set(value) = properties.setValue(PREFIX + "agent.searxng", value.trim(), "")
+
   /** The approval mode of the agent panel. */
   var agentMode: dev.restudio.data.ai.agent.AgentMode
     get() = properties.getValue(PREFIX + "agent.mode")?.let { name -> dev.restudio.data.ai.agent.AgentMode.entries.firstOrNull { it.name == name } }

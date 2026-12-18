@@ -55,6 +55,9 @@ interface AgentHost {
   /** Asks the user to accept the command on the SSH [host]. */
   fun approveRemoteCommand(host: String, command: String): Boolean = approveCommand(command)
 
+  /** Asks the user to let the agent use the internet. [what] tells the search or the address. */
+  fun approveWeb(what: String): Boolean = true
+
   companion object {
     private val windows = System.getProperty("os.name").startsWith("Windows")
 
@@ -125,6 +128,8 @@ class AgentTools(
   private val sshFolder: () -> String = { "" },
   /** The files and folders that the user attached. read_file and search can read them also outside the project. */
   private val attached: () -> Set<Path> = { emptySet() },
+  /** The web tools. Null or off means no web_search and no web_fetch. */
+  private val web: AgentWeb? = null,
 ) {
   private val rootPath: Path = root.toAbsolutePath().normalize()
 
@@ -198,6 +203,30 @@ class AgentTools(
         required = listOf("command"),
       ),
     ))
+    if (web?.enabled == true) {
+      add(AgentTool(
+        "web_search",
+        "Searches the internet and gives the titles, the addresses and short texts of the results. " +
+        "Use it for documentation, error messages and current information. Then use web_fetch to read a page.",
+        schema("query" to prop("string", "The search words."), required = listOf("query")),
+      ))
+      add(AgentTool(
+        "code_search",
+        "Searches the code of the public repositories on GitHub and of the repositories that the user can read. " +
+        "Use it to find examples of an API. The query uses the GitHub code search syntax.",
+        schema(
+          "query" to prop("string", "The words or the exact code to find."),
+          "language" to prop("string", "Optional. A language, for example kotlin."),
+          "repository" to prop("string", "Optional. One repository, as owner/name."),
+          required = listOf("query"),
+        ),
+      ))
+      add(AgentTool(
+        "web_fetch",
+        "Gives the text of a web page. A long page is cut; read only the pages that you need.",
+        schema("url" to prop("string", "The full http or https address."), required = listOf("url")),
+      ))
+    }
     dataTools?.definitions()?.forEach { element ->
       val tool = element.asJsonObject
       add(AgentTool(tool.get("name").asString, tool.get("description").asString, tool.getAsJsonObject("inputSchema")))
@@ -232,6 +261,22 @@ class AgentTools(
     "run_remote" -> {
       if (sshHost().isEmpty()) throw AgentToolError("No SSH server is set. Use run_command.")
       runCommand(arguments.required("command"), timeout(arguments), remote = true)
+    }
+    "web_search" -> {
+      val tools = web?.takeIf { it.enabled } ?: throw AgentToolError("The web tools are off.")
+      val query = arguments.required("query")
+      if (!host.approveWeb("search: $query")) REJECTED else AgentWeb.format(query, tools.search(query))
+    }
+    "code_search" -> {
+      val tools = web?.takeIf { it.enabled } ?: throw AgentToolError("The web tools are off.")
+      val query = arguments.required("query")
+      if (!host.approveWeb("GitHub code search: $query")) REJECTED
+      else shorten(tools.searchGithubCode(query, arguments.text("language"), arguments.text("repository")))
+    }
+    "web_fetch" -> {
+      val tools = web?.takeIf { it.enabled } ?: throw AgentToolError("The web tools are off.")
+      val url = tools.checkUrl(arguments.required("url")).toString()
+      if (!host.approveWeb(url)) REJECTED else shorten(tools.fetch(url))
     }
     else -> {
       val tools = dataTools ?: throw AgentToolError("Unknown tool: $name")
