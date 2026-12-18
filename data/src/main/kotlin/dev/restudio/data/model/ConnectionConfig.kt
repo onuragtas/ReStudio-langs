@@ -47,7 +47,8 @@ enum class DataKind(
   CASSANDRA("Cassandra", 9042, multiHost = true),
   CONSUL("Consul", 8500, hasConsole = false),
   KIBANA("Kibana / OpenSearch Dashboards", 5601, multiHost = true),
-  GRAYLOG("Graylog", 9000, multiHost = true, hasConsole = false);
+  GRAYLOG("Graylog", 9000, multiHost = true, hasConsole = false),
+  RABBITMQ("RabbitMQ", 15672, multiHost = true);
 
   /** True for a source that holds log records and opens them in the log view. */
   val hasLogs: Boolean get() = this == ELASTICSEARCH || this == KIBANA || this == GRAYLOG
@@ -66,6 +67,7 @@ enum class DataKind(
     CONSUL -> ConsulAdapter()
     KIBANA -> KibanaAdapter()
     GRAYLOG -> GraylogAdapter()
+    RABBITMQ -> dev.restudio.data.rabbitmq.RabbitAdapter()
   }
 
   override fun toString(): String = displayName

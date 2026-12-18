@@ -269,6 +269,7 @@ class McpTools(
     val kinds = when (name) {
       in McpStoreTools.REDIS -> setOf(DataKind.REDIS)
       in McpStoreTools.KAFKA -> setOf(DataKind.KAFKA)
+      in McpStoreTools.RABBIT -> setOf(DataKind.RABBITMQ)
       else -> setOf(DataKind.ELASTICSEARCH, DataKind.KIBANA)
     }
     if (config.kind !in kinds) {

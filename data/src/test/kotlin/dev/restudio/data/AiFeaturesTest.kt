@@ -313,7 +313,7 @@ class AiFeaturesTest : BasePlatformTestCase() {
       val tools = rpc("tools/list").getAsJsonObject("result").getAsJsonArray("tools").map { it.asJsonObject.get("name").asString }
       assertEquals(listOf("list_connections", "list_objects", "describe_table", "run_query", "read_key", "list_log_streams", "list_log_fields",
                           "search_logs", "log_histogram", "log_field_values", "log_context", "redis_scan_keys", "redis_read_key",
-                          "kafka_topics", "kafka_consume", "kafka_groups", "kafka_group", "es_indices", "es_mapping"), tools)
+                          "kafka_topics", "kafka_consume", "kafka_groups", "kafka_group", "es_indices", "es_mapping", "rabbitmq_queues", "rabbitmq_peek"), tools)
 
       val (connections, _) = tool("list_connections", "{}")
       assertTrue(connections, connections.contains("mcp shop"))

@@ -50,7 +50,7 @@ class TreeFilter(
       // The columns folder of a SQL table. The other folders of a table show also without the columns.
       SchemaObjects.TABLE_FOLDER in node.path -> ObjectFilter.COLUMNS.takeIf { node.path[SchemaObjects.TABLE_FOLDER] == SchemaObjects.COLUMNS }
       // The "tables" and "views" folders of a SQL schema.
-      kind == DataKind.KAFKA -> null
+      kind == DataKind.KAFKA || kind == DataKind.RABBITMQ -> null
       node.path[JdbcSession.TYPE] == "TABLE" -> ObjectFilter.TABLES
       node.path[JdbcSession.TYPE] == "VIEW" -> ObjectFilter.VIEWS
       else -> null

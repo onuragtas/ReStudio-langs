@@ -73,6 +73,7 @@ object WriteGuard {
       "js" -> MONGO_WRITE.containsMatchIn(clean)
       "es" -> isElasticWrite(clean)
       "kafka" -> clean.lines().map { it.trim() }.filter { it.isNotEmpty() }.any { it.substringBefore(' ').lowercase() !in KAFKA_READS }
+      "rabbitmq" -> clean.lines().map { it.trim() }.filter { it.isNotEmpty() }.any { it.substringBefore(' ').lowercase() !in dev.restudio.data.rabbitmq.RabbitSession.READS }
       else -> true
     }
   }

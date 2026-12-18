@@ -415,6 +415,7 @@ class ConnectionDialog(
     databaseLabel.text = DataBundle.message(when {
       consul -> "dialog.consul.datacenter"
       kindBox.selectedItem == DataKind.KIBANA -> "dialog.kibana.space"
+      kindBox.selectedItem == DataKind.RABBITMQ -> "dialog.rabbit.vhost"
       else -> "dialog.database"
     })
     passwordLabel.text = DataBundle.message(if (consul) "dialog.consul.token" else "dialog.password")

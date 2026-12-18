@@ -897,7 +897,7 @@ class DataConsoleEditor(private val project: Project, private val file: DataCons
 
   companion object {
     /** The consoles where each line is one command. */
-    val LINE_CONSOLES = setOf("redis", "kafka")
+    val LINE_CONSOLES = setOf("redis", "kafka", "rabbitmq")
 
     /** The title of a result tab: the first line of the statement, cut to a short length. */
     fun tabTitle(text: String): String {

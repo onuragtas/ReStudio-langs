@@ -25,6 +25,7 @@ object ConsoleCompletion {
   fun complete(extension: String?, model: CompletionModel, text: CharSequence, offset: Int): Result = when (extension) {
     "redis" -> redis(model, text, offset)
     "kafka" -> kafka(model, text, offset)
+    "rabbitmq" -> rabbit(model, text, offset)
     "es" -> elastic(model, text, offset)
     "js" -> mongo(model, text, offset)
     else -> sql(model, text, offset)
@@ -82,6 +83,20 @@ object ConsoleCompletion {
       words.isEmpty() -> Result(prefix, model.keywords.map { Item(it, Kind.KEYWORD) })
       prefix.startsWith("-") -> Result(prefix, KafkaCommand.OPTIONS.map { Item(it, Kind.KEYWORD) })
       words.size == 1 && words[0] in TOPIC_COMMANDS -> Result(prefix, model.tables.map { Item(it.name, Kind.TABLE) })
+      else -> Result(prefix, emptyList())
+    }
+  }
+
+  /** The command names, the options, and the queues after a command that takes a queue. */
+  fun rabbit(model: CompletionModel, text: CharSequence, offset: Int): Result {
+    val lineStart = text.lastIndexOf('\n', offset - 1) + 1
+    val before = text.subSequence(lineStart, offset).toString().trimStart()
+    val prefix = before.takeLastWhile { !it.isWhitespace() }
+    val words = before.dropLast(prefix.length).split(Regex("\\s+")).filter { it.isNotEmpty() }
+    return when {
+      words.isEmpty() -> Result(prefix, model.keywords.map { Item(it, Kind.KEYWORD) })
+      prefix.startsWith("-") -> Result(prefix, dev.restudio.data.rabbitmq.RabbitSession.OPTIONS.map { Item(it, Kind.KEYWORD) })
+      words.size == 1 && words[0] in setOf("peek", "purge", "bindings") -> Result(prefix, model.tables.map { Item(it.name, Kind.TABLE) })
       else -> Result(prefix, emptyList())
     }
   }

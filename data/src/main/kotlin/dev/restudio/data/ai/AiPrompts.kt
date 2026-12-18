@@ -90,6 +90,8 @@ object AiPrompts {
     "redis" -> "Redis commands"
     "es" -> "Elasticsearch REST requests (a method and a path on the first line, then a JSON body)"
     "kafka" -> "Kafka console commands"
+    "rabbitmq" -> "RabbitMQ console commands: overview, vhosts, queues, exchanges, bindings <queue>, connections, peek <queue> --count n, " +
+                  "publish <exchange> <routing key> <payload> --header k=v, purge <queue>; each takes --vhost"
     else -> "${kind.displayName} queries"
   }
 

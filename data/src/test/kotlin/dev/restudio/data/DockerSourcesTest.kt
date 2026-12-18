@@ -109,6 +109,62 @@ class DockerSourcesTest : BasePlatformTestCase() {
     KafkaConsumer<String, String>(properties).use { it.commitSync(mapOf(partition to OffsetAndMetadata(offset))) }
   }
 
+  fun `test RabbitMQ`() {
+    if (!DockerSupport.enabled) return
+    val name = "restudio-data-rabbitmq"
+    val port = freePort()
+    cleanup(listOf(name)) {
+      docker("run", "-d", "--name", name, "-p", "127.0.0.1:$port:15672", "-e", "RABBITMQ_DEFAULT_USER=admin", "-e", "RABBITMQ_DEFAULT_PASS=secret",
+             "rabbitmq:4-management")
+      val config = ConnectionConfig().apply { kind = DataKind.RABBITMQ; host = "localhost"; this.port = port; user = "admin" }
+      retry(120) { DataConnector.connect(config, "secret", null) }.use { session ->
+        val rabbit = session as dev.restudio.data.rabbitmq.RabbitSession
+        // The management API makes the queue and the binding. The console has no command for them.
+        val api = dev.restudio.data.elastic.ElasticClient(listOf("http://localhost:$port"), dev.restudio.data.elastic.ElasticAdapter.authorization("admin", "secret"),
+                                                          dev.restudio.data.model.TlsMode.DISABLE, "")
+        api.request("PUT", "/api/queues/%2F/orders", """{"durable": true}""")
+        api.request("PUT", "/api/exchanges/%2F/shop", """{"type": "topic"}""")
+        api.request("POST", "/api/bindings/%2F/e/shop/q/orders", """{"routing_key": "order.*"}""")
+
+        assertEquals("The message is routed to a queue.",
+                     (session.execute("publish shop order.paid \"{\\\"id\\\": 1}\" --header source=test") as QueryResult.Message).text)
+        session.execute("publish amq.default orders second")
+        assertTrue((session.execute("publish shop nothing.here x") as QueryResult.Message).text.startsWith("No queue"))
+        val queues = retry(30) { (session.execute("queues") as QueryResult.Table).also { check(it.rows.single { r -> r[0] == "orders" }[3] == "2") } }
+        assertEquals(listOf("queue", "type", "state", "messages", "ready", "unacked", "consumers"), queues.columns)
+
+        val peeked = session.execute("peek orders --count 5") as QueryResult.Table
+        assertEquals(listOf("{\"id\": 1}", "second"), peeked.rows.map { it[3] })
+        assertEquals("shop", peeked.rows[0][0])
+        assertTrue(peeked.rows[0][4].orEmpty().contains("\"source\":\"test\""))
+        // The peek puts the messages back.
+        assertEquals("2", (session.execute("queues") as QueryResult.Table).rows.single { it[0] == "orders" }[3])
+        assertEquals(listOf("amq.default", "shop"), (session.execute("bindings orders") as QueryResult.Table).rows.map { it[0] })
+
+        TreeWalk.check(session)
+        val vhost = session.children(null).single { it.name == "/" }
+        val folders = session.children(vhost)
+        val orders = session.children(folders[0]).single { it.name == "orders" }
+        assertEquals("2 messages, 0 consumers", orders.detail)
+        assertEquals("peek orders --count 10", session.previewQuery(orders))
+        assertTrue(session.children(folders[1]).any { it.name == "shop" && it.detail == "topic" })
+        assertTrue(dev.restudio.data.model.WriteGuard.isWrite("rabbitmq", "purge orders"))
+        assertFalse(dev.restudio.data.model.WriteGuard.isWrite("rabbitmq", "peek orders"))
+
+        fun mcp(tool: String, json: String) =
+          dev.restudio.data.ai.mcp.McpStoreTools.call(tool, session, com.google.gson.JsonParser.parseString(json).asJsonObject).asJsonObject
+        val listed = mcp("rabbitmq_queues", """{"pattern":"ord*"}""").getAsJsonArray("queues").single().asJsonObject
+        assertEquals(2L, listed.get("ready").asLong)
+        val message = mcp("rabbitmq_peek", """{"queue":"orders","count":1}""").getAsJsonArray("messages")[0].asJsonObject
+        assertEquals("order.paid", message.get("routing_key").asString)
+        assertEquals("test", message.getAsJsonObject("properties").getAsJsonObject("headers").get("source").asString)
+
+        assertEquals("The queue \"orders\" is empty.", (session.execute("purge orders") as QueryResult.Message).text)
+        assertTrue(rabbit.queues("/").single { it.name == "orders" }.messages == 0L || retry(10) { check(rabbit.queues("/").single { it.name == "orders" }.messages == 0L) } == Unit)
+      }
+    }
+  }
+
   fun `test Elasticsearch`() {
     if (!DockerSupport.enabled) return
     val name = "restudio-data-elastic"

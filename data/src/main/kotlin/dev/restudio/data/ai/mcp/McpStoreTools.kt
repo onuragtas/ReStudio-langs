@@ -10,6 +10,7 @@ import dev.restudio.data.kafka.KafkaBrowse
 import dev.restudio.data.kafka.KafkaData
 import dev.restudio.data.kafka.KafkaSession
 import dev.restudio.data.kafka.KafkaStart
+import dev.restudio.data.rabbitmq.RabbitSession
 import dev.restudio.data.redis.RedisKeyData
 import dev.restudio.data.redis.RedisSession
 import java.util.Base64
@@ -36,8 +37,9 @@ object McpStoreTools {
 
   val REDIS = setOf("redis_scan_keys", "redis_read_key")
   val KAFKA = setOf("kafka_topics", "kafka_consume", "kafka_groups", "kafka_group")
-  val ELASTIC = setOf("es_indices", "es_mapping")
-  val ALL = REDIS + KAFKA + ELASTIC
+  val ELASTIC = setOf("es_indices", "es_mapping", "rabbitmq_queues")
+  val RABBIT = setOf("rabbitmq_queues", "rabbitmq_peek")
+  val ALL = REDIS + KAFKA + ELASTIC + RABBIT
   private const val MAX_INDICES = 500
   private const val MAX_FIELDS = 2000
 
@@ -47,6 +49,7 @@ object McpStoreTools {
   fun definitions(tool: (String, String, JsonObject, Array<String>) -> JsonObject): List<JsonObject> {
     val redis = string("The id or the name of a Redis connection.")
     val kafka = string("The id or the name of a Kafka connection.")
+    val rabbit = string("The id or the name of a RabbitMQ connection.")
     val elastic = string("The id or the name of an Elasticsearch, OpenSearch or Kibana connection.")
     val database = integer("The Redis database number. The default is the database of the connection.")
     val full = JsonObject().apply {
@@ -98,12 +101,23 @@ object McpStoreTools {
            "A field with other types in other indices shows all its types.",
            props("connection" to elastic, "index" to string("An index, an alias, a data stream or a pattern.")),
            arrayOf("connection", "index")),
+      tool("rabbitmq_queues", "Lists the RabbitMQ queues of a virtual host with their messages (ready and unacknowledged) and consumers.",
+           props("connection" to rabbit, "vhost" to string("The virtual host. The default is the virtual host of the connection, or /."),
+                 "pattern" to string("A glob for the queue names, such as order*.")),
+           arrayOf("connection")),
+      tool("rabbitmq_peek", "Reads the first messages of a RabbitMQ queue and puts them back, as the \"Get messages\" button of the " +
+           "management UI. RabbitMQ then marks them as redelivered. A long payload is cut at $MAX_VALUE_TEXT characters.",
+           props("connection" to rabbit, "queue" to string("The queue."), "vhost" to string("The virtual host."),
+                 "count" to integer("The number of messages. The default is 10, the maximum ${dev.restudio.data.rabbitmq.RabbitSession.MAX_PEEK}."),
+                 "full_values" to full),
+           arrayOf("connection", "queue")),
     )
   }
 
   fun call(name: String, session: DataSession, arguments: JsonObject): JsonElement = when (name) {
     in REDIS -> redis(name, session as? RedisSession ?: throw McpToolError("$name needs a Redis connection."), arguments)
     in KAFKA -> kafka(name, session as? KafkaSession ?: throw McpToolError("$name needs a Kafka connection."), arguments)
+    in RABBIT -> rabbit(name, session as? RabbitSession ?: throw McpToolError("$name needs a RabbitMQ connection."), arguments)
     in ELASTIC -> elastic(name, session as? ElasticSession ?: throw McpToolError("$name needs an Elasticsearch connection."), arguments)
     else -> throw McpToolError("Unknown tool: $name")
   }
@@ -331,6 +345,50 @@ object McpStoreTools {
             }
           })
           addProperty("truncated", types.size > MAX_FIELDS)
+        }
+      }
+    }
+  }
+
+  private fun rabbit(name: String, session: RabbitSession, arguments: JsonObject): JsonElement {
+    val vhost = text(arguments, "vhost")
+    return when (name) {
+      "rabbitmq_queues" -> {
+        val pattern = text(arguments, "pattern")?.let { glob -> Regex(glob.split('*').joinToString(".*") { Regex.escape(it) }) }
+        val queues = session.queues(vhost ?: session.consoleVhost).filter { pattern == null || pattern.matches(it.name) }
+        JsonObject().apply {
+          add("queues", JsonArray().apply {
+            queues.forEach { queue ->
+              add(JsonObject().apply {
+                addProperty("queue", queue.name)
+                addProperty("type", queue.type)
+                addProperty("state", queue.state)
+                addProperty("messages", queue.messages)
+                addProperty("ready", queue.ready)
+                addProperty("unacknowledged", queue.unacked)
+                addProperty("consumers", queue.consumers)
+              })
+            }
+          })
+        }
+      }
+      else -> {
+        val queue = text(arguments, "queue") ?: throw McpToolError("queue is required.")
+        val full = arguments.get("full_values")?.asBoolean == true
+        val count = (arguments.get("count")?.asInt ?: 10).coerceIn(1, if (full) MAX_FULL else dev.restudio.data.rabbitmq.RabbitSession.MAX_PEEK)
+        val messages = session.peek(vhost ?: session.consoleVhost, queue, count)
+        JsonObject().apply {
+          add("messages", JsonArray().apply {
+            messages.forEach { message ->
+              add(JsonObject().apply {
+                message.exchange?.let { addProperty("exchange", it) }
+                message.routingKey?.let { addProperty("routing_key", it) }
+                addProperty("redelivered", message.redelivered)
+                addProperty("payload", if (full) message.payload else cut(message.payload))
+                message.properties?.let { add("properties", com.google.gson.JsonParser.parseString(it)) }
+              })
+            }
+          })
         }
       }
     }
