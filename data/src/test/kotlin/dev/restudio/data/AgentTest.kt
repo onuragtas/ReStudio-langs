@@ -555,4 +555,47 @@ class AgentTest : TestCase() {
     assertEquals(0, result.exitCode)
     assertEquals(root.toRealPath().toString(), result.output.trim())
   }
+  fun `test the model list of the service is read`() {
+    val requests = CopyOnWriteArrayList<String>()
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/models") { exchange ->
+      requests.add(exchange.requestURI.toString() + " " + exchange.requestHeaders.getFirst("Authorization") + " " + exchange.requestHeaders.getFirst("x-api-key"))
+      val body = """{"object":"list","data":[{"id":"qwen4-local","object":"model"},{"id":"llama3.1","object":"model"}]}"""
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    try {
+      val base = "http://127.0.0.1:${server.address.port}"
+      val openAi = dev.restudio.data.ai.AiClient(dev.restudio.data.ai.AiEndpoint(dev.restudio.data.ai.AiProvider.OPENAI_COMPATIBLE, "$base/v1/", "", "key", 1))
+      assertEquals(listOf("llama3.1", "qwen4-local"), openAi.models())
+      val anthropic = dev.restudio.data.ai.AiClient(dev.restudio.data.ai.AiEndpoint(dev.restudio.data.ai.AiProvider.ANTHROPIC, base, "", "key", 1))
+      assertEquals(listOf("llama3.1", "qwen4-local"), anthropic.models())
+      assertEquals(listOf("/v1/models Bearer key null", "/v1/models?limit=1000 null key"), requests)
+
+      val missing = dev.restudio.data.ai.AiClient(dev.restudio.data.ai.AiEndpoint(dev.restudio.data.ai.AiProvider.OPENAI_COMPATIBLE, "$base/none", "", null, 1))
+      val error = runCatching { missing.models() }.exceptionOrNull()
+      assertTrue(error.toString(), error is dev.restudio.data.ai.AiException && error.message.orEmpty().contains("404"))
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  fun `test the Ollama model list is read`() {
+    assertEquals(listOf("llama3.1:8b", "qwen3:4b"), dev.restudio.data.ai.AiClient.parseModels("""{"models":[{"name":"qwen3:4b","model":"qwen3:4b"},{"name":"llama3.1:8b","model":"llama3.1:8b"}]}"""))
+    assertTrue(runCatching { dev.restudio.data.ai.AiClient.parseModels("<html>") }.exceptionOrNull() is dev.restudio.data.ai.AiException)
+  }
+
+  fun `test the user instructions go into the system prompt`() {
+    assertEquals("", AgentSession.userInstructions("  \n "))
+    assertEquals("The user has these instructions for each task. Follow them.\n\nAnswer in Turkish.", AgentSession.userInstructions(" Answer in Turkish.\n"))
+    val long = AgentSession.userInstructions("x".repeat(AgentSession.MAX_INSTRUCTIONS + 10))
+    assertTrue(long.endsWith("[The rest of the instructions is cut.]"))
+  }
+
+  fun `test the file list of the @ popup shows the root files first`() {
+    assertEquals(listOf("README.md", "build.gradle", "src/Main.kt", "src/a/B.kt"),
+                 dev.restudio.data.ai.agent.AgentMentions.sort(listOf("src/a/B.kt", "src/Main.kt", "README.md", "build.gradle", "README.md")))
+  }
 }

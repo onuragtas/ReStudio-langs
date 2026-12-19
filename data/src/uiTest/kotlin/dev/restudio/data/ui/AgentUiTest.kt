@@ -20,6 +20,17 @@ interface RemoteButton {
   fun doClick()
 }
 
+@Remote("javax.swing.text.JTextComponent")
+interface RemoteTextComponent {
+  fun getDocument(): RemoteDocument
+}
+
+@Remote("javax.swing.text.Document")
+interface RemoteDocument {
+  fun getLength(): Int
+  fun insertString(offset: Int, text: String, attributes: Any?)
+}
+
 /**
  * The AI Agent tool window with a scripted OpenAI-compatible server: the task, the streamed tool call, the diff
  * approval and the answer. The server answers like `llama-server --jinja`.
@@ -144,6 +155,19 @@ class AgentUiTest {
         check("The command printed:\nagent-ran-42\n\nThe command printed its output." in transcript.text && "```" !in transcript.text) { transcript.text }
         Thread.sleep(1000)
         ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-full-auto.png"))
+
+        // An "@" in the input opens the project files. The chosen file goes into the text and becomes an attachment.
+        val input = ui.textComponent("//div[@accessiblename='Agent task']")
+        input.text = "Read "
+        withContext(OnDispatcher.EDT) {
+          val document = cast(input.component, RemoteTextComponent::class).getDocument()
+          document.insertString(document.getLength(), "@", null)
+        }
+        val list = ui.x("//div[@class='HeavyWeightWindow']//div[@class='MyList' or @class='JBList']")
+        waitFor("The project files show", 30.seconds) { list.present() && list.getAllTexts().any { it.text == "README.txt" } }
+        list.getAllTexts().first { it.text == "README.txt" }.click()
+        waitFor("The file goes into the input", 10.seconds, getter = { input.text }) { it == "Read @README.txt " }
+        waitFor("The file is attached", 10.seconds) { ui.xx("//div[@class='JBLabel' and contains(@visible_text, 'README.txt')]").list().isNotEmpty() }
       }
     }
     finally {

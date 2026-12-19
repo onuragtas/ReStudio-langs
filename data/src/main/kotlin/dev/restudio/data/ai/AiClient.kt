@@ -51,6 +51,30 @@ class AiClient(private val endpoint: AiEndpoint, private val http: HttpClient = 
   }
 
   /**
+   * Gives the model names of the service, sorted. The OpenAI-compatible provider calls `models` (llama-server, Ollama
+   * and LM Studio have it), and the Anthropic provider calls `/v1/models`. The call blocks, so do not call it on the EDT.
+   */
+  fun models(): List<String> {
+    val anthropic = endpoint.provider == AiProvider.ANTHROPIC
+    val url = endpoint.baseUrl.trimEnd('/') + if (anthropic) "/v1/models?limit=1000" else "/models"
+    val builder = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30)).GET()
+    val key = endpoint.apiKey?.takeIf { it.isNotBlank() }
+    if (anthropic) {
+      builder.header("anthropic-version", ANTHROPIC_VERSION)
+      if (key != null) builder.header("x-api-key", key)
+    }
+    else if (key != null) builder.header("Authorization", "Bearer $key")
+    val response = try {
+      http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+    }
+    catch (e: IOException) {
+      throw AiException("Cannot reach the AI service at ${endpoint.baseUrl}: ${e.message ?: e.javaClass.simpleName}")
+    }
+    if (response.statusCode() !in 200..299) throw AiException(errorMessage(response.statusCode(), response.body()))
+    return parseModels(response.body())
+  }
+
+  /**
    * Sends [request] and gives the full answer. [onText] gets each part of the answer while it arrives. The call blocks,
    * so do not call it on the EDT. [cancelled] stops the read when it gives true.
    */
@@ -191,6 +215,15 @@ class AiClient(private val endpoint: AiEndpoint, private val http: HttpClient = 
         AiSettings.maxTokens.coerceAtLeast(256), AiSettings.command,
       ),
     )
+
+    /** The model names in a model list: `data[].id` (OpenAI, Anthropic) or `models[].name` (Ollama). */
+    fun parseModels(body: String): List<String> {
+      val json = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
+        ?: throw AiException("The service did not answer with a model list.")
+      val ids = (json.getAsJsonArray("data") ?: JsonArray()).mapNotNull { it.asJsonObject.get("id")?.asString } +
+                (json.getAsJsonArray("models") ?: JsonArray()).mapNotNull { (it.asJsonObject.get("model") ?: it.asJsonObject.get("name"))?.asString }
+      return ids.distinct().sorted()
+    }
 
     /** The message of an HTTP error, from the JSON error of the service when it has one. */
     fun errorMessage(status: Int, body: String): String {

@@ -139,6 +139,14 @@ class AgentSession {
       if (extra.isNotBlank()) append("\n\n").append(extra.trim())
     }
 
+    /** The instructions of the user from the settings, for the system prompt. Empty when the user has none. */
+    fun userInstructions(text: String): String {
+      val trimmed = text.trim()
+      if (trimmed.isEmpty()) return ""
+      val shown = if (trimmed.length > MAX_INSTRUCTIONS) trimmed.take(MAX_INSTRUCTIONS) + "\n[The rest of the instructions is cut.]" else trimmed
+      return "The user has these instructions for each task. Follow them.\n\n$shown"
+    }
+
     /** The files with the rules of a project, in this order. */
     val INSTRUCTION_FILES = listOf(".restudio/agent.md", "AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", ".clinerules")
 

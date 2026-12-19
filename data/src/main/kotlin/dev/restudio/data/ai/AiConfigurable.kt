@@ -53,11 +53,15 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
       row(DataBundle.message("ai.settings.command")) {
         textField().bindText(AiSettings::command).align(AlignX.FILL).comment(DataBundle.message("ai.settings.command.comment"), COMMENT_WIDTH)
       }.visibleIf(provider.component.selectedValueMatches { it?.isCommand == true })
+      lateinit var baseUrl: javax.swing.JTextField
       row(DataBundle.message("ai.settings.base.url")) {
-        textField().bindText(AiSettings::baseUrl).align(AlignX.FILL).comment(DataBundle.message("ai.settings.base.url.comment"), COMMENT_WIDTH)
+        baseUrl = textField().bindText(AiSettings::baseUrl).align(AlignX.FILL).comment(DataBundle.message("ai.settings.base.url.comment"), COMMENT_WIDTH).component
       }.visibleIf(service)
       row(DataBundle.message("ai.settings.model")) {
-        textField().bindText(AiSettings::model).columns(30).comment(DataBundle.message("ai.settings.model.comment", AiProvider.ANTHROPIC.defaultModel), COMMENT_WIDTH)
+        val model = textField().bindText(AiSettings::model).columns(30).comment(DataBundle.message("ai.settings.model.comment", AiProvider.ANTHROPIC.defaultModel), COMMENT_WIDTH).component
+        button(DataBundle.message("ai.settings.models.load")) { event ->
+          loadModels(event.source as javax.swing.JComponent, provider.component.item ?: AiProvider.OFF, baseUrl.text, model)
+        }.visibleIf(service)
       }.visibleIf(provider.component.selectedValueMatches { it != AiProvider.COMMAND })
       row(DataBundle.message("ai.settings.key")) {
         cell(keyField).align(AlignX.FILL).comment(DataBundle.message("ai.settings.key.comment"), COMMENT_WIDTH)
@@ -75,6 +79,10 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
           textField().bindText(AiSettings::agentReasoningEffort).columns(8)
             .comment(DataBundle.message("ai.settings.agent.reasoning.comment"), COMMENT_WIDTH)
         }.visibleIf(provider.component.selectedValueMatches { it == AiProvider.OPENAI_COMPATIBLE })
+        row(DataBundle.message("ai.settings.agent.instructions")) {
+          textArea().rows(4).bindText(AiSettings::agentInstructions).align(AlignX.FILL)
+            .comment(DataBundle.message("ai.settings.agent.instructions.comment"), COMMENT_WIDTH)
+        }
         row(DataBundle.message("ai.settings.agent.steps")) {
           intTextField(1..500).bindIntText(AiSettings::agentMaxSteps).columns(5)
         }
@@ -157,6 +165,30 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
         keyField.text = key
       }, ModalityState.any())
       showMcp(null)
+    }
+  }
+
+  /**
+   * Reads the model list of the service with the values on the page, also the unsaved ones, and shows it under [anchor].
+   * The chosen name goes into [model].
+   */
+  private fun loadModels(anchor: javax.swing.JComponent, provider: AiProvider, baseUrl: String, model: javax.swing.JTextField) {
+    val key = String(keyField.password).ifBlank { null }
+    val url = baseUrl.trim().ifEmpty { provider.defaultBaseUrl }
+    background {
+      val result = runCatching { AiClient(AiEndpoint(provider, url, "", key, 1)).models() }
+      ApplicationManager.getApplication().invokeLater({
+        val names = result.getOrNull()
+        when {
+          names == null -> com.intellij.openapi.ui.Messages.showErrorDialog(anchor, result.exceptionOrNull()?.message.orEmpty(), DataBundle.message("ai.settings.models.failed"))
+          names.isEmpty() -> com.intellij.openapi.ui.Messages.showInfoMessage(anchor, DataBundle.message("ai.settings.models.empty"), DataBundle.message("ai.settings.models.load"))
+          else -> com.intellij.openapi.ui.popup.JBPopupFactory.getInstance().createPopupChooserBuilder(names)
+            .setTitle(DataBundle.message("ai.settings.models.title"))
+            .setNamerForFiltering { it }
+            .setItemChosenCallback { model.text = it }
+            .createPopup().showUnderneathOf(anchor)
+        }
+      }, ModalityState.stateForComponent(anchor))
     }
   }
 

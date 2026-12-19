@@ -119,6 +119,11 @@ object AiSettings {
     set(value) = properties.setValue(PREFIX + "agent.search", value.name, dev.restudio.data.ai.agent.AgentSearchProvider.DUCKDUCKGO.name)
 
   /** The address of the SearXNG server, for example https://search.example.org. */
+  /** The instructions of the user for each agent chat, in each project. The project files can add more. */
+  var agentInstructions: String
+    get() = properties.getValue(PREFIX + "agent.instructions").orEmpty()
+    set(value) = properties.setValue(PREFIX + "agent.instructions", value.trim(), "")
+
   var agentSearxngUrl: String
     get() = properties.getValue(PREFIX + "agent.searxng").orEmpty()
     set(value) = properties.setValue(PREFIX + "agent.searxng", value.trim(), "")

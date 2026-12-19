@@ -173,6 +173,15 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     input.actionMap.put("agent.send", object : AbstractAction() {
       override fun actionPerformed(e: ActionEvent?) = submit()
     })
+    // "@" in the input opens a list of the project files. The chosen file becomes an attachment.
+    input.document.addDocumentListener(object : com.intellij.ui.DocumentAdapter() {
+      override fun textChanged(e: javax.swing.event.DocumentEvent) {
+        if (e.type != javax.swing.event.DocumentEvent.EventType.INSERT || e.length != 1 || running != null) return
+        val at = e.offset
+        if (input.text.getOrNull(at) != '@') return
+        ApplicationManager.getApplication().invokeLater({ showMentions(at) }, ModalityState.stateForComponent(input))
+      }
+    })
     val attach = JButton(AllIcons.Actions.AddFile).apply {
       preferredSize = JBUI.size(30, 26)
       toolTipText = DataBundle.message("agent.attach.description")
@@ -360,6 +369,32 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   private fun chooseFiles() {
     val descriptor = FileChooserDescriptor(true, true, false, false, false, true).withTitle(DataBundle.message("agent.attach"))
     FileChooser.chooseFiles(descriptor, project, null) { files -> files.forEach { attach(it.toNioPath()) } }
+  }
+
+  /** Shows the project files under the caret. The chosen file gets its path after the "@" and becomes an attachment. */
+  private fun showMentions(at: Int) {
+    if (input.text.getOrNull(at) != '@') return
+    val base = project.basePath?.let { Path.of(it) } ?: return
+    com.intellij.openapi.application.ReadAction.nonBlocking<List<String>> { AgentMentions.files(project, base) }
+      .finishOnUiThread(ModalityState.stateForComponent(input)) { files ->
+        if (files.isEmpty() || input.text.getOrNull(at) != '@') return@finishOnUiThread
+        val popup = com.intellij.openapi.ui.popup.JBPopupFactory.getInstance().createPopupChooserBuilder(files)
+          .setTitle(DataBundle.message("agent.mention.title"))
+          .setNamerForFiltering { it }
+          .setItemChosenCallback { relative ->
+            if (input.text.getOrNull(at) == '@') {
+              input.document.insertString(at + 1, "$relative ", null)
+              input.caretPosition = (at + 2 + relative.length).coerceAtMost(input.document.length)
+            }
+            attach(base.resolve(relative))
+            input.requestFocusInWindow()
+          }
+          .createPopup()
+        val point = runCatching { input.modelToView2D(at) }.getOrNull()
+        if (point == null) popup.showUnderneathOf(input)
+        else popup.show(com.intellij.ui.awt.RelativePoint(input, java.awt.Point(point.x.toInt(), (point.y + point.height).toInt())))
+      }
+      .submit(com.intellij.util.concurrency.AppExecutorUtil.getAppExecutorService())
   }
 
   fun attach(path: Path) {
@@ -553,6 +588,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val tools = AgentTools(root, ideHost, { AiSettings.agentAllowedCommandList }, data, { host }, { folder }, { attached }, web, { plan })
     val extra = listOf(
       if (host.isEmpty()) "" else "Use run_remote for the commands on the server $host.",
+      AgentSession.userInstructions(AiSettings.agentInstructions),
       AgentSession.projectInstructions(root),
       if (plan) AgentSession.PLAN_RULES else "",
     ).filter { it.isNotBlank() }.joinToString("\n\n")
