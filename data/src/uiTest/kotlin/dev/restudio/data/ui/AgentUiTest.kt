@@ -185,7 +185,10 @@ class AgentUiTest {
     server.createContext("/v1/chat/completions") { exchange ->
       val request = exchange.requestBody.readAllBytes().decodeToString()
       requests.add(request)
-      val events = if ("\"role\":\"tool\"" !in request) listOf(
+      val events = if ("\"tool_call_id\":\"call_3\"" in request && "call_4" !in request) listOf(
+        """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_4","type":"function","function":{"name":"rename_symbol","arguments":"{\"name\":\"countOrders\",\"new_name\":\"countAll\"}"}}]},"finish_reason":"tool_calls"}]}""",
+      )
+      else if ("\"role\":\"tool\"" !in request) listOf(
         """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_problems","arguments":"{\"path\":\"broken.json\"}"}},""" +
         """{"index":1,"id":"call_2","type":"function","function":{"name":"find_symbol","arguments":"{\"name\":\"countOrders\"}"}},""" +
         """{"index":2,"id":"call_3","type":"function","function":{"name":"find_usages","arguments":"{\"name\":\"countOrders\"}"}}]},"finish_reason":"tool_calls"}]}""",
@@ -204,7 +207,7 @@ class AgentUiTest {
       val properties = mapOf(
         "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
         "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
-        "restudio.data.ai.agent.mode" to "ASK",
+        "restudio.data.ai.agent.mode" to "AUTO_EDIT",
       )
       UiTestIde.run("agentReadsTheProblemsOfTheIde", project, properties = properties) {
         waitForProjectOpen(3.minutes)
@@ -217,10 +220,17 @@ class AgentUiTest {
         withContext(OnDispatcher.EDT) { cast(send.component, RemoteButton::class).doClick() }
         val transcript = ui.textComponent("//div[@accessiblename='Agent conversation']")
         waitFor("The agent answers", 2.minutes, getter = { transcript.text }) { "The file has an error." in it }
-        val result = requests.last()
+        val result = requests.first { "\"tool_call_id\":\"call_3\"" in it }
         check(Regex("line 3: ERROR: [^\"]+").containsMatchIn(result) || Regex("line 4: ERROR: [^\"]+").containsMatchIn(result)) { result }
         check("src/shop/OrderService.java:4: symbol countOrders" in result) { result }
         check("src/shop/Report.java:5: return service.countOrders();" in result) { result }
+        // The rename of the IDE changes the declaration and the usage in the other file.
+        val renamed = requests.last()
+        check("Renamed countOrders to countAll in 2 files" in renamed) { renamed }
+        waitFor("The files have the new name", 30.seconds) {
+          "service.countAll()" in project.resolve("src/shop/Report.java").toFile().readText() &&
+          "public int countAll()" in project.resolve("src/shop/OrderService.java").toFile().readText()
+        }
       }
     }
     finally {

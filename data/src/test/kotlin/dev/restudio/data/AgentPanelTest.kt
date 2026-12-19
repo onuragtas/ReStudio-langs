@@ -110,6 +110,29 @@ class AgentPanelTest : BasePlatformTestCase() {
     com.intellij.testFramework.PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
   }
 
+  private class ImageOnly(private val image: java.awt.Image) : Transferable {
+    override fun getTransferDataFlavors() = arrayOf(DataFlavor.imageFlavor)
+    override fun isDataFlavorSupported(flavor: DataFlavor) = flavor == DataFlavor.imageFlavor
+    override fun getTransferData(flavor: DataFlavor): Any = if (isDataFlavorSupported(flavor)) image else throw java.awt.datatransfer.UnsupportedFlavorException(flavor)
+  }
+
+  fun `test a copied screenshot becomes an image attachment`() {
+    val panel = AgentPanel(project)
+    try {
+      val image = java.awt.image.BufferedImage(4, 3, java.awt.image.BufferedImage.TYPE_INT_RGB)
+      CopyPasteManager.getInstance().setContents(ImageOnly(image))
+      assertTrue(panel.pasteFiles())
+      val file = panel.pendingFiles.single()
+      assertTrue(file.toString(), file.fileName.toString().startsWith("pasted-") && file.toString().endsWith(".png"))
+      assertEquals(4, javax.imageio.ImageIO.read(file.toFile()).width)
+      assertEquals("image/png", dev.restudio.data.ai.agent.AgentAttachments.images(listOf(file)).single().mediaType)
+      Files.deleteIfExists(file)
+    }
+    finally {
+      Disposer.dispose(panel)
+    }
+  }
+
   fun `test copied files become attachments`() {
     val folder = Files.createTempDirectory("agent-paste")
     val panel = AgentPanel(project)

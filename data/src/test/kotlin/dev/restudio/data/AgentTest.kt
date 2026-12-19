@@ -725,4 +725,52 @@ class AgentTest : TestCase() {
     assertEquals("Fix the error in Main.kt at line 7:\n- Unresolved reference: foo\n- Missing ')'\nRead the file first. Change only what the fix needs.",
                  dev.restudio.data.ai.agent.AgentFixIntention.task("Main.kt", 7, listOf("Unresolved reference: foo", "Missing ')'")))
   }
+
+  fun `test the images go into the request`() {
+    val image = dev.restudio.data.ai.agent.AgentImage("image/png", "iVBORw0KGgo=")
+    val messages = listOf(AgentMessage(AgentRole.USER, "What is on the screen?", images = listOf(image)))
+    val openAi = AgentChat(AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://localhost/v1", "m", null, 100)).body("sys", messages, emptyList())
+    val content = openAi.getAsJsonArray("messages")[1].asJsonObject.getAsJsonArray("content")
+    assertEquals("What is on the screen?", content[0].asJsonObject.get("text").asString)
+    assertEquals("data:image/png;base64,iVBORw0KGgo=", content[1].asJsonObject.getAsJsonObject("image_url").get("url").asString)
+
+    val anthropic = AgentChat(AiEndpoint(AiProvider.ANTHROPIC, "http://localhost", "m", "k", 100)).body("sys", messages, emptyList())
+    val blocks = anthropic.getAsJsonArray("messages")[0].asJsonObject.getAsJsonArray("content")
+    assertEquals("image", blocks[0].asJsonObject.get("type").asString)
+    assertEquals("iVBORw0KGgo=", blocks[0].asJsonObject.getAsJsonObject("source").get("data").asString)
+    assertEquals("What is on the screen?", blocks[1].asJsonObject.get("text").asString)
+
+    // A message without images keeps the plain text content.
+    val plain = AgentChat(AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://localhost/v1", "m", null, 100)).body("sys", listOf(AgentMessage(AgentRole.USER, "Hi")), emptyList())
+    assertEquals("Hi", plain.getAsJsonArray("messages")[1].asJsonObject.get("content").asString)
+  }
+
+  fun `test an attached image goes into the message as an image`() {
+    val png = root.resolve("screen.png")
+    Files.write(png, byteArrayOf(-119, 80, 78, 71, 13, 10, 26, 10))
+    val text = root.resolve("notes.txt")
+    Files.writeString(text, "note")
+    val message = AgentAttachments.message("Look at it.", listOf(png, text))
+    assertTrue(message, message.contains("Attached image ${png.toAbsolutePath().normalize()}. The image is in this message."))
+    assertTrue(message, message.contains("```\nnote\n```"))
+    val images = AgentAttachments.images(listOf(png, text))
+    assertEquals(listOf(dev.restudio.data.ai.agent.AgentImage("image/png", "iVBORw0KGgo=")), images)
+    assertEquals(AgentSession.IMAGE_TOKENS + AgentSession.estimate("x") + 4, AgentSession.estimate(AgentMessage(AgentRole.USER, "x", images = images)))
+  }
+
+  fun `test rename_symbol checks the new name and needs the IDE`() {
+    var asked: Triple<String, java.nio.file.Path?, String>? = null
+    val ide = object : AgentHost by host {
+      override fun rename(name: String, file: java.nio.file.Path?, newName: String): String {
+        asked = Triple(name, file, newName)
+        return "Renamed $name to $newName in 2 files"
+      }
+    }
+    assertEquals("Renamed findById to findUser in 2 files", AgentTools(root, ide).call(AgentToolCall("1", "rename_symbol", """{"name":"findById","new_name":"findUser","path":"src/Repo.kt"}""")).text)
+    assertEquals(Triple("findById", root.resolve("src/Repo.kt").toAbsolutePath().normalize(), "findUser"), asked)
+    assertTrue(AgentTools(root, ide).call(AgentToolCall("2", "rename_symbol", """{"name":"a","new_name":"two words"}""")).isError)
+    assertTrue(AgentTools(root, host).call(AgentToolCall("3", "rename_symbol", """{"name":"a","new_name":"b"}""")).isError)
+    // The plan mode does not rename.
+    assertTrue(AgentTools(root, ide, readOnly = { true }).definitions().none { it.name == "rename_symbol" })
+  }
 }

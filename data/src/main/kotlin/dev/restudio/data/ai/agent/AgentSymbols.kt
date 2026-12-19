@@ -76,7 +76,14 @@ object AgentSymbols {
     return AgentUsage(path, line + 1, if (text.length > 200) text.take(200) + "…" else text)
   }
 
-  private fun declarations(project: Project, query: String): List<Pair<AgentSymbol, PsiElement>> {
+  /**
+   * The declarations with exactly the name [query] for a rename. [file], when it is given, keeps only the declarations
+   * in that file. Call it in a read action in smart mode.
+   */
+  fun renameTargets(project: Project, query: String, file: Path?): List<Pair<AgentSymbol, PsiElement>> =
+    declarations(project, query, exact = true).filter { file == null || it.first.path == file || runCatching { it.first.path.toRealPath() == file.toRealPath() }.getOrDefault(false) }
+
+  private fun declarations(project: Project, query: String, exact: Boolean = false): List<Pair<AgentSymbol, PsiElement>> {
     val scope = GlobalSearchScope.projectScope(project)
     val kinds = listOf("class" to ChooseByNameContributor.CLASS_EP_NAME.extensionList, "symbol" to ChooseByNameContributor.SYMBOL_EP_NAME.extensionList)
     val names = LinkedHashSet<String>()
@@ -84,7 +91,7 @@ object AgentSymbols {
       if (contributor is ChooseByNameContributorEx) contributor.processNames({ names.add(it); true }, scope, null)
       else names.addAll(contributor.getNames(project, false))
     }
-    val chosen = matchingNames(names, query)
+    val chosen = if (exact) names.filter { it == query } else matchingNames(names, query)
     val result = LinkedHashMap<String, Pair<AgentSymbol, PsiElement>>()
     for (name in chosen) for ((kind, contributors) in kinds) for (contributor in contributors) {
       if (result.size >= MAX_RESULTS) break

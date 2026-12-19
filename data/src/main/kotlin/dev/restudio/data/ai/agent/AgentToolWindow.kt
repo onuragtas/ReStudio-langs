@@ -322,10 +322,10 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     input.requestFocusInWindow()
   }
 
-  /** Cmd+V or Ctrl+V with copied files attaches the files. A paste of text goes into the input as before. */
+  /** Cmd+V or Ctrl+V with copied files or a copied image attaches them. A paste of text goes into the input as before. */
   private val filePaste = object : com.intellij.ide.PasteProvider {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
-    override fun isPastePossible(dataContext: com.intellij.openapi.actionSystem.DataContext) = clipboardFiles().isNotEmpty()
+    override fun isPastePossible(dataContext: com.intellij.openapi.actionSystem.DataContext) = clipboardHasAttachment()
     override fun isPasteEnabled(dataContext: com.intellij.openapi.actionSystem.DataContext) = isPastePossible(dataContext)
     override fun performPaste(dataContext: com.intellij.openapi.actionSystem.DataContext) {
       pasteFiles()
@@ -333,15 +333,31 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   }
 
   override fun uiDataSnapshot(sink: com.intellij.openapi.actionSystem.DataSink) {
-    if (clipboardFiles().isNotEmpty()) sink[com.intellij.openapi.actionSystem.PlatformDataKeys.PASTE_PROVIDER] = filePaste
+    if (clipboardHasAttachment()) sink[com.intellij.openapi.actionSystem.PlatformDataKeys.PASTE_PROVIDER] = filePaste
   }
 
   /** Attaches the copied files. Gives false when the clipboard has no files. */
   @org.jetbrains.annotations.VisibleForTesting
   fun pasteFiles(): Boolean {
-    val files = clipboardFiles()
+    val files = clipboardFiles().ifEmpty { listOfNotNull(clipboardImage()) }
     files.forEach(::attach)
     return files.isNotEmpty()
+  }
+
+  /** True when the clipboard has files, or an image without text, for example a screenshot. */
+  private fun clipboardHasAttachment(): Boolean {
+    if (clipboardFiles().isNotEmpty()) return true
+    val manager = com.intellij.openapi.ide.CopyPasteManager.getInstance()
+    return manager.areDataFlavorsAvailable(java.awt.datatransfer.DataFlavor.imageFlavor) &&
+           !manager.areDataFlavorsAvailable(java.awt.datatransfer.DataFlavor.stringFlavor)
+  }
+
+  /** A copied image, for example a screenshot, as a PNG file in the config folder. Null when the clipboard has no image. */
+  private fun clipboardImage(): Path? {
+    if (!clipboardHasAttachment()) return null
+    val manager = com.intellij.openapi.ide.CopyPasteManager.getInstance()
+    val image = manager.getContents<java.awt.Image>(java.awt.datatransfer.DataFlavor.imageFlavor) ?: return null
+    return AgentImages.save(image, com.intellij.openapi.application.PathManager.getConfigDir().resolve("restudio-agent").resolve("images"))
   }
 
   @get:org.jetbrains.annotations.VisibleForTesting
@@ -476,7 +492,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     status.text = DataBundle.message("agent.status.working")
     val message = AgentAttachments.message(AgentSnippet.message(task, selected), files, AiSettings.agentContextTokens)
     val label = runCatching { com.intellij.history.LocalHistory.getInstance().putSystemLabel(project, DataBundle.message("agent.label", chatTitle)) }.getOrNull()
-    running = ApplicationManager.getApplication().executeOnPooledThread { runTask(message, label) }
+    running = ApplicationManager.getApplication().executeOnPooledThread { runTask(message, label, AgentAttachments.images(files)) }
   }
 
   /** Continues the conversation after an error, without a new message. */
@@ -489,7 +505,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     running = ApplicationManager.getApplication().executeOnPooledThread { runTask(null, label) }
   }
 
-  private fun runTask(task: String?, label: com.intellij.history.Label?) {
+  private fun runTask(task: String?, label: com.intellij.history.Label?, images: List<AgentImage> = emptyList()) {
     val setup = setup()
     val host = setup.host
     val listener = object : AgentListener {
@@ -571,7 +587,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       }
     }
     try {
-      session.run(setup.setup, task, listener) { cancelled.get() }
+      session.run(setup.setup, task, listener, { cancelled.get() }, images)
     }
     catch (_: CancellationException) {
       later { append("\n" + DataBundle.message("agent.stopped") + "\n\n", Style.ERROR) }
@@ -854,6 +870,56 @@ class IdeAgentHost(
   override fun findSymbols(query: String): List<AgentSymbol> = AgentSymbols.find(project, query)
 
   override fun findUsages(query: String): AgentUsages = AgentSymbols.usages(project, query)
+
+  override fun rename(name: String, file: Path?, newName: String): String {
+    class Target(val element: com.intellij.psi.SmartPsiElementPointer<com.intellij.psi.PsiElement>, val symbol: AgentSymbol, val files: Set<Path>)
+    val found = com.intellij.openapi.application.ReadAction.nonBlocking<List<Target>> {
+      AgentSymbols.renameTargets(project, name, file).map { (symbol, element) ->
+        val files = LinkedHashSet<Path>()
+        files.add(symbol.path)
+        com.intellij.psi.search.searches.ReferencesSearch.search(element, com.intellij.psi.search.GlobalSearchScope.projectScope(project)).forEach(com.intellij.util.Processor { reference ->
+          reference.element.containingFile?.virtualFile?.let { runCatching { it.toNioPath() }.getOrNull() }?.let(files::add)
+          files.size < 1_000
+        })
+        Target(com.intellij.psi.SmartPointerManager.createPointer(element), symbol, files)
+      }
+    }.inSmartMode(project).executeSynchronously()
+    val base = Path.of(project.basePath ?: "")
+    if (found.isEmpty()) return "No declaration with exactly the name $name. Use find_symbol to see the names."
+    if (found.size > 1) return "More declarations have the name $name. Give the path of one:\n" + AgentSymbols.format(found.map { it.symbol }, base)
+    val target = found.single()
+    if (mode() != AgentMode.AUTO_EDIT && mode() != AgentMode.FULL_AUTO) {
+      var accepted = false
+      ApplicationManager.getApplication().invokeAndWait({
+        accepted = Messages.showYesNoDialog(project, DataBundle.message("agent.rename.message", name, newName, target.files.size),
+                                            DataBundle.message("agent.rename.title"), Messages.getQuestionIcon()) == Messages.YES
+      }, ModalityState.defaultModalityState())
+      if (!accepted) return AgentTools.REJECTED
+    }
+    synchronized(changed) { target.files.forEach { if (it !in changed) changed[it] = true } }
+    var error: String? = null
+    ApplicationManager.getApplication().invokeAndWait({
+      val element = target.element.element
+      if (element == null) {
+        error = "The declaration is gone. Use find_symbol again."
+        return@invokeAndWait
+      }
+      try {
+        val rename = com.intellij.refactoring.RefactoringFactory.getInstance(project).createRename(element, newName, false, false)
+        rename.isPreviewUsages = false
+        rename.run()
+        // The rename changes many files. The save puts them on the disk, so commands and git see the change.
+        FileDocumentManager.getInstance().saveAllDocuments()
+      }
+      catch (e: Exception) {
+        if (e is com.intellij.openapi.progress.ProcessCanceledException) throw e
+        error = e.message ?: e.javaClass.simpleName
+      }
+    }, ModalityState.defaultModalityState())
+    error?.let { return "Error: the rename failed: $it" }
+    val shown = target.files.joinToString("\n") { path -> base.relativize(path).toString().takeIf { path.startsWith(base) } ?: path.toString() }
+    return "Renamed $name to $newName in ${target.files.size} files:\n$shown"
+  }
 
   /** Runs the highlighting passes of the IDE on the file, like the code analysis before a commit. */
   override fun problems(path: Path, warnings: Boolean): List<AgentProblem>? {

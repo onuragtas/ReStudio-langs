@@ -75,9 +75,9 @@ class AgentSession {
    * Runs the task. A null [task] continues the conversation as it is, for example after an error. The call blocks
    * until the model ends, so do not call it on the EDT.
    */
-  fun run(setup: AgentSetup, task: String?, listener: AgentListener, cancelled: () -> Boolean = { false }) {
+  fun run(setup: AgentSetup, task: String?, listener: AgentListener, cancelled: () -> Boolean = { false }, images: List<AgentImage> = emptyList()) {
     val (chat, tools, system, maxSteps) = setup
-    if (task != null) add(AgentMessage(AgentRole.USER, task))
+    if (task != null) add(AgentMessage(AgentRole.USER, task, images = images))
     val definitions = tools.definitions()
     val fixed = estimate(system) + estimate(definitions.joinToString { it.name + it.description + it.schema })
     for (step in 1..maxSteps) {
@@ -151,7 +151,11 @@ class AgentSession {
 
     fun estimate(text: String): Int = text.length / 4 + 1
 
-    fun estimate(message: AgentMessage): Int = estimate(message.text) + message.calls.sumOf { estimate(it.name + it.arguments) } + 4
+    /** The tokens of one image. Models need about 500 to 1,600 tokens for one image. */
+    const val IMAGE_TOKENS = 1_200
+
+    fun estimate(message: AgentMessage): Int = estimate(message.text) + message.calls.sumOf { estimate(it.name + it.arguments) } + 4 +
+                                               message.images.size * IMAGE_TOKENS
 
     /** The system prompt. It is short, because local models follow a long prompt badly. */
     /** The rule of the plan mode for the system prompt. */

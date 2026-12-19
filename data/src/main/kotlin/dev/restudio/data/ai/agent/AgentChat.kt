@@ -26,7 +26,12 @@ data class AgentMessage(
   val calls: List<AgentToolCall> = emptyList(),
   val callId: String? = null,
   val toolName: String? = null,
+  /** The images of a user message, for a model that reads images. A saved chat does not keep them. */
+  val images: List<AgentImage> = emptyList(),
 )
+
+/** One image of a message: the media type, for example image/png, and the bytes in Base64. */
+data class AgentImage(val mediaType: String, val base64: String)
 
 /** A tool that the model can call. [schema] is the JSON schema of the arguments. */
 data class AgentTool(val name: String, val description: String, val schema: JsonObject)
@@ -138,7 +143,19 @@ class AgentChat(
         when (message.role) {
           AgentRole.USER -> {
             addProperty("role", "user")
-            addProperty("content", message.text)
+            if (message.images.isEmpty()) addProperty("content", message.text)
+            else add("content", JsonArray().apply {
+              add(JsonObject().apply {
+                addProperty("type", "text")
+                addProperty("text", message.text)
+              })
+              message.images.forEach { image ->
+                add(JsonObject().apply {
+                  addProperty("type", "image_url")
+                  add("image_url", JsonObject().apply { addProperty("url", "data:${image.mediaType};base64,${image.base64}") })
+                })
+              }
+            })
           }
           AgentRole.ASSISTANT -> {
             addProperty("role", "assistant")
@@ -190,7 +207,23 @@ class AgentChat(
       add(JsonObject().apply {
         if (message.role == AgentRole.USER) {
           addProperty("role", "user")
-          addProperty("content", message.text)
+          if (message.images.isEmpty()) addProperty("content", message.text)
+          else add("content", JsonArray().apply {
+            message.images.forEach { image ->
+              add(JsonObject().apply {
+                addProperty("type", "image")
+                add("source", JsonObject().apply {
+                  addProperty("type", "base64")
+                  addProperty("media_type", image.mediaType)
+                  addProperty("data", image.base64)
+                })
+              })
+            }
+            add(JsonObject().apply {
+              addProperty("type", "text")
+              addProperty("text", message.text)
+            })
+          })
           return@apply
         }
         addProperty("role", "assistant")

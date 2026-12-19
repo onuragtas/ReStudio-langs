@@ -76,6 +76,13 @@ interface AgentHost {
   /** The declarations with the name [query] and the places that use them. Null when the host has no index. */
   fun findUsages(query: String): AgentUsages? = null
 
+  /**
+   * Renames the declaration [name] to [newName] with the rename refactoring of the IDE, so each usage changes too.
+   * [file] picks one declaration when more have the name. It gives the text for the model, or null when the host has
+   * no refactoring.
+   */
+  fun rename(name: String, file: Path?, newName: String): String? = null
+
   companion object {
     private val windows = System.getProperty("os.name").startsWith("Windows")
 
@@ -214,6 +221,17 @@ class AgentTools(
       schema("name" to prop("string", "The name of the declaration, for example findById."), required = listOf("name")),
     ))
     add(AgentTool(
+      "rename_symbol",
+      "Renames a class, a function, a method, a field or a variable with the rename refactoring of the IDE. " +
+      "The IDE changes the declaration and each usage in the project, also in other files. Use it, not edit_file, for a rename.",
+      schema(
+        "name" to prop("string", "The current name of the declaration."),
+        "new_name" to prop("string", "The new name."),
+        "path" to prop("string", "Optional. The file of the declaration, relative to the project root, when more declarations have the name."),
+        required = listOf("name", "new_name"),
+      ),
+    ))
+    add(AgentTool(
       "get_problems",
       "Gives the errors and the warnings that the IDE finds in a file, with the line numbers. " +
       "The IDE uses the code analysis of the language, so it finds errors without a build.",
@@ -320,6 +338,12 @@ class AgentTools(
     "get_problems" -> problems(arguments.required("path"))
     "find_symbol" -> findSymbol(arguments.required("name"))
     "find_usages" -> findUsages(arguments.required("name"))
+    "rename_symbol" -> {
+      val newName = arguments.required("new_name")
+      if (!Regex("[\\p{L}_$][\\p{L}\\p{N}_$]*").matches(newName)) throw AgentToolError("new_name must be one identifier: $newName")
+      host.rename(arguments.required("name"), arguments.text("path")?.let(::resolve), newName)
+        ?: throw AgentToolError("The IDE refactoring is not available here. Use edit_file.")
+    }
     "edit_file" -> editFile(arguments.required("path"), arguments.required("old_text", trim = false), arguments.raw("new_text") ?: throw AgentToolError("new_text is missing"))
     "write_file" -> writeFile(arguments.required("path"), arguments.raw("content") ?: throw AgentToolError("content is missing"))
     "run_command" -> runCommand(arguments.required("command"), timeout(arguments), remote = false)
@@ -567,7 +591,7 @@ class AgentTools(
 
   companion object {
     /** The tools that the plan mode does not give. */
-    val CHANGING_TOOLS = setOf("edit_file", "write_file", "run_command", "run_remote")
+    val CHANGING_TOOLS = setOf("edit_file", "write_file", "rename_symbol", "run_command", "run_remote")
 
     /** The most problems that a tool result shows. */
     const val MAX_PROBLEMS = 30
