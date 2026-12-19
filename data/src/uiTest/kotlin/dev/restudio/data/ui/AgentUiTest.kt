@@ -83,8 +83,12 @@ class AgentUiTest {
         ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-window.png"))
 
         // The chat is saved. A new chat clears the panel, and the history opens the saved chat again.
-        ui.x("//div[@class='ActionButton' and @accessiblename='New Chat']").click()
-        waitFor("The new chat is empty", 10.seconds, getter = { transcript.text }) { it.isBlank() }
+        // The toolbar enables "New Chat" a moment after the task ends, so the test clicks again until the panel is empty.
+        val newChat = ui.x("//div[@class='ActionButton' and @accessiblename='New Chat']")
+        waitFor("The new chat is empty", 30.seconds, interval = 1.seconds, getter = { transcript.text }) {
+          if (it.isNotBlank()) newChat.click()
+          it.isBlank()
+        }
         ui.x("//div[@class='ActionButton' and @accessiblename='Chat History']").click()
         val list = ui.x("//div[@class='HeavyWeightWindow']//div[@class='MyList' or @class='JBList']")
         waitFor("The history shows the chat", 10.seconds) { list.present() && list.getAllTexts().any { "Change the README text." in it.text } }
