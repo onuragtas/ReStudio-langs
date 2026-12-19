@@ -117,6 +117,24 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
             .comment(DataBundle.message("ai.settings.agent.data.comment"), COMMENT_WIDTH)
         }
       }
+      group(DataBundle.message("ai.settings.completion")) {
+        lateinit var on: com.intellij.ui.dsl.builder.Cell<javax.swing.JCheckBox>
+        row {
+          on = checkBox(DataBundle.message("ai.settings.completion.enabled")).bindSelected(AiSettings::completionEnabled)
+            .comment(DataBundle.message("ai.settings.completion.enabled.comment"), COMMENT_WIDTH)
+        }
+        row(DataBundle.message("ai.settings.completion.url")) {
+          textField().bindText(AiSettings::completionBaseUrl).align(AlignX.FILL)
+            .applyToComponent { emptyText.text = "http://localhost:8012" }
+            .comment(DataBundle.message("ai.settings.completion.url.comment"), COMMENT_WIDTH)
+        }.enabledIf(on.selected)
+        row(DataBundle.message("ai.settings.completion.model")) {
+          textField().bindText(AiSettings::completionModel).columns(30)
+        }.enabledIf(on.selected)
+        row(DataBundle.message("ai.settings.completion.delay")) {
+          intTextField(0..5_000).bindIntText(AiSettings::completionDelay).columns(6)
+        }.enabledIf(on.selected)
+      }
       group(DataBundle.message("ai.settings.mcp")) {
         lateinit var enabled: com.intellij.ui.dsl.builder.Cell<javax.swing.JCheckBox>
         row {

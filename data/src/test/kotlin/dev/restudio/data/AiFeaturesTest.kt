@@ -7,6 +7,9 @@ import com.intellij.util.xmlb.XmlSerializer
 import com.sun.net.httpserver.HttpServer
 import dev.restudio.data.ai.AiAccess
 import dev.restudio.data.ai.AiClient
+import dev.restudio.data.ai.AiCompletionClient
+import dev.restudio.data.ai.AiCompletionContext
+import dev.restudio.data.ai.AiCompletionText
 import dev.restudio.data.ai.AiEndpoint
 import dev.restudio.data.ai.AiException
 import dev.restudio.data.ai.AiPrompts
@@ -117,6 +120,84 @@ class AiFeaturesTest : BasePlatformTestCase() {
       }
     }
     Files.deleteIfExists(file)
+  }
+
+  fun `test the completion text fits at the caret`() {
+    assertEquals("a + b", AiCompletionText.clean("a + b<|endoftext|>junk", ""))
+    // A blank line ends the completion, and the rest of the line is not written two times.
+    assertEquals("total(items)", AiCompletionText.clean("total(items))\n\nfun other() {}", ")"))
+    assertEquals("\n  return x\n}", AiCompletionText.clean("\n  return x\n}\n\n\nclass B", ""))
+    assertEquals("", AiCompletionText.clean("   \n", ""))
+    assertEquals(AiCompletionText.MAX_LINES, AiCompletionText.clean((1..30).joinToString("\n") { "line $it" }, "").lines().size)
+    assertEquals("x", AiCompletionText.clean("<fim_middle>x<|file_sep|>other file", ""))
+  }
+
+  fun `test the completion context keeps whole lines`() {
+    val text = "a".repeat(AiCompletionClient.MAX_PREFIX) + "\nfun f() {\n  val x = |\n}\n" + "b".repeat(AiCompletionClient.MAX_SUFFIX) + "\nend"
+    val offset = text.indexOf('|')
+    val context = AiCompletionClient.context(text, offset)
+    assertEquals("fun f() {\n  val x = ", context.prefix)
+    assertEquals("|\n}", context.suffix)
+    assertFalse(context.suffix.endsWith("end"))
+    assertEquals(AiCompletionContext("ab", "cd"), AiCompletionClient.context("abcd", 2))
+  }
+
+  fun `test the completion finds the API of the server`() {
+    val infill = java.util.concurrent.CopyOnWriteArrayList<JsonObject>()
+    val completions = java.util.concurrent.CopyOnWriteArrayList<JsonObject>()
+    fun serve(withInfill: Boolean): HttpServer {
+      val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+      server.createContext("/") { exchange ->
+        val body = JsonParser.parseString(exchange.requestBody.readAllBytes().decodeToString()).asJsonObject
+        val (status, answer) = when {
+          exchange.requestURI.path == "/infill" && withInfill -> { infill.add(body); 200 to """{"content":"a + b\n\nmore"}""" }
+          exchange.requestURI.path == "/v1/completions" -> { completions.add(body); 200 to """{"choices":[{"text":"a - b"}]}""" }
+          else -> 404 to "not found"
+        }
+        exchange.sendResponseHeaders(status, 0)
+        exchange.responseBody.use { it.write(answer.toByteArray()) }
+      }
+      server.start()
+      return server
+    }
+    val llama = serve(true)
+    val ollama = serve(false)
+    try {
+      val context = AiCompletionContext("return ", "\n")
+      assertEquals("a + b", AiCompletionClient("http://127.0.0.1:${llama.address.port}/v1", "m").complete(context).get())
+      assertEquals("return ", infill.single().get("input_prefix").asString)
+      assertEquals(AiCompletionClient.MAX_TOKENS, infill.single().get("n_predict").asInt)
+      // A server without /infill gets the request of the OpenAI completions API, with the suffix.
+      val client = AiCompletionClient("http://127.0.0.1:${ollama.address.port}/v1", "qwen2.5-coder:1.5b")
+      assertEquals("a - b", client.complete(context).get())
+      assertEquals("a - b", client.complete(context).get())
+      assertEquals(2, completions.size)
+      assertEquals("qwen2.5-coder:1.5b", completions[0].get("model").asString)
+      assertEquals("\n", completions[0].get("suffix").asString)
+      assertEquals(1, infill.size)
+    }
+    finally {
+      llama.stop(0)
+      ollama.stop(0)
+      AiCompletionClient.reset()
+    }
+  }
+
+  fun `test the completion setting needs a server`() {
+    AiSettings.completionEnabled = true
+    try {
+      AiSettings.provider = AiProvider.ANTHROPIC
+      assertFalse(AiSettings.completionAvailable)
+      AiSettings.completionBaseUrl = "http://localhost:8012"
+      assertTrue(AiSettings.completionAvailable)
+      AiSettings.completionBaseUrl = ""
+      AiSettings.provider = AiProvider.OPENAI_COMPATIBLE
+      assertTrue(AiSettings.completionAvailable)
+    }
+    finally {
+      AiSettings.completionEnabled = false
+      AiSettings.provider = AiProvider.OFF
+    }
   }
 
   fun `test the answer text`() {

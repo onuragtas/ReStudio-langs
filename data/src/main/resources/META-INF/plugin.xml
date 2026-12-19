@@ -26,6 +26,7 @@
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
+    <inline.completion.provider implementation="dev.restudio.data.ai.AiInlineCompletionProvider"/>
     <toolWindow id="Databases" anchor="left" icon="AllIcons.Nodes.DataTables"
                 factoryClass="dev.restudio.data.ui.DataToolWindowFactory"/>
     <toolWindow id="AI Agent" anchor="right" icon="AllIcons.Actions.Lightning" doNotActivateOnStart="true"

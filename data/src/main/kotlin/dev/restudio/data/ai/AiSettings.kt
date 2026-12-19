@@ -139,6 +139,43 @@ object AiSettings {
       ?: dev.restudio.data.ai.agent.AgentMode.ASK
     set(value) = properties.setValue(PREFIX + "agent.mode", value.name, dev.restudio.data.ai.agent.AgentMode.ASK.name)
 
+  /** True when the editor shows the completions of the local model. */
+  var completionEnabled: Boolean
+    get() = properties.getBoolean(PREFIX + "completion.enabled", false)
+    set(value) = properties.setValue(PREFIX + "completion.enabled", value, false)
+
+  /** The server of the code completion. Empty means the server of the OpenAI-compatible provider. */
+  var completionBaseUrl: String
+    get() = properties.getValue(PREFIX + "completion.baseUrl").orEmpty()
+    set(value) {
+      properties.setValue(PREFIX + "completion.baseUrl", value.trim(), "")
+      AiCompletionClient.reset()
+    }
+
+  /** The model of the code completion. Empty means the model of the provider, or the model that the server has. */
+  var completionModel: String
+    get() = properties.getValue(PREFIX + "completion.model").orEmpty()
+    set(value) = properties.setValue(PREFIX + "completion.model", value.trim(), "")
+
+  /** The time after the last key before the completion request, in milliseconds. */
+  var completionDelay: Int
+    get() = properties.getInt(PREFIX + "completion.delay", DEFAULT_COMPLETION_DELAY)
+    set(value) = properties.setValue(PREFIX + "completion.delay", value, DEFAULT_COMPLETION_DELAY)
+
+  /** True when the completion is on and has a server. */
+  val completionAvailable: Boolean
+    get() = completionEnabled && (completionBaseUrl.isNotEmpty() || provider == AiProvider.OPENAI_COMPATIBLE)
+
+  /** The client of the code completion. It reads the API key from the password safe, so do not call it on the EDT. */
+  fun completionClient(): AiCompletionClient {
+    val own = completionBaseUrl.isNotEmpty()
+    return AiCompletionClient(
+      if (own) completionBaseUrl else effectiveBaseUrl,
+      completionModel.ifEmpty { if (own) "" else effectiveModel },
+      if (own) null else AiSecrets.apiKey,
+    )
+  }
+
   val agentAllowedCommandList: List<String> get() = agentAllowedCommands.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
   val enabled: Boolean get() = provider != AiProvider.OFF
@@ -149,6 +186,7 @@ object AiSettings {
 
   const val DEFAULT_MAX_TOKENS = 16_000
   const val DEFAULT_AGENT_CONTEXT = 32_768
+  const val DEFAULT_COMPLETION_DELAY = 300
   const val DEFAULT_AGENT_STEPS = 40
   const val DEFAULT_AGENT_COMMANDS = "git status\ngit diff\ngit log\nls\npwd"
 }
