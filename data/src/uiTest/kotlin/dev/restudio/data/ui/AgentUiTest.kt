@@ -14,6 +14,7 @@ import com.sun.net.httpserver.HttpServer
 import org.junit.jupiter.api.Test
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -441,6 +442,88 @@ class AgentUiTest {
         check("docs: add the README" in prompt && "readme text" in prompt && "+ReStudio agent UI test project." in prompt) { prompt }
         Thread.sleep(1000)
         ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("ai-commit-message.png"))
+      }
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  @Test
+  fun agentRunsARunConfiguration() {
+    val requests = CopyOnWriteArrayList<String>()
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      val request = exchange.requestBody.readAllBytes().decodeToString()
+      requests.add(request)
+      val events = when {
+        "\"tool_call_id\":\"call_2\"" in request -> listOf("""{"choices":[{"index":0,"delta":{"content":"The greeting run failed with exit code 3."},"finish_reason":"stop"}]}""")
+        "\"tool_call_id\":\"call_1\"" in request -> listOf(
+          """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_2","type":"function","function":{"name":"run_configuration","arguments":"{\"name\":\"Greeting\"}"}}]},"finish_reason":"tool_calls"}]}""",
+        )
+        else -> listOf(
+          """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"list_run_configurations","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}""",
+        )
+      }
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { out -> out.write((events.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n").toByteArray()) }
+    }
+    server.start()
+    try {
+      val project = UiTestIde.newProject("agent-run")
+      // A shared run configuration of the Shell Script plugin. It runs the script text without the terminal.
+      val runFolder = project.resolve(".run")
+      Files.createDirectories(runFolder)
+      Files.writeString(runFolder.resolve("Greeting.run.xml"), """
+        <component name="ProjectRunConfigurationManager">
+          <configuration default="false" name="Greeting" type="ShConfigurationType">
+            <option name="SCRIPT_TEXT" value="echo hello from the run; exit 3" />
+            <option name="INDEPENDENT_SCRIPT_PATH" value="true" />
+            <option name="SCRIPT_PATH" value="" />
+            <option name="SCRIPT_OPTIONS" value="" />
+            <option name="INDEPENDENT_SCRIPT_WORKING_DIRECTORY" value="true" />
+            <option name="SCRIPT_WORKING_DIRECTORY" value="${'$'}PROJECT_DIR${'$'}" />
+            <option name="INDEPENDENT_INTERPRETER_PATH" value="true" />
+            <option name="INTERPRETER_PATH" value="" />
+            <option name="INTERPRETER_OPTIONS" value="" />
+            <option name="EXECUTE_IN_TERMINAL" value="false" />
+            <option name="EXECUTE_SCRIPT_FILE" value="false" />
+            <envs />
+            <method v="2" />
+          </configuration>
+        </component>
+      """.trimIndent())
+      val properties = mapOf(
+        "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+        "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
+        "restudio.data.ai.model" to "test-model",
+      )
+      UiTestIde.run("agentRunsARunConfiguration", project, properties = properties) {
+        waitForProjectOpen(3.minutes)
+        resizeIde(1440, 860)
+        waitFor("The AI Agent tool window opens", 2.minutes, interval = 2.seconds) {
+          runCatching { openToolWindow("AI Agent") }
+          ui.xx("//div[@accessiblename='Agent task']").list().isNotEmpty()
+        }
+        ui.textComponent("//div[@accessiblename='Agent task']").text = "Run the greeting."
+        val send = ui.x("//div[@class='JButton' and @visible_text='Send']")
+        withContext(OnDispatcher.EDT) { cast(send.component, RemoteButton::class).doClick() }
+
+        val dialog = "//div[@title='AI Agent Wants to Run a Run Configuration']"
+        waitFor("The agent asks to run the configuration", 2.minutes) { ui.xx(dialog).list().isNotEmpty() }
+        Thread.sleep(1000)
+        ScreenReference.paint(ui.x("$dialog//div[@class='DialogRootPane']"), UiTestIde.screenshotDir.resolve("agent-run-approval.png"))
+        val run = ui.x("$dialog//div[@class='JButton' and @visible_text='Run']")
+        withContext(OnDispatcher.EDT) { cast(run.component, RemoteButton::class).doClick() }
+
+        val transcript = ui.textComponent("//div[@accessiblename='Agent conversation']")
+        waitFor("The agent answers", 2.minutes, getter = { transcript.text }) { "The greeting run failed with exit code 3." in it }
+        val list = requests.first { "\"tool_call_id\":\"call_1\"" in it }
+        check("Greeting (Shell Script)" in list) { list }
+        val result = requests.first { "\"tool_call_id\":\"call_2\"" in it }
+        check("The run configuration Greeting stopped. Exit code 3." in result && "hello from the run" in result) { result }
+        Thread.sleep(1000)
+        ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-run-configuration.png"))
       }
     }
     finally {

@@ -12,6 +12,7 @@
   <depends>org.jetbrains.plugins.textmate</depends>
   <depends optional="true" config-file="data-gitlab.xml">org.jetbrains.plugins.gitlab</depends>
   <depends optional="true" config-file="data-github.xml">org.jetbrains.plugins.github</depends>
+  <depends optional="true" config-file="data-testrunner.xml">com.intellij.platform.testRunner</depends>
 
   <resource-bundle>messages.DataBundle</resource-bundle>
 

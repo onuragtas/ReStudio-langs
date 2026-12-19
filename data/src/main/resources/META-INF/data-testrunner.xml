@@ -1,0 +1,6 @@
+<idea-plugin>
+  <projectListeners>
+    <listener class="dev.restudio.data.ai.agent.AgentTestListener"
+              topic="com.intellij.execution.testframework.sm.runner.SMTRunnerEventsListener"/>
+  </projectListeners>
+</idea-plugin>

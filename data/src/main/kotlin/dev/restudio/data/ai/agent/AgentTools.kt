@@ -92,6 +92,15 @@ interface AgentHost {
    */
   fun rename(name: String, file: Path?, newName: String): String? = null
 
+  /** The run configurations of the IDE. Null when the host has none. */
+  fun runConfigurations(): List<AgentRunConfiguration>? = null
+
+  /** Asks the user to run the run configuration [name]. */
+  fun approveRunConfiguration(name: String): Boolean = approveCommand("Run configuration: $name")
+
+  /** Runs the run configuration [name] and waits until it stops. Null when the host has no run configurations. */
+  fun runConfiguration(name: String, timeoutSeconds: Long): AgentRunResult? = null
+
   companion object {
     private val windows = System.getProperty("os.name").startsWith("Windows")
 
@@ -259,6 +268,23 @@ class AgentTools(
       schema("path" to prop("string", "Optional. A folder or a file, relative to the project root. The default is the whole project.")),
     ))
     add(AgentTool(
+      "list_run_configurations",
+      "Lists the run configurations of the IDE: the tests, the builds and the applications that the project defines. " +
+      "Use run_configuration to run one.",
+      schema(),
+    ))
+    add(AgentTool(
+      "run_configuration",
+      "Runs a run configuration of the IDE, as the Run button does, and waits until it stops. It gives the exit code, " +
+      "the test results with the failed tests, and the output. Use it to run the tests of the project. The user must accept it. " +
+      "Do not run a configuration that does not stop, such as a server.",
+      schema(
+        "name" to prop("string", "The name of the run configuration, from list_run_configurations."),
+        "timeout_seconds" to prop("integer", "Stops the run after this time. The default is $COMMAND_TIMEOUT, the maximum is $MAX_COMMAND_TIMEOUT."),
+        required = listOf("name"),
+      ),
+    ))
+    add(AgentTool(
       "edit_file",
       "Replaces one exact text of a file with a new text. old_text must occur exactly once: include enough lines to make it unique. " +
       "The user sees the change and can reject it.",
@@ -361,6 +387,8 @@ class AgentTools(
     "search" -> search(arguments.required("text", trim = false), arguments.text("path"), arguments.bool("regex"))
     "get_problems" -> problems(arguments.required("path"))
     "get_changes" -> changes(arguments.text("path"))
+    "list_run_configurations" -> runConfigurations()
+    "run_configuration" -> runConfiguration(arguments.required("name"), timeout(arguments))
     "find_symbol" -> findSymbol(arguments.required("name"))
     "find_usages" -> findUsages(arguments.required("name"))
     "rename_symbol" -> {
@@ -528,6 +556,24 @@ class AgentTools(
     return diff.ifBlank { "No uncommitted changes in ${path ?: "the project"}." }
   }
 
+  private fun configurations(): List<AgentRunConfiguration> =
+    host.runConfigurations() ?: throw AgentToolError("The IDE has no run configurations here. Use run_command.")
+
+  private fun runConfigurations(): String {
+    val configurations = configurations()
+    if (configurations.isEmpty()) return "The project has no run configurations. Use run_command."
+    return configurations.joinToString("\n") { "${it.name} (${it.type})" }
+  }
+
+  private fun runConfiguration(name: String, timeout: Int): String {
+    val configurations = configurations()
+    val configuration = configurations.firstOrNull { it.name == name } ?: configurations.firstOrNull { it.name.equals(name, ignoreCase = true) }
+                        ?: throw AgentToolError("No run configuration $name. Use list_run_configurations.")
+    if (!host.approveRunConfiguration(configuration.name)) return REJECTED
+    val result = host.runConfiguration(configuration.name, timeout.toLong()) ?: throw AgentToolError("The IDE has no run configurations here. Use run_command.")
+    return AgentRunFormat.format(configuration.name, result, timeout)
+  }
+
   private fun problems(path: String): String {
     val file = resolveRead(path)
     if (!file.isRegularFile()) throw AgentToolError("$path is not a file")
@@ -627,7 +673,7 @@ class AgentTools(
 
   companion object {
     /** The tools that the plan mode does not give. */
-    val CHANGING_TOOLS = setOf("edit_file", "write_file", "rename_symbol", "run_command", "run_remote")
+    val CHANGING_TOOLS = setOf("edit_file", "write_file", "rename_symbol", "run_command", "run_remote", "run_configuration")
 
     /** The most problems that a tool result shows. */
     const val MAX_PROBLEMS = 30

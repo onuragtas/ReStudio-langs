@@ -12,10 +12,14 @@ import dev.restudio.data.ai.agent.AgentHost
 import dev.restudio.data.ai.agent.AgentListener
 import dev.restudio.data.ai.agent.AgentMessage
 import dev.restudio.data.ai.agent.AgentReply
+import dev.restudio.data.ai.agent.AgentRunConfiguration
+import dev.restudio.data.ai.agent.AgentRunFormat
+import dev.restudio.data.ai.agent.AgentRunResult
 import dev.restudio.data.ai.agent.AgentRole
 import dev.restudio.data.ai.agent.AgentSession
 import dev.restudio.data.ai.agent.AgentSetup
 import dev.restudio.data.ai.agent.AgentToolCall
+import dev.restudio.data.ai.agent.AgentTestResult
 import dev.restudio.data.ai.agent.AgentToolResult
 import dev.restudio.data.ai.agent.AgentTools
 import dev.restudio.data.ai.agent.CommandResult
@@ -723,6 +727,70 @@ class AgentTest : TestCase() {
     val error = AgentTools(root, host).call(AgentToolCall("3", "get_changes", "{}"))
     assertTrue(error.isError)
     assertTrue(error.text, "git diff" in error.text)
+  }
+
+  fun `test the agent runs a run configuration of the IDE`() {
+    val runs = object : AgentHost by host {
+      val ran = mutableListOf<Pair<String, Long>>()
+      val asked = mutableListOf<String>()
+      var accept = true
+      override fun runConfigurations() = listOf(AgentRunConfiguration("All Tests", "JUnit"), AgentRunConfiguration("Server", "Application"))
+      override fun approveRunConfiguration(name: String): Boolean {
+        asked.add(name)
+        return accept
+      }
+      override fun runConfiguration(name: String, timeoutSeconds: Long): AgentRunResult {
+        ran.add(name to timeoutSeconds)
+        return AgentRunResult(1, "Running tests\nBUILD FAILED\n", listOf(
+          AgentTestResult("CartTest.adds", AgentTestResult.Status.PASSED),
+          AgentTestResult("CartTest.removes", AgentTestResult.Status.FAILED, "expected:<1> but was:<2>\n\tat CartTest.removes(CartTest.kt:12)"),
+          AgentTestResult("CartTest.later", AgentTestResult.Status.IGNORED),
+        ))
+      }
+    }
+    val tools = AgentTools(root, runs)
+    assertTrue(tools.definitions().any { it.name == "list_run_configurations" })
+    assertTrue(tools.definitions().any { it.name == "run_configuration" })
+    // The plan mode can list the run configurations, but it cannot run them.
+    val plan = AgentTools(root, runs, readOnly = { true })
+    assertTrue(plan.definitions().any { it.name == "list_run_configurations" })
+    assertFalse(plan.definitions().any { it.name == "run_configuration" })
+    assertTrue(plan.call(AgentToolCall("0", "run_configuration", """{"name":"All Tests"}""")).isError)
+
+    assertEquals("All Tests (JUnit)\nServer (Application)", tools.call(AgentToolCall("1", "list_run_configurations", "{}")).text)
+    // The name can have another case. The run uses the real name.
+    val result = tools.call(AgentToolCall("2", "run_configuration", """{"name":"all tests","timeout_seconds":30}"""))
+    assertFalse(result.isError)
+    assertEquals(listOf("All Tests"), runs.asked)
+    assertEquals(listOf("All Tests" to 30L), runs.ran)
+    assertTrue(result.text, result.text.startsWith("The run configuration All Tests stopped. Exit code 1."))
+    assertTrue(result.text, "Tests: 1 passed, 1 failed, 1 ignored." in result.text)
+    assertTrue(result.text, "- CartTest.removes\n  expected:<1> but was:<2>\n  at CartTest.removes(CartTest.kt:12)" in result.text)
+    assertTrue(result.text, "Output:\nRunning tests\nBUILD FAILED" in result.text)
+
+    val unknown = tools.call(AgentToolCall("3", "run_configuration", """{"name":"Deploy"}"""))
+    assertTrue(unknown.isError)
+    assertTrue(unknown.text, "list_run_configurations" in unknown.text)
+    runs.accept = false
+    assertEquals(AgentTools.REJECTED, tools.call(AgentToolCall("4", "run_configuration", """{"name":"Server"}""")).text)
+    assertEquals(1, runs.ran.size)
+    // A host without run configurations tells the model to use run_command.
+    val none = AgentTools(root, host).call(AgentToolCall("5", "list_run_configurations", "{}"))
+    assertTrue(none.isError)
+    assertTrue(none.text, "run_command" in none.text)
+  }
+
+  fun `test a run that does not stop and many failed tests`() {
+    val failed = (1..12).map { AgentTestResult("T.t$it", AgentTestResult.Status.FAILED, (1..20).joinToString("\n") { line -> "line $line" }) }
+    val text = AgentRunFormat.format("Slow", AgentRunResult(null, "", failed), 60)
+    assertTrue(text, text.startsWith("The run configuration Slow did not stop in 60 seconds and was stopped."))
+    assertTrue(text, "Tests: 0 passed, 12 failed, 0 ignored." in text)
+    assertTrue(text, "  [8 more lines]" in text)
+    assertTrue(text, "[2 more failed tests.]" in text)
+    assertFalse(text, "- T.t11" in text)
+    assertTrue(text, text.endsWith("No output."))
+    // A run without tests has no test line.
+    assertFalse(AgentRunFormat.format("App", AgentRunResult(0, "hi"), 60).contains("Tests:"))
   }
 
   fun `test the token counts of the service are used`() {

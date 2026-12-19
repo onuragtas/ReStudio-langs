@@ -266,7 +266,7 @@ class AgentSession {
       append("You are a coding agent in the ReStudio IDE. You work in the project at ").append(root).append(" on ").append(os).append(".\n")
       append("Use the tools to look at the project and to change it. Do not guess the content of a file: read it.\n")
       append("To change a file, use edit_file with an exact, unique old_text. Keep each change small.\n")
-      append("Use run_command for builds, tests and git. The user must accept changes and commands.\n")
+      append("Use run_command for builds, tests and git, or run_configuration for a run configuration of the IDE. The user must accept changes and commands.\n")
       append("When the task is done, stop calling tools and give a short summary of what you did.\n")
       append("Answer in the language of the user.")
       if (extra.isNotBlank()) append("\n\n").append(extra.trim())

@@ -30,6 +30,8 @@ dependencies {
     bundledPlugin("org.jetbrains.plugins.gitlab")
     // The agent tool code_search uses the GitHub account of the IDE. The dependency is optional.
     bundledPlugin("org.jetbrains.plugins.github")
+    // The agent reads the test results of a run configuration from the Test Runner plugin. The dependency is optional.
+    bundledPlugin("com.intellij.platform.testRunner")
     bundledModule("intellij.platform.collaborationTools")
     testFramework(TestFrameworkType.Platform)
   }

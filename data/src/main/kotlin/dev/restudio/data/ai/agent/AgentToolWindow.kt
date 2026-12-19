@@ -117,6 +117,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   /** True after "Allow in This Chat" for the internet. */
   private val webAllowed = AtomicBoolean()
   private val mcpAllowed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+  private val runAllowed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
   private var mcp: AgentMcp? = null
   private var mcpConfig = ""
 
@@ -291,6 +292,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   private fun clearView() {
     webAllowed.set(false)
     mcpAllowed.clear()
+    runAllowed.clear()
     attached.clear()
     pending.clear()
     snippets.clear()
@@ -671,7 +673,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val host = AiSettings.agentSshHost
     val folder = AiSettings.agentSshFolder
     val plan = mode.item == AgentMode.PLAN
-    val ideHost = IdeAgentHost(project, { mode.item }, { cancelled.get() }, webAllowed, mcpAllowed) { output ->
+    val ideHost = IdeAgentHost(project, { mode.item }, { cancelled.get() }, webAllowed, mcpAllowed, runAllowed) { output ->
       val line = output.lines().lastOrNull { it.isNotBlank() }?.trim() ?: return@IdeAgentHost
       later { if (running != null) status.text = DataBundle.message("agent.status.output", line.take(120)) }
     }
@@ -879,6 +881,8 @@ class IdeAgentHost(
   private val cancelled: () -> Boolean = { false },
   private val webAllowed: AtomicBoolean = AtomicBoolean(),
   private val mcpAllowed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet(),
+  /** The run configurations that the user allowed for the chat. */
+  private val runAllowed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet(),
   private val progress: (String) -> Unit = {},
 ) : AgentHost {
   override fun onCommandOutput(text: String) = progress(text)
@@ -961,6 +965,23 @@ class IdeAgentHost(
   }
 
   override fun findSymbols(query: String): List<AgentSymbol> = AgentSymbols.find(project, query)
+
+  override fun runConfigurations(): List<AgentRunConfiguration> = AgentRunConfigurations.list(project)
+
+  override fun approveRunConfiguration(name: String): Boolean {
+    if (mode() == AgentMode.FULL_AUTO || name in runAllowed) return true
+    var accepted = false
+    ApplicationManager.getApplication().invokeAndWait({
+      val buttons = arrayOf(DataBundle.message("agent.command.run"), DataBundle.message("agent.run.allow.chat"), DataBundle.message("agent.command.cancel"))
+      val choice = Messages.showDialog(project, DataBundle.message("agent.run.message", name), DataBundle.message("agent.run.title"), buttons, 0, Messages.getQuestionIcon())
+      accepted = choice == 0 || choice == 1
+      if (choice == 1) runAllowed.add(name)
+    }, ModalityState.defaultModalityState())
+    return accepted
+  }
+
+  override fun runConfiguration(name: String, timeoutSeconds: Long): AgentRunResult =
+    AgentRunConfigurations.run(project, name, timeoutSeconds, cancelled, progress)
 
   override fun findUsages(query: String): AgentUsages = AgentSymbols.usages(project, query)
 
