@@ -11,6 +11,12 @@ import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.util.indexing.FindSymbolParameters
 import java.nio.file.Path
 
+/** One place that uses a declaration. [line] starts at 1, [text] is the line. */
+data class AgentUsage(val path: Path, val line: Int, val text: String)
+
+/** The declarations of a name and the places that use them. [more] is true when the list stopped at its limit. */
+data class AgentUsages(val declarations: List<AgentSymbol>, val usages: List<AgentUsage>, val more: Boolean)
+
 /** One declaration that the IDE index found. [line] starts at 1. */
 data class AgentSymbol(val name: String, val kind: String, val path: Path, val line: Int, val container: String)
 
@@ -29,7 +35,48 @@ object AgentSymbols {
    * The declarations with the name [query] in the project files. When no name is equal to [query], the names that
    * contain it, without the case, count. It waits for the end of the indexing, so do not call it on the EDT.
    */
-  fun find(project: Project, query: String): List<AgentSymbol> = ReadAction.nonBlocking<List<AgentSymbol>> {
+  fun find(project: Project, query: String): List<AgentSymbol> =
+    ReadAction.nonBlocking<List<AgentSymbol>> { declarations(project, query).map { it.first } }.inSmartMode(project).executeSynchronously()
+
+  /** The most places in one answer of [usages]. */
+  const val MAX_USAGES = 100
+
+  /**
+   * The places in the project files that use the declarations with the name [query]. It waits for the end of the
+   * indexing, so do not call it on the EDT.
+   */
+  fun usages(project: Project, query: String): AgentUsages = ReadAction.nonBlocking<AgentUsages> {
+    val found = declarations(project, query).take(MAX_DECLARATIONS)
+    val scope = GlobalSearchScope.projectScope(project)
+    val places = LinkedHashMap<String, AgentUsage>()
+    var more = false
+    for ((_, element) in found) {
+      com.intellij.psi.search.searches.ReferencesSearch.search(element, scope).forEach(com.intellij.util.Processor { reference ->
+        if (places.size >= MAX_USAGES) {
+          more = true
+          return@Processor false
+        }
+        usage(reference)?.let { places.putIfAbsent("${it.path}:${it.line}:${it.text}", it) }
+        true
+      })
+    }
+    AgentUsages(found.map { it.first }, places.values.toList(), more)
+  }.inSmartMode(project).executeSynchronously()
+
+  private const val MAX_DECLARATIONS = 5
+
+  private fun usage(reference: com.intellij.psi.PsiReference): AgentUsage? {
+    val element = reference.element
+    val file = element.containingFile?.virtualFile ?: return null
+    val path = runCatching { file.toNioPath() }.getOrNull() ?: return null
+    val document = FileDocumentManager.getInstance().getDocument(file) ?: return null
+    val offset = (element.textRange.startOffset + reference.rangeInElement.startOffset).coerceIn(0, document.textLength)
+    val line = document.getLineNumber(offset)
+    val text = document.getText(com.intellij.openapi.util.TextRange(document.getLineStartOffset(line), document.getLineEndOffset(line))).trim()
+    return AgentUsage(path, line + 1, if (text.length > 200) text.take(200) + "…" else text)
+  }
+
+  private fun declarations(project: Project, query: String): List<Pair<AgentSymbol, PsiElement>> {
     val scope = GlobalSearchScope.projectScope(project)
     val kinds = listOf("class" to ChooseByNameContributor.CLASS_EP_NAME.extensionList, "symbol" to ChooseByNameContributor.SYMBOL_EP_NAME.extensionList)
     val names = LinkedHashSet<String>()
@@ -38,7 +85,7 @@ object AgentSymbols {
       else names.addAll(contributor.getNames(project, false))
     }
     val chosen = matchingNames(names, query)
-    val result = LinkedHashMap<String, AgentSymbol>()
+    val result = LinkedHashMap<String, Pair<AgentSymbol, PsiElement>>()
     for (name in chosen) for ((kind, contributors) in kinds) for (contributor in contributors) {
       if (result.size >= MAX_RESULTS) break
       val items = ArrayList<NavigationItem>()
@@ -46,11 +93,11 @@ object AgentSymbols {
       else items.addAll(contributor.getItemsByName(name, name, project, false))
       for (item in items) {
         val symbol = symbol(name, kind, item) ?: continue
-        result.putIfAbsent("${symbol.path}:${symbol.line}:${symbol.name}", symbol)
+        result.putIfAbsent("${symbol.path}:${symbol.line}:${symbol.name}", symbol to (item as PsiElement))
       }
     }
-    result.values.take(MAX_RESULTS)
-  }.inSmartMode(project).executeSynchronously()
+    return result.values.take(MAX_RESULTS)
+  }
 
   /** The names equal to [query]; when there is none, the names that contain it without the case, the short ones first. */
   fun matchingNames(names: Collection<String>, query: String): List<String> {
@@ -61,9 +108,24 @@ object AgentSymbols {
 
   /** The symbols as lines for the model, with the paths relative to [root]. */
   fun format(symbols: List<AgentSymbol>, root: Path): String = symbols.joinToString("\n") { symbol ->
-    val base = listOfNotNull(root, runCatching { root.toRealPath() }.getOrNull()).firstOrNull { symbol.path.startsWith(it) }
-    val path = if (base != null) base.relativize(symbol.path).toString().replace('\\', '/') else symbol.path.toString()
-    "$path:${symbol.line}: ${symbol.kind} ${symbol.name}" + if (symbol.container.isEmpty()) "" else " (${symbol.container})"
+    "${relative(symbol.path, root)}:${symbol.line}: ${symbol.kind} ${symbol.name}" + if (symbol.container.isEmpty()) "" else " (${symbol.container})"
+  }
+
+  /** The usages as lines for the model: first the declarations, then each place with its line. */
+  fun format(usages: AgentUsages, root: Path): String = buildString {
+    append("Declarations:\n").append(format(usages.declarations, root))
+    if (usages.usages.isEmpty()) {
+      append("\nNo usages in the project.")
+      return@buildString
+    }
+    append("\nUsages (${usages.usages.size}):\n")
+    append(usages.usages.joinToString("\n") { "${relative(it.path, root)}:${it.line}: ${it.text}" })
+    if (usages.more) append("\n[More usages. The list stops at $MAX_USAGES.]")
+  }
+
+  private fun relative(path: Path, root: Path): String {
+    val base = listOfNotNull(root, runCatching { root.toRealPath() }.getOrNull()).firstOrNull { path.startsWith(it) }
+    return if (base != null) base.relativize(path).toString().replace('\\', '/') else path.toString()
   }
 
   private fun symbol(name: String, kind: String, item: NavigationItem): AgentSymbol? {

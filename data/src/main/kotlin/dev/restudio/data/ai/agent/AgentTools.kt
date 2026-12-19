@@ -73,6 +73,9 @@ interface AgentHost {
   /** The declarations with the name [query] from the index of the IDE. Null when the host has no index. */
   fun findSymbols(query: String): List<AgentSymbol>? = null
 
+  /** The declarations with the name [query] and the places that use them. Null when the host has no index. */
+  fun findUsages(query: String): AgentUsages? = null
+
   companion object {
     private val windows = System.getProperty("os.name").startsWith("Windows")
 
@@ -205,6 +208,12 @@ class AgentTools(
       schema("name" to prop("string", "The name of the declaration, for example UserService or findById."), required = listOf("name")),
     ))
     add(AgentTool(
+      "find_usages",
+      "Finds the places that use a class, a function, a method or a field, with the references of the IDE. " +
+      "Use it before you change or rename a declaration. It gives the file, the line number and the line of each place.",
+      schema("name" to prop("string", "The name of the declaration, for example findById."), required = listOf("name")),
+    ))
+    add(AgentTool(
       "get_problems",
       "Gives the errors and the warnings that the IDE finds in a file, with the line numbers. " +
       "The IDE uses the code analysis of the language, so it finds errors without a build.",
@@ -310,6 +319,7 @@ class AgentTools(
     "search" -> search(arguments.required("text", trim = false), arguments.text("path"), arguments.bool("regex"))
     "get_problems" -> problems(arguments.required("path"))
     "find_symbol" -> findSymbol(arguments.required("name"))
+    "find_usages" -> findUsages(arguments.required("name"))
     "edit_file" -> editFile(arguments.required("path"), arguments.required("old_text", trim = false), arguments.raw("new_text") ?: throw AgentToolError("new_text is missing"))
     "write_file" -> writeFile(arguments.required("path"), arguments.raw("content") ?: throw AgentToolError("content is missing"))
     "run_command" -> runCommand(arguments.required("command"), timeout(arguments), remote = false)
@@ -450,6 +460,12 @@ class AgentTools(
     val symbols = host.findSymbols(name) ?: throw AgentToolError("The IDE index is not available here. Use search.")
     if (symbols.isEmpty()) return "No declaration with the name $name. Try search."
     return AgentSymbols.format(symbols, rootPath)
+  }
+
+  private fun findUsages(name: String): String {
+    val usages = host.findUsages(name) ?: throw AgentToolError("The IDE index is not available here. Use search.")
+    if (usages.declarations.isEmpty()) return "No declaration with the name $name. Try search."
+    return AgentSymbols.format(usages, rootPath)
   }
 
   private fun problems(path: String): String {

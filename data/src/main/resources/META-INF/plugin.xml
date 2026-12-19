@@ -29,6 +29,11 @@
                 factoryClass="dev.restudio.data.ui.DataToolWindowFactory"/>
     <toolWindow id="AI Agent" anchor="right" icon="AllIcons.Actions.Lightning" doNotActivateOnStart="true"
                 factoryClass="dev.restudio.data.ai.agent.AgentToolWindowFactory"/>
+    <intentionAction>
+      <className>dev.restudio.data.ai.agent.AgentFixIntention</className>
+      <bundleName>messages.DataBundle</bundleName>
+      <categoryKey>agent.fix.category</categoryKey>
+    </intentionAction>
     <toolWindow id="Query Log" anchor="bottom" icon="AllIcons.Vcs.History" doNotActivateOnStart="true"
                 factoryClass="dev.restudio.data.log.QueryLogToolWindowFactory"/>
     <fileIconProvider implementation="dev.restudio.data.ui.DataFileIcons"/>

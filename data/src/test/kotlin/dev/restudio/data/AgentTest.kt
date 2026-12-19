@@ -703,4 +703,26 @@ class AgentTest : TestCase() {
     assertEquals(listOf("findById"), dev.restudio.data.ai.agent.AgentSymbols.matchingNames(listOf("findById", "findByIdOrNull", "FINDBYID"), "findById"))
     assertEquals(listOf("FINDBYID", "findById", "findByIdOrNull"), dev.restudio.data.ai.agent.AgentSymbols.matchingNames(listOf("findByIdOrNull", "findById", "FINDBYID", "other"), "findbyid"))
   }
+
+  fun `test find_usages gives the declarations and the places`() {
+    val usages = object : AgentHost by host {
+      override fun findUsages(query: String) = dev.restudio.data.ai.agent.AgentUsages(
+        listOf(dev.restudio.data.ai.agent.AgentSymbol("findById", "symbol", root.resolve("src/Repo.kt"), 4, "Repo")),
+        listOf(dev.restudio.data.ai.agent.AgentUsage(root.resolve("src/Service.kt"), 12, "val user = repo.findById(id)")),
+        more = true,
+      )
+    }
+    val result = AgentTools(root, usages).call(AgentToolCall("1", "find_usages", """{"name":"findById"}"""))
+    assertEquals("Declarations:\nsrc/Repo.kt:4: symbol findById (Repo)\nUsages (1):\nsrc/Service.kt:12: val user = repo.findById(id)\n" +
+                 "[More usages. The list stops at ${dev.restudio.data.ai.agent.AgentSymbols.MAX_USAGES}.]", result.text)
+    val none = object : AgentHost by host {
+      override fun findUsages(query: String) = dev.restudio.data.ai.agent.AgentUsages(emptyList(), emptyList(), false)
+    }
+    assertEquals("No declaration with the name x. Try search.", AgentTools(root, none).call(AgentToolCall("2", "find_usages", """{"name":"x"}""")).text)
+  }
+
+  fun `test the fix task names the file, the line and the errors`() {
+    assertEquals("Fix the error in Main.kt at line 7:\n- Unresolved reference: foo\n- Missing ')'\nRead the file first. Change only what the fix needs.",
+                 dev.restudio.data.ai.agent.AgentFixIntention.task("Main.kt", 7, listOf("Unresolved reference: foo", "Missing ')'")))
+  }
 }

@@ -312,6 +312,12 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     showChips()
   }
 
+  /** Starts [task] at once. When a task runs, the text waits in the input. */
+  fun start(task: String) {
+    input.text = task
+    if (running == null) submit()
+  }
+
   fun focusInput() {
     input.requestFocusInWindow()
   }
@@ -846,6 +852,8 @@ class IdeAgentHost(
   }
 
   override fun findSymbols(query: String): List<AgentSymbol> = AgentSymbols.find(project, query)
+
+  override fun findUsages(query: String): AgentUsages = AgentSymbols.usages(project, query)
 
   /** Runs the highlighting passes of the IDE on the file, like the code analysis before a commit. */
   override fun problems(path: Path, warnings: Boolean): List<AgentProblem>? {

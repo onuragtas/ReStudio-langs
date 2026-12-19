@@ -2,6 +2,9 @@ package dev.restudio.data.ui
 
 import com.intellij.driver.client.Remote
 import com.intellij.driver.model.OnDispatcher
+import com.intellij.driver.sdk.invokeAction
+import com.intellij.driver.sdk.openFile
+import com.intellij.driver.sdk.ui.components.common.codeEditor
 import com.intellij.driver.sdk.openToolWindow
 import com.intellij.driver.sdk.ui.components.elements.textComponent
 import com.intellij.driver.sdk.ui.ui
@@ -184,7 +187,8 @@ class AgentUiTest {
       requests.add(request)
       val events = if ("\"role\":\"tool\"" !in request) listOf(
         """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_problems","arguments":"{\"path\":\"broken.json\"}"}},""" +
-        """{"index":1,"id":"call_2","type":"function","function":{"name":"find_symbol","arguments":"{\"name\":\"countOrders\"}"}}]},"finish_reason":"tool_calls"}]}""",
+        """{"index":1,"id":"call_2","type":"function","function":{"name":"find_symbol","arguments":"{\"name\":\"countOrders\"}"}},""" +
+        """{"index":2,"id":"call_3","type":"function","function":{"name":"find_usages","arguments":"{\"name\":\"countOrders\"}"}}]},"finish_reason":"tool_calls"}]}""",
       )
       else listOf("""{"choices":[{"index":0,"delta":{"content":"The file has an error."},"finish_reason":"stop"}]}""")
       exchange.sendResponseHeaders(200, 0)
@@ -196,6 +200,7 @@ class AgentUiTest {
       project.resolve("broken.json").toFile().writeText("{\n  \"name\": \"x\",\n  \"size\": \n}\n")
       project.resolve("src/shop").toFile().mkdirs()
       project.resolve("src/shop/OrderService.java").toFile().writeText("package shop;\n\npublic class OrderService {\n  public int countOrders() {\n    return 0;\n  }\n}\n")
+      project.resolve("src/shop/Report.java").toFile().writeText("package shop;\n\nclass Report {\n  int total(OrderService service) {\n    return service.countOrders();\n  }\n}\n")
       val properties = mapOf(
         "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
         "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
@@ -215,6 +220,61 @@ class AgentUiTest {
         val result = requests.last()
         check(Regex("line 3: ERROR: [^\"]+").containsMatchIn(result) || Regex("line 4: ERROR: [^\"]+").containsMatchIn(result)) { result }
         check("src/shop/OrderService.java:4: symbol countOrders" in result) { result }
+        check("src/shop/Report.java:5: return service.countOrders();" in result) { result }
+      }
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  @Test
+  fun agentFixesAnErrorFromTheEditor() {
+    val requests = CopyOnWriteArrayList<String>()
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      requests.add(exchange.requestBody.readAllBytes().decodeToString())
+      val body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"I fixed it.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    try {
+      val project = UiTestIde.newProject("agent-fix")
+      project.resolve("broken.json").toFile().writeText("{\n  \"name\": \"x\",\n  \"size\": ]\n}\n")
+      val properties = mapOf(
+        "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+        "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
+      )
+      UiTestIde.run("agentFixesAnErrorFromTheEditor", project, properties = properties) {
+        waitForProjectOpen(3.minutes)
+        openFile("broken.json")
+        val editor = ui.codeEditor("//div[@class='EditorsSplitters']//div[@class='EditorComponentImpl']")
+        waitFor("The editor shows the file", 60.seconds, interval = 1.seconds) { "\"size\": ]" in editor.text }
+        editor.goToPosition(3, 11)
+        // The highlighting needs some time after the file opens.
+        var seen = ""
+        var clicked = false
+        // The wait can call the check again after the click, so the check clicks only once.
+        waitFor("Alt+Enter shows the fix with the agent", 60.seconds, interval = 2.seconds, getter = { seen }) {
+          if (clicked) return@waitFor true
+          invokeAction("ShowIntentionActions", now = false, component = editor.component)
+          Thread.sleep(1000)
+          val texts = ui.xx("//div[@class='HeavyWeightWindow']").list().flatMap { window -> window.getAllTexts() }
+          seen = texts.joinToString(" | ") { it.text }
+          val item = texts.firstOrNull { "Fix with AI Agent" in it.text }
+          if (item == null) ui.keyboard { escape() }
+          else {
+            item.click()
+            clicked = true
+          }
+          clicked
+        }
+        val transcript = ui.textComponent("//div[@accessiblename='Agent conversation']")
+        waitFor("The agent answers", 60.seconds, getter = { transcript.text }) { "I fixed it." in it }
+        check(requests.size == 1 && "Fix the error in broken.json at line 3" in requests[0]) { requests.joinToString() }
+        // The selected code goes with the task. The request is JSON, so the quotes have a backslash.
+        check("\\\"size\\\": ]" in requests[0]) { requests[0] }
       }
     }
     finally {
