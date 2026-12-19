@@ -121,7 +121,10 @@ class AgentUiTest {
     val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
     server.createContext("/v1/chat/completions") { exchange ->
       val request = exchange.requestBody.readAllBytes().decodeToString()
-      val events = if ("\"role\":\"tool\"" !in request) listOf(
+      val events = if ("You summarize" in request) listOf(
+        """{"choices":[{"index":0,"delta":{"content":"The agent ran the echo command. It printed agent-ran-42."},"finish_reason":"stop"}]}""",
+      )
+      else if ("\"role\":\"tool\"" !in request) listOf(
         """{"choices":[{"index":0,"delta":{"reasoning_content":"The user wants the echo output."}}]}""",
         """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"echo agent-ran-$((6*7))\"}"}}]},"finish_reason":"tool_calls"}]}""",
       )
@@ -158,6 +161,13 @@ class AgentUiTest {
         check("The command printed:\nagent-ran-42\nCopy   Insert at Caret\n\nThe command printed its output." in transcript.text && "```" !in transcript.text) { transcript.text }
         Thread.sleep(1000)
         ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-full-auto.png"))
+
+        // "/compact" puts the chat into a summary.
+        ui.textComponent("//div[@accessiblename='Agent task']").text = "/compact"
+        withContext(OnDispatcher.EDT) { cast(send.component, RemoteButton::class).doClick() }
+        waitFor("The chat becomes a summary", 60.seconds, getter = { transcript.text }) {
+          "The earlier conversation is now a summary" in it && "It printed agent-ran-42." in it
+        }
 
         // An "@" in the input opens the project files. The chosen file goes into the text and becomes an attachment.
         val input = ui.textComponent("//div[@accessiblename='Agent task']")

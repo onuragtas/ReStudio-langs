@@ -18,6 +18,9 @@ interface AgentListener {
   /** The session removed old tool outputs or old messages to stay in the context size. */
   fun onContextTrimmed(tokens: Int) = Unit
 
+  /** The session put the old turns into a summary, so the conversation fits into the context. */
+  fun onSummary(text: String) = Unit
+
   /** The task used all steps. */
   fun onStepLimit(steps: Int) = Unit
 }
@@ -81,7 +84,7 @@ class AgentSession {
     val definitions = tools.definitions()
     val fixed = estimate(system) + estimate(definitions.joinToString { it.name + it.description + it.schema })
     for (step in 1..maxSteps) {
-      trim(fixed, setup.contextTokens - setup.answerTokens, listener)
+      trim(fixed, setup.contextTokens - setup.answerTokens, listener, chat, cancelled)
       val estimated = usedTokens
       val reply = chat.send(system, messages, definitions, cancelled, listener::onText, listener::onThinking)
       count(reply, estimated)
@@ -112,8 +115,67 @@ class AgentSession {
 
   private fun scaled(tokens: Int): Int = (tokens * tokenFactor).toInt()
 
-  /** Makes the conversation fit into the context. [fixed] is the size of the system prompt and the tools. */
-  private fun trim(fixed: Int, room: Int, listener: AgentListener) = synchronized(history) {
+  /**
+   * Puts all turns into one summary. The next task starts with the summary, so the conversation uses less context.
+   * Gives false when the conversation has nothing to summarize.
+   */
+  fun compact(setup: AgentSetup, listener: AgentListener, cancelled: () -> Boolean = { false }): Boolean {
+    val old = messages
+    if (old.none { it.role == AgentRole.ASSISTANT }) return false
+    val summary = summarize(setup.chat, old, summaryChars(setup.contextTokens - setup.answerTokens), cancelled)
+    synchronized(history) {
+      history.clear()
+      history.add(AgentMessage(AgentRole.USER, SUMMARY_PREFIX + summary))
+      history.add(AgentMessage(AgentRole.ASSISTANT, SUMMARY_ANSWER))
+    }
+    usedTokens = scaled(history.sumOf(::estimate))
+    countedTokens = false
+    listener.onSummary(summary)
+    return true
+  }
+
+  /** The most characters of the conversation that go to the summary request. */
+  private fun summaryChars(room: Int): Int = ((room / tokenFactor) * 4 * 0.7).toInt().coerceAtLeast(4_000)
+
+  /**
+   * Makes the conversation fit into the context. [fixed] is the size of the system prompt and the tools. First the
+   * old tool outputs go. When that is not enough, the model puts the old turns into a summary. When the summary fails,
+   * the old turns go.
+   */
+  private fun trim(fixed: Int, room: Int, listener: AgentListener, chat: AgentChat? = null, cancelled: () -> Boolean = { false }) {
+    if (trimOutputs(fixed, room, listener) || chat == null) return
+    val (old, current) = synchronized(history) {
+      val start = history.indexOfLast { it.role == AgentRole.USER }
+      if (start <= 0) return@synchronized null to -1
+      history.subList(0, start).toList() to start
+    }
+    if (old == null) {
+      dropTurns(fixed, room, listener)
+      return
+    }
+    val summary = try {
+      summarize(chat, old, summaryChars(room - scaled(fixed)), cancelled)
+    }
+    catch (e: java.util.concurrent.CancellationException) {
+      throw e
+    }
+    catch (_: Exception) {
+      null
+    }
+    if (summary != null) synchronized(history) {
+      // The summary goes into the user message of the current turn, so the roles still alternate.
+      val task = history[current]
+      repeat(current) { history.removeAt(0) }
+      history[0] = task.copy(text = SUMMARY_PREFIX + summary + "\n\n" + SUMMARY_TASK + task.text)
+      usedTokens = scaled(history.sumOf(::estimate)) + scaled(fixed)
+      countedTokens = false
+      listener.onSummary(summary)
+    }
+    dropTurns(fixed, room, listener)
+  }
+
+  /** Replaces old tool outputs with a note. Gives true when the conversation fits now. */
+  private fun trimOutputs(fixed: Int, room: Int, listener: AgentListener): Boolean = synchronized(history) {
     val budget = (room - scaled(fixed)).coerceAtLeast(MIN_BUDGET)
     var size = scaled(history.sumOf(::estimate))
     var trimmed = false
@@ -129,7 +191,18 @@ class AgentSession {
       }
       index++
     }
-    // Then the oldest turns go. A turn starts with a user message, so a tool result never loses its call.
+    usedTokens = size + scaled(fixed)
+    countedTokens = false
+    if (trimmed) listener.onContextTrimmed(usedTokens)
+    size <= budget
+  }
+
+  /** Removes the oldest turns until the conversation fits. */
+  private fun dropTurns(fixed: Int, room: Int, listener: AgentListener) = synchronized(history) {
+    val budget = (room - scaled(fixed)).coerceAtLeast(MIN_BUDGET)
+    var size = scaled(history.sumOf(::estimate))
+    var trimmed = false
+    // The oldest turns go. A turn starts with a user message, so a tool result never loses its call.
     while (size > budget) {
       val next = history.withIndex().indexOfFirst { (i, message) -> i > 0 && message.role == AgentRole.USER }
       if (next <= 0 || next >= history.size - 1) break
@@ -137,12 +210,39 @@ class AgentSession {
       size = scaled(history.sumOf(::estimate))
       trimmed = true
     }
-    usedTokens = size + scaled(fixed)
-    countedTokens = false
-    if (trimmed) listener.onContextTrimmed(usedTokens)
+    if (trimmed) {
+      usedTokens = size + scaled(fixed)
+      countedTokens = false
+      listener.onContextTrimmed(usedTokens)
+    }
   }
 
   companion object {
+    const val SUMMARY_PREFIX = "[Summary of the earlier conversation]\n"
+    const val SUMMARY_TASK = "[The new task]\n"
+    const val SUMMARY_ANSWER = "I have the summary of the earlier conversation. What is the next task?"
+    private const val SUMMARY_SYSTEM = "You summarize the conversation of a coding agent with a user, so the agent can continue the work " +
+      "with less context. Write a short summary in the language of the user. Keep: the goals of the user, the decisions, " +
+      "the files that the agent read or changed and what changed in them, the commands and their important results, " +
+      "the errors, and the work that is still open. Do not call tools. Do not add a greeting."
+    private const val MAX_TOOL_CHARS = 1_500
+
+    /** Asks the model for a summary of [messages]. The text of the conversation is cut at [maxChars]. */
+    fun summarize(chat: AgentChat, messages: List<AgentMessage>, maxChars: Int, cancelled: () -> Boolean = { false }): String {
+      val text = messages.joinToString("\n\n") { message ->
+        when (message.role) {
+          AgentRole.USER -> "User: " + message.text
+          AgentRole.ASSISTANT -> "Agent: " + message.text + message.calls.joinToString("") { "\n[Tool call ${it.name} ${it.arguments.take(300)}]" }
+          AgentRole.TOOL -> "[Result of ${message.toolName}] " + message.text.let { if (it.length > MAX_TOOL_CHARS) it.take(MAX_TOOL_CHARS) + " [cut]" else it }
+        }
+      }
+      val shown = if (text.length <= maxChars) text else text.take(maxChars / 4) + "\n\n[The middle part is cut.]\n\n" + text.takeLast(maxChars - maxChars / 4)
+      val request = listOf(AgentMessage(AgentRole.USER, "Summarize this conversation:\n\n$shown"))
+      val summary = chat.send(SUMMARY_SYSTEM, request, emptyList(), cancelled).text.trim()
+      if (summary.isEmpty()) throw AgentToolError("The model gave no summary.")
+      return summary
+    }
+
     const val REMOVED = "[The output was removed to save context. Run the tool again when you need it.]"
     private const val MIN_BUDGET = 1_000
 

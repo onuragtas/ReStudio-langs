@@ -479,6 +479,11 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       append(DataBundle.message("agent.provider.unsupported") + "\n\n", Style.ERROR)
       return
     }
+    if (task == COMPACT_COMMAND) {
+      input.text = ""
+      compact()
+      return
+    }
     input.text = ""
     val files = pending.toList()
     val selected = snippets.toList()
@@ -497,6 +502,42 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val message = AgentAttachments.message(AgentSnippet.message(task, selected), files, AiSettings.agentContextTokens)
     val label = runCatching { com.intellij.history.LocalHistory.getInstance().putSystemLabel(project, DataBundle.message("agent.label", chatTitle)) }.getOrNull()
     running = ApplicationManager.getApplication().executeOnPooledThread { runTask(message, label, AgentAttachments.images(files)) }
+  }
+
+  /** Puts the conversation into a summary with the model, so the next tasks use less context. */
+  private fun compact() {
+    if (running != null) return
+    if (session.messages.none { it.role == AgentRole.ASSISTANT }) {
+      append(DataBundle.message("agent.compact.empty") + "\n\n", Style.TOOL)
+      return
+    }
+    cancelled.set(false)
+    send.isEnabled = false
+    status.text = DataBundle.message("agent.status.compact")
+    append(COMPACT_COMMAND + "\n\n", Style.USER)
+    running = ApplicationManager.getApplication().executeOnPooledThread {
+      val listener = object : AgentListener {
+        override fun onSummary(text: String) = later {
+          append(DataBundle.message("agent.context.summary") + "\n", Style.TOOL)
+          append(text.trim() + "\n\n", Style.RESULT)
+        }
+      }
+      val error = try {
+        session.compact(setup().setup, listener) { cancelled.get() }
+        null
+      }
+      catch (e: Exception) {
+        if (e is com.intellij.openapi.progress.ProcessCanceledException) throw e
+        e.message ?: e.javaClass.simpleName
+      }
+      later {
+        running = null
+        send.isEnabled = true
+        status.text = DataBundle.message("agent.status.ready")
+        if (error != null) append(error + "\n\n", Style.ERROR)
+        save()
+      }
+    }
   }
 
   /** Continues the conversation after an error, without a new message. */
@@ -578,6 +619,11 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       }
 
       override fun onContextTrimmed(tokens: Int) = later { append(DataBundle.message("agent.context.trimmed") + "\n", Style.TOOL) }
+
+      override fun onSummary(text: String) = later {
+        append(DataBundle.message("agent.context.summary") + "\n", Style.TOOL)
+        append(text.trim() + "\n\n", Style.RESULT)
+      }
 
       override fun onStepLimit(steps: Int) = later {
         append(DataBundle.message("agent.step.limit", steps) + " ", Style.ERROR)
@@ -811,6 +857,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   }
 
   private companion object {
+    const val COMPACT_COMMAND = "/compact"
     const val RESULT_LINES = 4
     val THINKING_COLOR = JBColor(java.awt.Color(0x8A, 0x5C, 0xC0), java.awt.Color(0xB0, 0x8C, 0xE0))
     val CODE_BACKGROUND = JBColor(java.awt.Color(0xF2, 0xF3, 0xF5), java.awt.Color(0x2B, 0x2D, 0x30))

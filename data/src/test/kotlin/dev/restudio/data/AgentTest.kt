@@ -550,6 +550,80 @@ class AgentTest : TestCase() {
     }
   }
 
+  fun `test the old turns become a summary when the context is full`() {
+    val requests = CopyOnWriteArrayList<JsonObject>()
+    var summaries = 0
+    val session = AgentSession()
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      val request = JsonParser.parseString(exchange.requestBody.readAllBytes().decodeToString()).asJsonObject
+      requests.add(request)
+      val system = request.getAsJsonArray("messages")[0].asJsonObject.get("content").asString
+      val text = if (system.startsWith("You summarize")) "The user asked about the parser. It is in Parser.kt." else "y".repeat(12_000)
+      val event = """{"choices":[{"index":0,"delta":{"content":"$text"},"finish_reason":"stop"}]}"""
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write("data: $event\n\n".toByteArray()) }
+    }
+    server.start()
+    try {
+      val endpoint = AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://127.0.0.1:${server.address.port}/v1", "m", null, 500)
+      // Each answer has about 3,000 tokens, so the third task does not fit with the two answers before it.
+      val setup = AgentSetup(AgentChat(endpoint), tools(), "sys", 5, 7_000, 500)
+      val listener = object : AgentListener {
+        override fun onSummary(text: String) {
+          summaries++
+        }
+      }
+      session.run(setup, "Where is the parser?", listener)
+      session.run(setup, "Explain it.", listener)
+      session.run(setup, "Now fix the bug.", listener)
+      assertTrue(summaries >= 1)
+      // The summary request has no tools and gets the old turns.
+      val summary = requests.first { it.getAsJsonArray("messages")[0].asJsonObject.get("content").asString.startsWith("You summarize") }
+      assertNull(summary.get("tools"))
+      assertTrue(summary.toString().contains("Where is the parser?"))
+      // The conversation starts with the summary and the new task, in one user message.
+      val first = session.messages.first()
+      assertEquals(AgentRole.USER, first.role)
+      assertTrue(first.text, first.text.startsWith(AgentSession.SUMMARY_PREFIX + "The user asked about the parser."))
+      assertTrue(first.text, first.text.endsWith(AgentSession.SUMMARY_TASK + "Now fix the bug."))
+      assertEquals(1, summaries)
+      assertTrue(session.usedTokens <= 7_000)
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  fun `test compact puts the whole chat into a summary`() {
+    val session = AgentSession()
+    session.restore(listOf(
+      AgentMessage(AgentRole.USER, "Add a test."),
+      AgentMessage(AgentRole.ASSISTANT, "", listOf(AgentToolCall("c1", "read_file", "{\"path\":\"A.kt\"}"))),
+      AgentMessage(AgentRole.TOOL, "class A", callId = "c1", toolName = "read_file"),
+      AgentMessage(AgentRole.ASSISTANT, "I added ATest."),
+    ))
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    var body = ""
+    server.createContext("/v1/chat/completions") { exchange ->
+      body = exchange.requestBody.readAllBytes().decodeToString()
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ATest exists now.\"},\"finish_reason\":\"stop\"}]}\n\n".toByteArray()) }
+    }
+    server.start()
+    try {
+      val endpoint = AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://127.0.0.1:${server.address.port}/v1", "m", null, 500)
+      assertTrue(session.compact(AgentSetup(AgentChat(endpoint), tools(), "sys", 5, 8_000, 500), object : AgentListener {}))
+      assertTrue(body, body.contains("[Tool call read_file") && body.contains("[Result of read_file] class A"))
+      assertEquals(listOf(AgentRole.USER, AgentRole.ASSISTANT), session.messages.map { it.role })
+      assertEquals(AgentSession.SUMMARY_PREFIX + "ATest exists now.", session.messages[0].text)
+      assertFalse(AgentSession().compact(AgentSetup(AgentChat(endpoint), tools(), "sys", 5, 8_000, 500), object : AgentListener {}))
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
   fun `test the shell runs in the project folder`() {
     val result: CommandResult = AgentHost.runShell("pwd", root, 10)
     assertEquals(0, result.exitCode)
