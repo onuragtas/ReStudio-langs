@@ -359,6 +359,15 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   @org.jetbrains.annotations.VisibleForTesting
   fun retryForTest() = resume()
 
+  /** Runs the last link with [text] in the conversation, like a click on it. */
+  @org.jetbrains.annotations.TestOnly
+  fun clickActionForTest(text: String) {
+    val document = transcript.styledDocument
+    val start = transcript.text.lastIndexOf(text)
+    check(start >= 0) { "No link $text" }
+    (document.getCharacterElement(start).attributes.getAttribute(ACTION) as Runnable).run()
+  }
+
   private fun clipboardFiles(): List<Path> {
     val manager = com.intellij.openapi.ide.CopyPasteManager.getInstance()
     if (!manager.areDataFlavorsAvailable(java.awt.datatransfer.DataFlavor.javaFileListFlavor)) return emptyList()
@@ -482,7 +491,19 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       private var thinking = false
       private var code = newCode()
 
-      private fun newCode() = TagSplitter("```", "```", { later { append(it, Style.ANSWER) } }, { later { append(it, Style.CODE) } }, dropOpenLine = true)
+      private val block = StringBuilder()
+
+      private fun newCode() = TagSplitter(
+        "```", "```",
+        { later { append(it, Style.ANSWER) } },
+        { block.append(it); later { append(it, Style.CODE) } },
+        dropOpenLine = true,
+        onClose = {
+          val text = block.toString().removeSuffix("\n")
+          block.setLength(0)
+          if (text.isNotBlank()) later { appendCodeActions(text) }
+        },
+      )
 
       override fun onThinking(text: String) {
         val first = !thinking
@@ -611,6 +632,37 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       appendAction(DataBundle.message("agent.revert")) { revert(changes, label) }
       append("\n\n", Style.ANSWER)
     }
+  }
+
+  /** Adds "Copy" and "Insert" under a code block of the answer. */
+  private fun appendCodeActions(code: String) {
+    if (!transcript.text.endsWith("\n")) append("\n", Style.ANSWER)
+    appendAction(DataBundle.message("agent.code.copy")) {
+      com.intellij.openapi.ide.CopyPasteManager.getInstance().setContents(java.awt.datatransfer.StringSelection(code))
+      status.text = DataBundle.message("agent.code.copied")
+    }
+    append("   ", Style.ANSWER)
+    appendAction(DataBundle.message("agent.code.insert")) { insertCode(code) }
+    append("\n", Style.ANSWER)
+  }
+
+  /** Puts [code] at the caret of the selected editor, in place of the selection. */
+  private fun insertCode(code: String) {
+    val editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedTextEditor
+    if (editor == null || !editor.document.isWritable) {
+      status.text = DataBundle.message("agent.code.no.editor")
+      return
+    }
+    WriteCommandAction.runWriteCommandAction(project, DataBundle.message("agent.code.insert"), null, {
+      val caret = editor.caretModel.primaryCaret
+      val start = if (caret.hasSelection()) caret.selectionStart else caret.offset
+      val end = if (caret.hasSelection()) caret.selectionEnd else caret.offset
+      editor.document.replaceString(start, end, StringUtil.convertLineSeparators(code))
+      caret.removeSelection()
+      caret.moveToOffset(start + StringUtil.convertLineSeparators(code).length)
+    })
+    com.intellij.openapi.wm.IdeFocusManager.getInstance(project).requestFocus(editor.contentComponent, true)
+    status.text = DataBundle.message("agent.code.inserted")
   }
 
   private fun revert(changes: Map<Path, Boolean>, label: com.intellij.history.Label) {
@@ -791,6 +843,27 @@ class IdeAgentHost(
         if (existing == null) OpenFileDescriptor(project, file).navigate(false)
       })
     }, ModalityState.any())
+  }
+
+  /** Runs the highlighting passes of the IDE on the file, like the code analysis before a commit. */
+  override fun problems(path: Path, warnings: Boolean): List<AgentProblem>? {
+    val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path) ?: return null
+    ApplicationManager.getApplication().invokeAndWait({
+      com.intellij.psi.PsiDocumentManager.getInstance(project).commitAllDocuments()
+    }, ModalityState.defaultModalityState())
+    val minimum = if (warnings) com.intellij.lang.annotation.HighlightSeverity.WARNING else com.intellij.lang.annotation.HighlightSeverity.ERROR
+    val runner = com.intellij.codeInsight.daemon.impl.MainPassesRunner(project, DataBundle.message("agent.problems.progress"), null)
+    val indicator = com.intellij.openapi.progress.util.ProgressIndicatorBase()
+    val infos = com.intellij.openapi.progress.ProgressManager.getInstance().runProcess<Map<com.intellij.openapi.editor.Document, List<com.intellij.codeInsight.daemon.impl.HighlightInfo>>>(
+      { runner.runMainPasses(listOf(file), minimum) }, indicator)
+    return runReadActionBlocking {
+      infos.flatMap { (document, list) ->
+        list.filter { it.severity >= minimum && !it.description.isNullOrBlank() }.map { info ->
+          val line = document.getLineNumber(info.startOffset.coerceIn(0, document.textLength)) + 1
+          AgentProblem(line, if (info.severity >= com.intellij.lang.annotation.HighlightSeverity.ERROR) "ERROR" else "WARNING", StringUtil.removeHtmlTags(info.description, true))
+        }
+      }.distinct()
+    }
   }
 
   override fun run(command: String, directory: Path, timeoutSeconds: Long): CommandResult {

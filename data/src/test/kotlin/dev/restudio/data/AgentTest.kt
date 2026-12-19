@@ -598,4 +598,35 @@ class AgentTest : TestCase() {
     assertEquals(listOf("README.md", "build.gradle", "src/Main.kt", "src/a/B.kt"),
                  dev.restudio.data.ai.agent.AgentMentions.sort(listOf("src/a/B.kt", "src/Main.kt", "README.md", "build.gradle", "README.md")))
   }
+  fun `test a code block end is reported`() {
+    val events = mutableListOf<String>()
+    val splitter = dev.restudio.data.ai.agent.TagSplitter("```", "```", { events.add("out:$it") }, { events.add("in:$it") }, dropOpenLine = true, onClose = { events.add("close") })
+    splitter.accept("a\n``")
+    splitter.accept("`kotlin\nx\n```\nb\n```\ny")
+    splitter.finish()
+    assertEquals(listOf("out:a\n", "in:x\n", "close", "out:\nb\n", "in:y", "close"), events)
+  }
+
+  fun `test the IDE problems reach the model`() {
+    Files.writeString(root.resolve("Broken.kt"), "fun main( {\n}\n")
+    val problems = object : AgentHost by host {
+      var asked = mutableListOf<Boolean>()
+      override fun problems(path: java.nio.file.Path, warnings: Boolean): List<dev.restudio.data.ai.agent.AgentProblem> {
+        asked.add(warnings)
+        return if (warnings) listOf(dev.restudio.data.ai.agent.AgentProblem(2, "WARNING", "Unused"), dev.restudio.data.ai.agent.AgentProblem(1, "ERROR", "')' expected"))
+        else listOf(dev.restudio.data.ai.agent.AgentProblem(1, "ERROR", "')' expected"))
+      }
+    }
+    val tools = AgentTools(root, problems)
+    val result = tools.call(AgentToolCall("1", "get_problems", """{"path":"Broken.kt"}"""))
+    assertEquals("line 1: ERROR: ')' expected\nline 2: WARNING: Unused", result.text)
+
+    val edit = tools.call(AgentToolCall("2", "edit_file", """{"path":"Broken.kt","old_text":"}","new_text":"}\n// end"}"""))
+    assertEquals("Changed Broken.kt.\nThe IDE finds these errors in Broken.kt now:\nline 1: ERROR: ')' expected", edit.text)
+    assertEquals(listOf(true, false), problems.asked)
+
+    // A host without the IDE cannot check files, and an edit then gives no extra text.
+    assertTrue(AgentTools(root, host).call(AgentToolCall("3", "get_problems", """{"path":"Broken.kt"}""")).isError)
+    assertEquals("Changed Broken.kt.", AgentTools(root, host).call(AgentToolCall("4", "edit_file", """{"path":"Broken.kt","old_text":"// end","new_text":"// last"}""")).text)
+  }
 }

@@ -61,6 +61,45 @@ class AgentPanelTest : BasePlatformTestCase() {
     }
   }
 
+  fun `test a code block of the answer can go into the editor`() {
+    val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      exchange.requestBody.readAllBytes()
+      val events = listOf(
+        """{"choices":[{"index":0,"delta":{"content":"Use this:\n```kotlin\nval answer = 42\n"}}]}""",
+        """{"choices":[{"index":0,"delta":{"content":"```\nDone."},"finish_reason":"stop"}]}""",
+      )
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { out -> out.write((events.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n").toByteArray()) }
+    }
+    server.start()
+    val properties = com.intellij.ide.util.PropertiesComponent.getInstance()
+    val keys = mapOf(
+      "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+      "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
+      "restudio.data.ai.model" to "test",
+    )
+    keys.forEach { (key, value) -> properties.setValue(key, value) }
+    val panel = AgentPanel(project)
+    try {
+      myFixture.configureByText("Main.kt", "fun main() {\n  <caret>\n}\n")
+      panel.sendForTest("Give the answer.")
+      waitUntil(panel) { !panel.isRunning }
+      assertTrue(panel.transcriptText, panel.transcriptText.contains("Use this:\nval answer = 42\nCopy   Insert at Caret\n\nDone."))
+
+      panel.clickActionForTest("Insert at Caret")
+      assertEquals("fun main() {\n  val answer = 42\n}\n", myFixture.editor.document.text)
+
+      panel.clickActionForTest("Copy")
+      assertEquals("val answer = 42", CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor))
+    }
+    finally {
+      Disposer.dispose(panel)
+      keys.keys.forEach(properties::unsetValue)
+      server.stop(0)
+    }
+  }
+
   private fun waitUntil(panel: AgentPanel, condition: () -> Boolean) {
     val end = System.currentTimeMillis() + 30_000
     while (!condition()) {

@@ -12,6 +12,8 @@ class TagSplitter(
   private val onInside: (String) -> Unit,
   /** True: the rest of the line after [open] is dropped, for example the language of a Markdown code block. */
   private val dropOpenLine: Boolean = false,
+  /** Called after each [close] tag, and at [finish] when the text ends inside the tags. */
+  private val onClose: () -> Unit = {},
 ) {
   private var inside = false
   private var dropping = false
@@ -24,7 +26,13 @@ class TagSplitter(
     drain(end = false)
   }
 
-  fun finish() = drain(end = true)
+  fun finish() {
+    drain(end = true)
+    if (inside) {
+      inside = false
+      onClose()
+    }
+  }
 
   private fun drain(end: Boolean) {
     while (true) {
@@ -47,6 +55,7 @@ class TagSplitter(
         pending.delete(0, index + tag.length)
         inside = !inside
         dropping = inside && dropOpenLine
+        if (!inside) onClose()
         continue
       }
       val keep = if (end) 0 else (tag.length - 1 downTo 1).firstOrNull { pending.endsWith(tag.substring(0, it)) } ?: 0

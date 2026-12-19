@@ -26,6 +26,9 @@ data class CommandResult(val exitCode: Int?, val output: String)
  * The IDE side of the tools: the approval of the user, the files and the commands. The tools call it on a background
  * thread.
  */
+/** One problem that the IDE found in a file. [line] starts at 1. */
+data class AgentProblem(val line: Int, val severity: String, val text: String)
+
 interface AgentHost {
   /** Asks the user to accept a change of [path]. [before] is null for a new file. */
   fun approveEdit(path: Path, before: String?, after: String): Boolean
@@ -60,6 +63,12 @@ interface AgentHost {
 
   /** Asks the user to let the agent use the internet. [what] tells the search or the address. */
   fun approveWeb(what: String): Boolean = true
+
+  /**
+   * The problems that the IDE finds in [path]: the errors, and also the warnings when [warnings] is true. Null when
+   * the host cannot check files.
+   */
+  fun problems(path: Path, warnings: Boolean): List<AgentProblem>? = null
 
   companion object {
     private val windows = System.getProperty("os.name").startsWith("Windows")
@@ -187,6 +196,12 @@ class AgentTools(
       ),
     ))
     add(AgentTool(
+      "get_problems",
+      "Gives the errors and the warnings that the IDE finds in a file, with the line numbers. " +
+      "The IDE uses the code analysis of the language, so it finds errors without a build.",
+      schema("path" to prop("string", "The file, relative to the project root."), required = listOf("path")),
+    ))
+    add(AgentTool(
       "edit_file",
       "Replaces one exact text of a file with a new text. old_text must occur exactly once: include enough lines to make it unique. " +
       "The user sees the change and can reject it.",
@@ -284,6 +299,7 @@ class AgentTools(
     "list_files" -> listFiles(arguments.text("path"), arguments.text("pattern"))
     "read_file" -> readFile(arguments.required("path"), arguments.int("start_line") ?: 1, arguments.int("line_count") ?: READ_LINES)
     "search" -> search(arguments.required("text", trim = false), arguments.text("path"), arguments.bool("regex"))
+    "get_problems" -> problems(arguments.required("path"))
     "edit_file" -> editFile(arguments.required("path"), arguments.required("old_text", trim = false), arguments.raw("new_text") ?: throw AgentToolError("new_text is missing"))
     "write_file" -> writeFile(arguments.required("path"), arguments.raw("content") ?: throw AgentToolError("content is missing"))
     "run_command" -> runCommand(arguments.required("command"), timeout(arguments), remote = false)
@@ -417,7 +433,22 @@ class AgentTools(
     if (after == before) return "No change: new_text is the same as old_text."
     if (!host.approveEdit(file, before, after)) return REJECTED
     host.writeText(file, after)
-    return "Changed $path."
+    return "Changed $path." + errorsAfterChange(file, path)
+  }
+
+  private fun problems(path: String): String {
+    val file = resolveRead(path)
+    if (!file.isRegularFile()) throw AgentToolError("$path is not a file")
+    val problems = host.problems(file, warnings = true) ?: throw AgentToolError("The IDE cannot check the files here.")
+    if (problems.isEmpty()) return "No problems in $path."
+    return formatProblems(problems)
+  }
+
+  /** The errors in [file] after a change, so the model can fix them in the next step. Empty when the file has none. */
+  private fun errorsAfterChange(file: Path, path: String): String {
+    val errors = runCatching { host.problems(file, warnings = false) }.getOrNull()
+    if (errors.isNullOrEmpty()) return ""
+    return "\nThe IDE finds these errors in $path now:\n" + formatProblems(errors)
   }
 
   /**
@@ -452,7 +483,7 @@ class AgentTools(
     if (before == content) return "No change: the file has this text."
     if (!host.approveEdit(file, before, content)) return REJECTED
     host.writeText(file, content)
-    return if (before == null) "Created $path." else "Wrote $path."
+    return (if (before == null) "Created $path." else "Wrote $path.") + errorsAfterChange(file, path)
   }
 
   private fun timeout(arguments: JsonObject) = (arguments.int("timeout_seconds") ?: COMMAND_TIMEOUT).coerceIn(1, MAX_COMMAND_TIMEOUT)
@@ -505,6 +536,15 @@ class AgentTools(
   companion object {
     /** The tools that the plan mode does not give. */
     val CHANGING_TOOLS = setOf("edit_file", "write_file", "run_command", "run_remote")
+
+    /** The most problems that a tool result shows. */
+    const val MAX_PROBLEMS = 30
+
+    /** The problems as lines, for example "line 3: ERROR: ';' expected". */
+    fun formatProblems(problems: List<AgentProblem>): String {
+      val shown = problems.sortedBy { it.line }.take(MAX_PROBLEMS).joinToString("\n") { "line ${it.line}: ${it.severity}: ${it.text}" }
+      return if (problems.size > MAX_PROBLEMS) shown + "\n[${problems.size - MAX_PROBLEMS} more problems.]" else shown
+    }
 
     const val REJECTED = "The user rejected this. Do not try the same again. Ask the user what to do, or try another way."
     const val READ_LINES = 300
