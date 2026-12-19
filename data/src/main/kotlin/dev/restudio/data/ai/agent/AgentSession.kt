@@ -45,9 +45,22 @@ class AgentSession {
 
   val messages: List<AgentMessage> get() = synchronized(history) { history.toList() }
 
-  /** The estimated tokens of the last request. */
+  /** The tokens of the last request: the count of the service when it tells it, else the estimate. */
   @Volatile
   var usedTokens: Int = 0
+    private set
+
+  /** True when [usedTokens] is the count of the service. */
+  @Volatile
+  var countedTokens: Boolean = false
+    private set
+
+  /**
+   * The real tokens of the service for one estimated token. Code and many languages need more tokens than the
+   * estimate, so the trim of the context uses this factor after the first answer.
+   */
+  @Volatile
+  var tokenFactor: Double = 1.0
     private set
 
   fun clear() = synchronized(history) { history.clear() }
@@ -69,7 +82,9 @@ class AgentSession {
     val fixed = estimate(system) + estimate(definitions.joinToString { it.name + it.description + it.schema })
     for (step in 1..maxSteps) {
       trim(fixed, setup.contextTokens - setup.answerTokens, listener)
+      val estimated = usedTokens
       val reply = chat.send(system, messages, definitions, cancelled, listener::onText, listener::onThinking)
+      count(reply, estimated)
       add(AgentMessage(AgentRole.ASSISTANT, reply.text, reply.calls))
       listener.onAnswer(reply)
       if (reply.calls.isEmpty()) return
@@ -87,10 +102,20 @@ class AgentSession {
 
   private fun add(message: AgentMessage) = synchronized(history) { history.add(message) }
 
+  /** Takes the token counts of the service, when it gives them, and learns the factor of the estimate from them. */
+  private fun count(reply: AgentReply, estimated: Int) {
+    val prompt = reply.promptTokens ?: return
+    if (prompt > 0 && estimated > 0) tokenFactor = (prompt.toDouble() * tokenFactor / estimated).coerceIn(MIN_FACTOR, MAX_FACTOR)
+    usedTokens = prompt + (reply.outputTokens ?: 0)
+    countedTokens = true
+  }
+
+  private fun scaled(tokens: Int): Int = (tokens * tokenFactor).toInt()
+
   /** Makes the conversation fit into the context. [fixed] is the size of the system prompt and the tools. */
   private fun trim(fixed: Int, room: Int, listener: AgentListener) = synchronized(history) {
-    val budget = (room - fixed).coerceAtLeast(MIN_BUDGET)
-    var size = history.sumOf(::estimate)
+    val budget = (room - scaled(fixed)).coerceAtLeast(MIN_BUDGET)
+    var size = scaled(history.sumOf(::estimate))
     var trimmed = false
     // The last answer and its tool results stay complete: the model needs them for the next step.
     val keep = history.indexOfLast { it.role == AgentRole.ASSISTANT }.coerceAtLeast(0)
@@ -99,7 +124,7 @@ class AgentSession {
       val message = history[index]
       if (message.role == AgentRole.TOOL && message.text.length > REMOVED.length * 2) {
         history[index] = message.copy(text = REMOVED)
-        size = history.sumOf(::estimate)
+        size = scaled(history.sumOf(::estimate))
         trimmed = true
       }
       index++
@@ -109,16 +134,20 @@ class AgentSession {
       val next = history.withIndex().indexOfFirst { (i, message) -> i > 0 && message.role == AgentRole.USER }
       if (next <= 0 || next >= history.size - 1) break
       repeat(next) { history.removeAt(0) }
-      size = history.sumOf(::estimate)
+      size = scaled(history.sumOf(::estimate))
       trimmed = true
     }
-    usedTokens = size + fixed
+    usedTokens = size + scaled(fixed)
+    countedTokens = false
     if (trimmed) listener.onContextTrimmed(usedTokens)
   }
 
   companion object {
     const val REMOVED = "[The output was removed to save context. Run the tool again when you need it.]"
     private const val MIN_BUDGET = 1_000
+
+    private const val MIN_FACTOR = 0.5
+    private const val MAX_FACTOR = 4.0
 
     fun estimate(text: String): Int = text.length / 4 + 1
 

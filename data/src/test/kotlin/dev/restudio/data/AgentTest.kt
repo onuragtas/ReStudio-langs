@@ -629,4 +629,78 @@ class AgentTest : TestCase() {
     assertTrue(AgentTools(root, host).call(AgentToolCall("3", "get_problems", """{"path":"Broken.kt"}""")).isError)
     assertEquals("Changed Broken.kt.", AgentTools(root, host).call(AgentToolCall("4", "edit_file", """{"path":"Broken.kt","old_text":"// end","new_text":"// last"}""")).text)
   }
+
+  fun `test the token counts of the service are used`() {
+    val requests = CopyOnWriteArrayList<JsonObject>()
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      requests.add(JsonParser.parseString(exchange.requestBody.readAllBytes().decodeToString()).asJsonObject)
+      // Like OpenAI and llama-server: the counts come in one more event after the last choice.
+      val body = listOf(
+        """{"choices":[{"index":0,"delta":{"content":"Hi."},"finish_reason":null}]}""",
+        """{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""",
+        """{"choices":[],"usage":{"prompt_tokens":6000,"completion_tokens":3,"total_tokens":6003}}""",
+      ).joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n"
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    try {
+      val endpoint = AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://127.0.0.1:${server.address.port}/v1", "m", null, 500)
+      val reply = AgentChat(endpoint).send("sys", listOf(AgentMessage(AgentRole.USER, "Say hi.")), emptyList())
+      assertEquals(6000, reply.promptTokens)
+      assertEquals(3, reply.outputTokens)
+      assertEquals(true, requests.single().getAsJsonObject("stream_options").get("include_usage").asBoolean)
+
+      val session = AgentSession()
+      session.run(AgentSetup(AgentChat(endpoint), tools(), "sys", 5, 8_000, 500), "Say hi.", object : AgentListener {})
+      assertTrue(session.countedTokens)
+      assertEquals(6003, session.usedTokens)
+      // The estimate was far below 6000 tokens, so the session counts more tokens for the same text now.
+      assertTrue(session.tokenFactor.toString(), session.tokenFactor > 1.0)
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  fun `test the Anthropic token counts are read`() {
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/messages") { exchange ->
+      exchange.requestBody.readAllBytes()
+      val body = listOf(
+        """{"type":"message_start","message":{"usage":{"input_tokens":50,"cache_read_input_tokens":200,"output_tokens":1}}}""",
+        """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi."}}""",
+        """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}""",
+        """{"type":"message_stop"}""",
+      ).joinToString("") { "event: x\ndata: $it\n\n" }
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    try {
+      val reply = AgentChat(AiEndpoint(AiProvider.ANTHROPIC, "http://127.0.0.1:${server.address.port}", "m", "k", 500))
+        .send("sys", listOf(AgentMessage(AgentRole.USER, "Say hi.")), emptyList())
+      assertEquals("Hi.", reply.text)
+      assertEquals(250, reply.promptTokens)
+      assertEquals(7, reply.outputTokens)
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  fun `test find_symbol gives the declarations of the index`() {
+    val symbols = object : AgentHost by host {
+      override fun findSymbols(query: String) = listOf(
+        dev.restudio.data.ai.agent.AgentSymbol("UserService", "class", root.resolve("src/UserService.kt"), 3, "com.example"),
+        dev.restudio.data.ai.agent.AgentSymbol("findById", "symbol", root.resolve("src/UserService.kt"), 9, ""),
+      )
+    }
+    val result = AgentTools(root, symbols).call(AgentToolCall("1", "find_symbol", """{"name":"UserService"}"""))
+    assertEquals("src/UserService.kt:3: class UserService (com.example)\nsrc/UserService.kt:9: symbol findById", result.text)
+    assertTrue(AgentTools(root, host).call(AgentToolCall("2", "find_symbol", """{"name":"X"}""")).isError)
+    assertEquals(listOf("findById"), dev.restudio.data.ai.agent.AgentSymbols.matchingNames(listOf("findById", "findByIdOrNull", "FINDBYID"), "findById"))
+    assertEquals(listOf("FINDBYID", "findById", "findByIdOrNull"), dev.restudio.data.ai.agent.AgentSymbols.matchingNames(listOf("findByIdOrNull", "findById", "FINDBYID", "other"), "findbyid"))
+  }
 }

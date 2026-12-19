@@ -70,6 +70,9 @@ interface AgentHost {
    */
   fun problems(path: Path, warnings: Boolean): List<AgentProblem>? = null
 
+  /** The declarations with the name [query] from the index of the IDE. Null when the host has no index. */
+  fun findSymbols(query: String): List<AgentSymbol>? = null
+
   companion object {
     private val windows = System.getProperty("os.name").startsWith("Windows")
 
@@ -196,6 +199,12 @@ class AgentTools(
       ),
     ))
     add(AgentTool(
+      "find_symbol",
+      "Finds where a class, a function, a method or another declaration is, with the index of the IDE. " +
+      "It is faster and more exact than search for a name. It gives the file and the line of each declaration.",
+      schema("name" to prop("string", "The name of the declaration, for example UserService or findById."), required = listOf("name")),
+    ))
+    add(AgentTool(
       "get_problems",
       "Gives the errors and the warnings that the IDE finds in a file, with the line numbers. " +
       "The IDE uses the code analysis of the language, so it finds errors without a build.",
@@ -300,6 +309,7 @@ class AgentTools(
     "read_file" -> readFile(arguments.required("path"), arguments.int("start_line") ?: 1, arguments.int("line_count") ?: READ_LINES)
     "search" -> search(arguments.required("text", trim = false), arguments.text("path"), arguments.bool("regex"))
     "get_problems" -> problems(arguments.required("path"))
+    "find_symbol" -> findSymbol(arguments.required("name"))
     "edit_file" -> editFile(arguments.required("path"), arguments.required("old_text", trim = false), arguments.raw("new_text") ?: throw AgentToolError("new_text is missing"))
     "write_file" -> writeFile(arguments.required("path"), arguments.raw("content") ?: throw AgentToolError("content is missing"))
     "run_command" -> runCommand(arguments.required("command"), timeout(arguments), remote = false)
@@ -434,6 +444,12 @@ class AgentTools(
     if (!host.approveEdit(file, before, after)) return REJECTED
     host.writeText(file, after)
     return "Changed $path." + errorsAfterChange(file, path)
+  }
+
+  private fun findSymbol(name: String): String {
+    val symbols = host.findSymbols(name) ?: throw AgentToolError("The IDE index is not available here. Use search.")
+    if (symbols.isEmpty()) return "No declaration with the name $name. Try search."
+    return AgentSymbols.format(symbols, rootPath)
   }
 
   private fun problems(path: String): String {

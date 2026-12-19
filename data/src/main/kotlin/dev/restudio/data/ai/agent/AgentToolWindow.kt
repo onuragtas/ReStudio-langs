@@ -537,7 +537,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
         answerStarted = false
         thinking = false
         later {
-          status.text = DataBundle.message("agent.status.tokens", session.usedTokens, AiSettings.agentContextTokens)
+          status.text = DataBundle.message(if (session.countedTokens) "agent.status.tokens.counted" else "agent.status.tokens", session.usedTokens, AiSettings.agentContextTokens)
           save()
         }
       }
@@ -844,6 +844,8 @@ class IdeAgentHost(
       })
     }, ModalityState.any())
   }
+
+  override fun findSymbols(query: String): List<AgentSymbol> = AgentSymbols.find(project, query)
 
   /** Runs the highlighting passes of the IDE on the file, like the code analysis before a commit. */
   override fun problems(path: Path, warnings: Boolean): List<AgentProblem>? {

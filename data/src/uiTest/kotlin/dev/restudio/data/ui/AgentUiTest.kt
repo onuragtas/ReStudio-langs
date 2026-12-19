@@ -183,7 +183,8 @@ class AgentUiTest {
       val request = exchange.requestBody.readAllBytes().decodeToString()
       requests.add(request)
       val events = if ("\"role\":\"tool\"" !in request) listOf(
-        """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_problems","arguments":"{\"path\":\"broken.json\"}"}}]},"finish_reason":"tool_calls"}]}""",
+        """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_problems","arguments":"{\"path\":\"broken.json\"}"}},""" +
+        """{"index":1,"id":"call_2","type":"function","function":{"name":"find_symbol","arguments":"{\"name\":\"countOrders\"}"}}]},"finish_reason":"tool_calls"}]}""",
       )
       else listOf("""{"choices":[{"index":0,"delta":{"content":"The file has an error."},"finish_reason":"stop"}]}""")
       exchange.sendResponseHeaders(200, 0)
@@ -193,6 +194,8 @@ class AgentUiTest {
     try {
       val project = UiTestIde.newProject("agent-problems")
       project.resolve("broken.json").toFile().writeText("{\n  \"name\": \"x\",\n  \"size\": \n}\n")
+      project.resolve("src/shop").toFile().mkdirs()
+      project.resolve("src/shop/OrderService.java").toFile().writeText("package shop;\n\npublic class OrderService {\n  public int countOrders() {\n    return 0;\n  }\n}\n")
       val properties = mapOf(
         "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
         "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
@@ -211,6 +214,7 @@ class AgentUiTest {
         waitFor("The agent answers", 2.minutes, getter = { transcript.text }) { "The file has an error." in it }
         val result = requests.last()
         check(Regex("line 3: ERROR: [^\"]+").containsMatchIn(result) || Regex("line 4: ERROR: [^\"]+").containsMatchIn(result)) { result }
+        check("src/shop/OrderService.java:4: symbol countOrders" in result) { result }
       }
     }
     finally {

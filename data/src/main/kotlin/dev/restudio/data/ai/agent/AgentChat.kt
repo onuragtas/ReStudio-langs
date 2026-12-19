@@ -32,7 +32,15 @@ data class AgentMessage(
 data class AgentTool(val name: String, val description: String, val schema: JsonObject)
 
 /** The answer of one model call: the text and the tool calls. */
-data class AgentReply(val text: String, val calls: List<AgentToolCall>, val stopReason: String?)
+data class AgentReply(
+  val text: String,
+  val calls: List<AgentToolCall>,
+  val stopReason: String?,
+  /** The tokens of the request that the service counted. Null when the service does not tell it. */
+  val promptTokens: Int? = null,
+  /** The tokens of the answer that the service counted. */
+  val outputTokens: Int? = null,
+)
 
 /**
  * Sends the agent conversation to the model with the tool definitions, and reads the streamed answer.
@@ -102,6 +110,8 @@ class AgentChat(
     }
     else {
       if (reasoningEffort.isNotBlank()) addProperty("reasoning_effort", reasoningEffort.trim())
+      // The last event then has the token counts. llama-server, Ollama, LM Studio and vLLM know this option.
+      add("stream_options", JsonObject().apply { addProperty("include_usage", true) })
       add("messages", openAiMessages(system, messages))
       if (tools.isNotEmpty()) add("tools", JsonArray().apply {
         tools.forEach { tool ->
@@ -230,12 +240,23 @@ class AgentChat(
     private val calls = sortedMapOf<Int, PartialCall>()
     private var stopReason: String? = null
 
+    private var finished = false
+    private var promptTokens: Int? = null
+    private var outputTokens: Int? = null
+
     override fun accept(event: JsonObject) {
       event.getAsJsonObject("error")?.let { throw AiException(it.string("message") ?: "The AI service stopped with an error") }
+      event.get("usage")?.takeIf { it.isJsonObject }?.asJsonObject?.let { usage ->
+        promptTokens = usage.int("prompt_tokens") ?: promptTokens
+        outputTokens = usage.int("completion_tokens") ?: outputTokens
+      }
+      // The token counts come with the last choice or in one more event, so the read waits for them or for [DONE].
+      if (finished && promptTokens != null) done = true
       val choice = event.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject ?: return
       choice.string("finish_reason")?.let {
         stopReason = it
-        done = true
+        finished = true
+        if (promptTokens != null) done = true
       }
       val delta = choice.getAsJsonObject("delta") ?: choice.getAsJsonObject("message") ?: return
       // llama-server, vLLM and DeepSeek give the reasoning in reasoning_content, OpenRouter and Ollama in reasoning.
@@ -259,11 +280,15 @@ class AgentChat(
         AgentToolCall(call.id.ifEmpty { "call_$index" }, call.name, call.arguments.toString().ifBlank { "{}" })
       },
       stopReason,
+      promptTokens,
+      outputTokens,
     ) }
   }
 
   private class AnthropicReader(private val onText: (String) -> Unit, private val onThinking: (String) -> Unit) : Reader {
     override var done = false
+    private var promptTokens: Int? = null
+    private var outputTokens: Int? = null
     private val text = StringBuilder()
     private val calls = sortedMapOf<Int, PartialCall>()
     private var stopReason: String? = null
@@ -287,7 +312,14 @@ class AgentChat(
             "input_json_delta" -> calls[index]?.arguments?.append(delta.string("partial_json").orEmpty())
           }
         }
-        "message_delta" -> stopReason = event.getAsJsonObject("delta")?.string("stop_reason") ?: stopReason
+        "message_start" -> event.getAsJsonObject("message")?.getAsJsonObject("usage")?.let { usage ->
+          promptTokens = (usage.int("input_tokens") ?: 0) + (usage.int("cache_read_input_tokens") ?: 0) + (usage.int("cache_creation_input_tokens") ?: 0)
+          outputTokens = usage.int("output_tokens")
+        }
+        "message_delta" -> {
+          stopReason = event.getAsJsonObject("delta")?.string("stop_reason") ?: stopReason
+          event.getAsJsonObject("usage")?.int("output_tokens")?.let { outputTokens = it }
+        }
         "message_stop" -> done = true
         "error" -> throw AiException(event.getAsJsonObject("error")?.string("message") ?: "The AI service stopped with an error")
       }
@@ -295,7 +327,7 @@ class AgentChat(
 
     override fun reply(): AgentReply {
       if (stopReason == "refusal") throw AiException("The model declined to answer this request.")
-      return AgentReply(text.toString(), calls.values.map { AgentToolCall(it.id, it.name, it.arguments.toString().ifBlank { "{}" }) }, stopReason)
+      return AgentReply(text.toString(), calls.values.map { AgentToolCall(it.id, it.name, it.arguments.toString().ifBlank { "{}" }) }, stopReason, promptTokens, outputTokens)
     }
   }
 
@@ -323,7 +355,7 @@ class AgentChat(
         AgentToolCall("call_text_$index", name, text)
       }
       if (calls.isEmpty()) return reply
-      return AgentReply(TAGGED_CALL.replace(reply.text, "").trim(), calls, reply.stopReason)
+      return reply.copy(text = TAGGED_CALL.replace(reply.text, "").trim(), calls = calls)
     }
 
     /** The arguments as a JSON object, or null when the text is not a JSON object. */
@@ -331,5 +363,7 @@ class AgentChat(
       runCatching { JsonParser.parseString(text.ifBlank { "{}" }) }.getOrNull()?.takeIf(JsonElement::isJsonObject)?.asJsonObject
 
     private fun JsonObject.string(name: String): String? = get(name)?.takeIf { it.isJsonPrimitive }?.asString
+
+    private fun JsonObject.int(name: String): Int? = get(name)?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asDouble.toInt() }.getOrNull() }
   }
 }
