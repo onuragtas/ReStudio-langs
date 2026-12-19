@@ -104,6 +104,14 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
             .applyToComponent { emptyText.text = "https://searx.example.org"; toolTipText = DataBundle.message("ai.settings.agent.search.searxng.url") }
             .visibleIf(search.component.selectedValueMatches { it == dev.restudio.data.ai.agent.AgentSearchProvider.SEARXNG })
         }
+        row(DataBundle.message("ai.settings.agent.mcp")) {
+          textArea().rows(6).bindText(AiSettings::agentMcpServers).align(AlignX.FILL)
+            .applyToComponent { font = com.intellij.openapi.editor.colors.EditorColorsManager.getInstance().globalScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN) }
+            .comment(DataBundle.message("ai.settings.agent.mcp.comment"), COMMENT_WIDTH)
+            .validationOnInput { area ->
+              runCatching { dev.restudio.data.ai.agent.AgentMcpConfig.parse(area.text) { "" } }.exceptionOrNull()?.let { error(it.message ?: "") }
+            }
+        }
         row {
           checkBox(DataBundle.message("ai.settings.agent.data")).bindSelected(AiSettings::agentDataTools)
             .comment(DataBundle.message("ai.settings.agent.data.comment"), COMMENT_WIDTH)

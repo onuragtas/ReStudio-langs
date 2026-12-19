@@ -64,6 +64,9 @@ interface AgentHost {
   /** Asks the user to let the agent use the internet. [what] tells the search or the address. */
   fun approveWeb(what: String): Boolean = true
 
+  /** Asks the user to run the tool of an MCP server that can change things. [arguments] is the JSON of the call. */
+  fun approveMcp(server: String, tool: String, arguments: String): Boolean = approveCommand("MCP $server: $tool $arguments")
+
   /**
    * The problems that the IDE finds in [path]: the errors, and also the warnings when [warnings] is true. Null when
    * the host cannot check files.
@@ -174,10 +177,16 @@ class AgentTools(
   private val web: AgentWeb? = null,
   /** True in the plan mode: the tools that change files or run commands are not given. */
   private val readOnly: () -> Boolean = { false },
+  /** The MCP servers of the user. Their tools have names that start with mcp_. */
+  private val mcp: AgentMcp? = null,
 ) {
   private val rootPath: Path = root.toAbsolutePath().normalize()
 
-  fun definitions(): List<AgentTool> = allDefinitions().filter { !readOnly() || it.name !in CHANGING_TOOLS }
+  fun definitions(): List<AgentTool> = allDefinitions().filter { !readOnly() || it.name !in CHANGING_TOOLS } +
+                                       mcpTools().filter { !readOnly() || it.readOnly }.map { AgentTool(it.name, it.description, it.schema) }
+
+  /** The tools of the MCP servers. The first call starts the servers. */
+  private fun mcpTools(): List<AgentMcpTool> = mcp?.tools() ?: emptyList()
 
   private fun allDefinitions(): List<AgentTool> = buildList {
     add(AgentTool(
@@ -321,6 +330,9 @@ class AgentTools(
     catch (e: McpToolError) {
       AgentToolResult("Error: ${e.message}", true)
     }
+    catch (e: AgentMcpError) {
+      AgentToolResult("Error: ${e.message}", true)
+    }
     catch (e: java.io.IOException) {
       AgentToolResult("Error: ${e.message ?: e.javaClass.simpleName}", true)
     }
@@ -368,6 +380,11 @@ class AgentTools(
       if (!host.approveWeb(url)) REJECTED else shorten(tools.fetch(url))
     }
     else -> {
+      mcpTools().firstOrNull { it.name == name }?.let { tool ->
+        if (!tool.readOnly && readOnly()) throw AgentToolError("The plan mode cannot run the tools that change things.")
+        if (!tool.readOnly && !host.approveMcp(tool.server, tool.tool, arguments.toString())) return REJECTED
+        return shorten(mcp!!.call(name, arguments))
+      }
       val tools = dataTools ?: throw AgentToolError("Unknown tool: $name")
       GSON.toJson(tools.call(name, arguments))
     }

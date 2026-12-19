@@ -124,6 +124,11 @@ object AiSettings {
     get() = properties.getValue(PREFIX + "agent.instructions").orEmpty()
     set(value) = properties.setValue(PREFIX + "agent.instructions", value.trim(), "")
 
+  /** The MCP servers of the agent as JSON, in the "mcpServers" format of Claude Desktop and Cline. Empty means none. */
+  var agentMcpServers: String
+    get() = properties.getValue(PREFIX + "agent.mcp").orEmpty()
+    set(value) = properties.setValue(PREFIX + "agent.mcp", value.trim(), "")
+
   var agentSearxngUrl: String
     get() = properties.getValue(PREFIX + "agent.searxng").orEmpty()
     set(value) = properties.setValue(PREFIX + "agent.searxng", value.trim(), "")

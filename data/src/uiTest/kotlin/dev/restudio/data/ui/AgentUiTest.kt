@@ -179,6 +179,78 @@ class AgentUiTest {
   }
 
   @Test
+  fun agentUsesAnMcpServer() {
+    val requests = CopyOnWriteArrayList<String>()
+    val calls = CopyOnWriteArrayList<String>()
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      val request = exchange.requestBody.readAllBytes().decodeToString()
+      requests.add(request)
+      val events = if ("\"role\":\"tool\"" !in request) listOf(
+        """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"mcp_tickets_close_ticket","arguments":"{\"id\":\"T-7\"}"}}]},"finish_reason":"tool_calls"}]}""",
+      )
+      else listOf("""{"choices":[{"index":0,"delta":{"content":"The ticket is closed."},"finish_reason":"stop"}]}""")
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { out -> out.write((events.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n").toByteArray()) }
+    }
+    // The MCP server with the streamable HTTP transport.
+    server.createContext("/mcp") { exchange ->
+      val request = com.google.gson.JsonParser.parseString(exchange.requestBody.readAllBytes().decodeToString()).asJsonObject
+      if (!request.has("id")) {
+        exchange.sendResponseHeaders(202, -1)
+        exchange.close()
+        return@createContext
+      }
+      val result = when (request.get("method").asString) {
+        "initialize" -> """{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"tickets","version":"1"}}"""
+        "tools/list" -> """{"tools":[{"name":"close_ticket","description":"Closes a ticket.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}}}}]}"""
+        else -> {
+          calls.add(request.getAsJsonObject("params").toString())
+          """{"content":[{"type":"text","text":"Ticket T-7 is closed now."}]}"""
+        }
+      }
+      val bytes = """{"jsonrpc":"2.0","id":${request.get("id")},"result":$result}""".toByteArray()
+      exchange.responseHeaders.add("Content-Type", "application/json")
+      exchange.sendResponseHeaders(200, bytes.size.toLong())
+      exchange.responseBody.use { it.write(bytes) }
+    }
+    server.start()
+    try {
+      val port = server.address.port
+      val properties = mapOf(
+        "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+        "restudio.data.ai.baseUrl" to "http://127.0.0.1:$port/v1",
+        "restudio.data.ai.agent.mode" to "ASK",
+        "restudio.data.ai.agent.mcp" to """{"mcpServers": {"tickets": {"url": "http://127.0.0.1:$port/mcp"}}}""",
+      )
+      UiTestIde.run("agentUsesAnMcpServer", UiTestIde.newProject("agent-mcp"), properties = properties) {
+        waitForProjectOpen(3.minutes)
+        resizeIde(1440, 860)
+        waitFor("The AI Agent tool window opens", 2.minutes, interval = 2.seconds) {
+          runCatching { openToolWindow("AI Agent") }
+          ui.xx("//div[@accessiblename='Agent task']").list().isNotEmpty()
+        }
+        ui.textComponent("//div[@accessiblename='Agent task']").text = "Close the ticket T-7."
+        val send = ui.x("//div[@class='JButton' and @visible_text='Send']")
+        withContext(OnDispatcher.EDT) { cast(send.component, RemoteButton::class).doClick() }
+        // The tool can change things, so the agent asks first.
+        val allow = ui.x("//div[@class='JButton' and @visible_text='Allow in This Chat']")
+        waitFor("The agent asks for the MCP tool", 60.seconds) { allow.present() }
+        check(ui.xx("//div[contains(@visible_text, 'close_ticket') and contains(@visible_text, 'tickets')]").list().isNotEmpty()) { "no tool name in the question" }
+        allow.click()
+        val transcript = ui.textComponent("//div[@accessiblename='Agent conversation']")
+        waitFor("The agent ends the task", 60.seconds, getter = { transcript.text }) { "The ticket is closed." in it }
+        check("mcp_tickets_close_ticket" in requests.first()) { "no MCP tool in the request" }
+        check(calls.single() == """{"name":"close_ticket","arguments":{"id":"T-7"}}""") { calls.toString() }
+        check("Ticket T-7 is closed now." in requests.last()) { requests.last() }
+      }
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  @Test
   fun agentReadsTheProblemsOfTheIde() {
     val requests = CopyOnWriteArrayList<String>()
     val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
@@ -273,7 +345,8 @@ class AgentUiTest {
           val texts = ui.xx("//div[@class='HeavyWeightWindow']").list().flatMap { window -> window.getAllTexts() }
           seen = texts.joinToString(" | ") { it.text }
           val item = texts.firstOrNull { "Fix with AI Agent" in it.text }
-          if (item == null) ui.keyboard { escape() }
+          // The IDE can have no focus owner for a moment. The next try of the wait presses the key again.
+          if (item == null) runCatching { ui.keyboard { escape() } }
           else {
             item.click()
             clicked = true

@@ -116,6 +116,9 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
 
   /** True after "Allow in This Chat" for the internet. */
   private val webAllowed = AtomicBoolean()
+  private val mcpAllowed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+  private var mcp: AgentMcp? = null
+  private var mcpConfig = ""
 
   /** The transcript as parts, so the chat can be saved and shown again. Changed only on the EDT. */
   private val parts = mutableListOf<AgentTranscriptPart>()
@@ -287,6 +290,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
 
   private fun clearView() {
     webAllowed.set(false)
+    mcpAllowed.clear()
     attached.clear()
     pending.clear()
     snippets.clear()
@@ -621,14 +625,14 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val host = AiSettings.agentSshHost
     val folder = AiSettings.agentSshFolder
     val plan = mode.item == AgentMode.PLAN
-    val ideHost = IdeAgentHost(project, { mode.item }, { cancelled.get() }, webAllowed) { output ->
+    val ideHost = IdeAgentHost(project, { mode.item }, { cancelled.get() }, webAllowed, mcpAllowed) { output ->
       val line = output.lines().lastOrNull { it.isNotBlank() }?.trim() ?: return@IdeAgentHost
       later { if (running != null) status.text = DataBundle.message("agent.status.output", line.take(120)) }
     }
     val search = AiSettings.agentSearch
     val searxng = AiSettings.agentSearxngUrl
     val web = AgentWeb({ search }, { searxng })
-    val tools = AgentTools(root, ideHost, { AiSettings.agentAllowedCommandList }, data, { host }, { folder }, { attached }, web, { plan })
+    val tools = AgentTools(root, ideHost, { AiSettings.agentAllowedCommandList }, data, { host }, { folder }, { attached }, web, { plan }, mcp(root))
     val extra = listOf(
       if (host.isEmpty()) "" else "Use run_remote for the commands on the server $host.",
       AgentSession.userInstructions(AiSettings.agentInstructions),
@@ -638,6 +642,33 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val system = AgentSession.systemPrompt(root.toString(), System.getProperty("os.name"), extra)
     val setup = AgentSetup(AgentChat(endpoint, reasoningEffort = AiSettings.agentReasoningEffort), tools, system, AiSettings.agentMaxSteps.coerceAtLeast(1), context, answer)
     return PanelSetup(setup, ideHost)
+  }
+
+  /**
+   * The MCP servers of the settings. The panel keeps them running between the tasks and starts them again when the
+   * settings change. A wrong setting shows an error in the transcript, and the agent works without the servers.
+   */
+  @Synchronized
+  private fun mcp(root: Path): AgentMcp? {
+    val config = AiSettings.agentMcpServers
+    if (config == mcpConfig && mcp != null) return mcp
+    mcp?.close()
+    mcp = null
+    mcpConfig = config
+    val servers = try {
+      AgentMcpConfig.parse(config)
+    }
+    catch (e: AgentMcpError) {
+      later { append("⚠ ${e.message}\n", Style.ERROR) }
+      return null
+    }
+    if (servers.isEmpty()) return null
+    later { status.text = DataBundle.message("agent.status.mcp", servers.size) }
+    return AgentMcp(servers, root).also { started ->
+      started.tools()
+      started.errors.forEach { error -> later { append("⚠ MCP $error\n", Style.ERROR) } }
+      mcp = started
+    }
   }
 
   private class PanelSetup(val setup: AgentSetup, val host: IdeAgentHost)
@@ -776,6 +807,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   override fun dispose() {
     cancelled.set(true)
     dataTools?.close()
+    synchronized(this) { mcp?.close() }
   }
 
   private companion object {
@@ -799,6 +831,7 @@ class IdeAgentHost(
   private val mode: () -> AgentMode,
   private val cancelled: () -> Boolean = { false },
   private val webAllowed: AtomicBoolean = AtomicBoolean(),
+  private val mcpAllowed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet(),
   private val progress: (String) -> Unit = {},
 ) : AgentHost {
   override fun onCommandOutput(text: String) = progress(text)
@@ -822,6 +855,19 @@ class IdeAgentHost(
 
   override fun approveRemoteCommand(host: String, command: String): Boolean =
     mode() == AgentMode.FULL_AUTO || ask(DataBundle.message("agent.command.message.ssh", command, host), command)
+
+  override fun approveMcp(server: String, tool: String, arguments: String): Boolean {
+    if (mode() == AgentMode.FULL_AUTO || "$server/$tool" in mcpAllowed) return true
+    var accepted = false
+    ApplicationManager.getApplication().invokeAndWait({
+      val buttons = arrayOf(DataBundle.message("agent.command.run"), DataBundle.message("agent.mcp.allow.chat"), DataBundle.message("agent.command.cancel"))
+      val choice = Messages.showDialog(project, DataBundle.message("agent.mcp.message", tool, server, arguments.take(600)),
+                                       DataBundle.message("agent.mcp.title"), buttons, 0, Messages.getQuestionIcon())
+      accepted = choice == 0 || choice == 1
+      if (choice == 1) mcpAllowed.add("$server/$tool")
+    }, ModalityState.defaultModalityState())
+    return accepted
+  }
 
   override fun approveWeb(what: String): Boolean {
     if (mode() == AgentMode.FULL_AUTO || webAllowed.get()) return true
