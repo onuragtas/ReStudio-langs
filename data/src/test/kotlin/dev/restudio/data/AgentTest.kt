@@ -704,6 +704,27 @@ class AgentTest : TestCase() {
     assertEquals("Changed Broken.kt.", AgentTools(root, host).call(AgentToolCall("4", "edit_file", """{"path":"Broken.kt","old_text":"// end","new_text":"// last"}""")).text)
   }
 
+  fun `test the uncommitted changes reach the model`() {
+    Files.createDirectories(root.resolve("src"))
+    val changes = object : AgentHost by host {
+      val folders = mutableListOf<java.nio.file.Path>()
+      override fun changes(folder: java.nio.file.Path): String {
+        folders.add(folder)
+        return if (folder == root) "Index: src/A.kt\n--- a/src/A.kt\n+++ b/src/A.kt\n@@ -1 +1 @@\n-old\n+new\n" else ""
+      }
+    }
+    val tools = AgentTools(root, changes)
+    assertTrue(tools.definitions().any { it.name == "get_changes" })
+    assertTrue(AgentTools(root, changes, readOnly = { true }).definitions().any { it.name == "get_changes" })
+    assertTrue(tools.call(AgentToolCall("1", "get_changes", "{}")).text.contains("+new"))
+    assertEquals("No uncommitted changes in src.", tools.call(AgentToolCall("2", "get_changes", """{"path":"src"}""")).text)
+    assertEquals(listOf(root, root.resolve("src")), changes.folders)
+    // A host without version control tells the model to use git.
+    val error = AgentTools(root, host).call(AgentToolCall("3", "get_changes", "{}"))
+    assertTrue(error.isError)
+    assertTrue(error.text, "git diff" in error.text)
+  }
+
   fun `test the token counts of the service are used`() {
     val requests = CopyOnWriteArrayList<JsonObject>()
     val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)

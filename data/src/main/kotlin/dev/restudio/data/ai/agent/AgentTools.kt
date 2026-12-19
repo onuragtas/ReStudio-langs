@@ -73,6 +73,12 @@ interface AgentHost {
    */
   fun problems(path: Path, warnings: Boolean): List<AgentProblem>? = null
 
+  /**
+   * The uncommitted changes under [folder] as a unified diff, from the version control of the IDE. Empty when there
+   * are no changes. Null when the host has no version control.
+   */
+  fun changes(folder: Path): String? = null
+
   /** The declarations with the name [query] from the index of the IDE. Null when the host has no index. */
   fun findSymbols(query: String): List<AgentSymbol>? = null
 
@@ -247,6 +253,12 @@ class AgentTools(
       schema("path" to prop("string", "The file, relative to the project root."), required = listOf("path")),
     ))
     add(AgentTool(
+      "get_changes",
+      "Gives the uncommitted changes of the project as a unified diff, from the version control of the IDE. " +
+      "Use it to review the work, to find what the user changed, or to write a commit message.",
+      schema("path" to prop("string", "Optional. A folder or a file, relative to the project root. The default is the whole project.")),
+    ))
+    add(AgentTool(
       "edit_file",
       "Replaces one exact text of a file with a new text. old_text must occur exactly once: include enough lines to make it unique. " +
       "The user sees the change and can reject it.",
@@ -348,6 +360,7 @@ class AgentTools(
     "read_file" -> readFile(arguments.required("path"), arguments.int("start_line") ?: 1, arguments.int("line_count") ?: READ_LINES)
     "search" -> search(arguments.required("text", trim = false), arguments.text("path"), arguments.bool("regex"))
     "get_problems" -> problems(arguments.required("path"))
+    "get_changes" -> changes(arguments.text("path"))
     "find_symbol" -> findSymbol(arguments.required("name"))
     "find_usages" -> findUsages(arguments.required("name"))
     "rename_symbol" -> {
@@ -507,6 +520,12 @@ class AgentTools(
     val usages = host.findUsages(name) ?: throw AgentToolError("The IDE index is not available here. Use search.")
     if (usages.declarations.isEmpty()) return "No declaration with the name $name. Try search."
     return AgentSymbols.format(usages, rootPath)
+  }
+
+  private fun changes(path: String?): String {
+    val folder = resolveRead(path)
+    val diff = host.changes(folder) ?: throw AgentToolError("The IDE has no version control here. Use run_command with git diff.")
+    return diff.ifBlank { "No uncommitted changes in ${path ?: "the project"}." }
   }
 
   private fun problems(path: String): String {

@@ -7,6 +7,19 @@ object AiText {
   /** The text of the first fenced code block of [answer], or the whole answer when it has no block. */
   fun code(answer: String): String = (FENCE.find(answer)?.groupValues?.get(1) ?: answer).trim()
 
+  private val THINKING = Regex("""<think>.*?(?:</think>|$)""", RegexOption.DOT_MATCHES_ALL)
+  private val OPEN_FENCE = Regex("""^```[\w+-]*[ \t]*\r?\n?""")
+
+  /**
+   * The commit message in [answer], also in a part of an answer that still arrives. The thinking of a local model
+   * and the marks of a code block go away.
+   */
+  fun commitMessage(answer: String): String {
+    val text = answer.replace(THINKING, "").trim()
+    FENCE.find(text)?.let { return it.groupValues[1].trim() }
+    return text.replace(OPEN_FENCE, "").removeSuffix("```").trim()
+  }
+
   /** The first line of a console comment that asks the AI, for example `-- ai: the ten largest orders`. */
   private val AI_COMMENT = Regex("""^\s*(?:--|//|#)\s*ai\s*:\s*(.*)$""", RegexOption.IGNORE_CASE)
 

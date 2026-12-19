@@ -964,6 +964,18 @@ class IdeAgentHost(
 
   override fun findUsages(query: String): AgentUsages = AgentSymbols.usages(project, query)
 
+  override fun changes(folder: Path): String? {
+    if (!com.intellij.openapi.vcs.ProjectLevelVcsManager.getInstance(project).hasActiveVcss()) return null
+    // The agent can have changed files a moment ago, so the change list must see the saved files first.
+    ApplicationManager.getApplication().invokeAndWait({ FileDocumentManager.getInstance().saveAllDocuments() }, ModalityState.defaultModalityState())
+    LocalFileSystem.getInstance().findFileByNioFile(folder)?.let { VfsUtil.markDirtyAndRefresh(false, true, true, it) }
+    com.intellij.openapi.vcs.changes.VcsDirtyScopeManager.getInstance(project).markEverythingDirty()
+    com.intellij.openapi.vcs.changes.ChangeListManagerEx.getInstanceEx(project).waitForUpdate()
+    val root = project.basePath?.let { Path.of(it) }?.takeIf { folder.startsWith(it) } ?: folder
+    return dev.restudio.data.ai.VcsChanges.diff(project, root, dev.restudio.data.ai.VcsChanges.changes(project, folder),
+      dev.restudio.data.ai.VcsChanges.unversioned(project, folder), MAX_CHANGES_CHARS)
+  }
+
   override fun rename(name: String, file: Path?, newName: String): String {
     class Target(val element: com.intellij.psi.SmartPsiElementPointer<com.intellij.psi.PsiElement>, val symbol: AgentSymbol, val files: Set<Path>)
     val found = com.intellij.openapi.application.ReadAction.nonBlocking<List<Target>> {
@@ -1040,6 +1052,11 @@ class IdeAgentHost(
     val result = AgentHost.runShell(command, directory, timeoutSeconds, cancelled, progress)
     LocalFileSystem.getInstance().findFileByNioFile(directory)?.let { VfsUtil.markDirtyAndRefresh(true, true, true, it) }
     return result
+  }
+
+  private companion object {
+    /** The most characters of the diff that get_changes gives. */
+    const val MAX_CHANGES_CHARS = 30_000
   }
 }
 

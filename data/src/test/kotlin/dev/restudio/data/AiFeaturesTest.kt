@@ -225,6 +225,36 @@ class AiFeaturesTest : BasePlatformTestCase() {
     }
   }
 
+  fun `test the commit message prompt and answer`() {
+    val request = AiPrompts.commitMessage("Index: A.kt\n+new\n", listOf("data: add the agent", "fork: bump"), "fix the login")
+    assertTrue(request.system, "imperative" in request.system)
+    assertTrue(request.system, "- data: add the agent\n- fork: bump" in request.system)
+    assertTrue(request.user, "fix the login" in request.user && "```diff\nIndex: A.kt\n+new\n```" in request.user)
+    // No history and no hint: the prompt has no empty parts.
+    val plain = AiPrompts.commitMessage("+x", emptyList(), " ")
+    assertFalse("last commit subjects" in plain.system)
+    assertTrue(plain.user.startsWith("The change:"))
+
+    assertEquals("Add the login", AiText.commitMessage("<think>The diff adds a login.</think>\n\nAdd the login"))
+    assertEquals("", AiText.commitMessage("<think>Still thinking"))
+    assertEquals("Add the login\n\nThe users need it.", AiText.commitMessage("```text\nAdd the login\n\nThe users need it.\n```"))
+    assertEquals("Add the", AiText.commitMessage("```\nAdd the"))
+  }
+
+  fun `test a long diff keeps a part of each file`() {
+    val small = "Index: small.txt\n-a\n+b\n"
+    val large = "Index: large.txt\n" + (1..500).joinToString("") { "+line $it\n" }
+    val diff = large + small
+    val cut = dev.restudio.data.ai.VcsChanges.limit(diff, 1_000)
+    assertTrue(cut.length.toString(), cut.length <= 1_100)
+    assertTrue(cut, cut.endsWith(small))
+    assertTrue(cut, "Index: large.txt\n+line 1\n" in cut)
+    assertTrue(cut, Regex("""\[\d+ more lines of this file are cut.]""").containsMatchIn(cut))
+    assertEquals(small, dev.restudio.data.ai.VcsChanges.limit(small, 1_000))
+    val ide = "Index: a.txt\nIDEA additional info:\nSubsystem: com.intellij.openapi.diff.impl.patch.CharsetEP\n<+>UTF-8\n===\n--- a/a.txt\n+++ b/a.txt\n-<+>x\n"
+    assertEquals("Index: a.txt\n===\n--- a/a.txt\n+++ b/a.txt\n-<+>x\n", dev.restudio.data.ai.VcsChanges.clean(ide))
+  }
+
   fun `test the errors of the service`() {
     MockService(401, """{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}""", "application/json").use { mock ->
       val e = aiError {

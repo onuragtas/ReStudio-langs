@@ -64,6 +64,9 @@
       <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
     </action>
+    <action id="ReStudio.Ai.GenerateCommitMessage" class="dev.restudio.data.ai.GenerateCommitMessageAction">
+      <add-to-group group-id="Vcs.MessageActionGroup" anchor="first"/>
+    </action>
     <action id="ReStudio.Data.RunSqlFile" class="dev.restudio.data.console.RunSqlFileAction" icon="AllIcons.Actions.Execute">
       <add-to-group group-id="EditorPopupMenu" anchor="last"/>
       <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>

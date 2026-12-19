@@ -374,4 +374,77 @@ class AgentUiTest {
       server.stop(0)
     }
   }
+
+  @Test
+  fun aiReadsAndDescribesTheUncommittedChanges() {
+    val requests = CopyOnWriteArrayList<String>()
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      val request = exchange.requestBody.readAllBytes().decodeToString()
+      requests.add(request)
+      val events = if ("You write the commit message" in request) listOf(
+        """{"choices":[{"index":0,"delta":{"content":"<think>The README has a new text.</think>"}}]}""",
+        """{"choices":[{"index":0,"delta":{"content":"Change the README text\n\nThe agent test needs "}}]}""",
+        """{"choices":[{"index":0,"delta":{"content":"the new text."},"finish_reason":"stop"}]}""",
+      )
+      else if ("\"role\":\"tool\"" !in request) listOf(
+        """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_changes","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}""",
+      )
+      else listOf("""{"choices":[{"index":0,"delta":{"content":"README.txt has a new text."},"finish_reason":"stop"}]}""")
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { out -> out.write((events.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n").toByteArray()) }
+    }
+    server.start()
+    try {
+      val project = UiTestIde.newProject("agent-changes")
+      fun git(vararg args: String) {
+        val process = ProcessBuilder(listOf("git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false") + args)
+          .directory(project.toFile()).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor() == 0) { "git ${args.joinToString(" ")}: $output" }
+      }
+      git("init", "-q")
+      git("add", "README.txt")
+      git("commit", "-q", "-m", "docs: add the README")
+      project.resolve("README.txt").toFile().writeText("ReStudio agent UI test project.\n")
+      val properties = mapOf(
+        "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+        "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
+        "restudio.data.ai.model" to "test-model",
+      )
+      UiTestIde.run("aiReadsAndDescribesTheUncommittedChanges", project, properties = properties) {
+        waitForProjectOpen(3.minutes)
+        resizeIde(1440, 860)
+        waitFor("The AI Agent tool window opens", 2.minutes, interval = 2.seconds) {
+          runCatching { openToolWindow("AI Agent") }
+          ui.xx("//div[@accessiblename='Agent task']").list().isNotEmpty()
+        }
+        ui.textComponent("//div[@accessiblename='Agent task']").text = "What did I change?"
+        val send = ui.x("//div[@class='JButton' and @visible_text='Send']")
+        withContext(OnDispatcher.EDT) { cast(send.component, RemoteButton::class).doClick() }
+        val transcript = ui.textComponent("//div[@accessiblename='Agent conversation']")
+        waitFor("The agent answers", 2.minutes, getter = { transcript.text }) { "README.txt has a new text." in it }
+        val result = requests.first { "\"tool_call_id\":\"call_1\"" in it }
+        check("Index: README.txt" in result && "-ReStudio data UI test project." in result && "+ReStudio agent UI test project." in result) { result }
+
+        waitFor("The Commit tool window opens", 1.minutes, interval = 2.seconds) {
+          runCatching { openToolWindow("Commit") }
+          ui.xx("//div[@class='ActionButton' and @accessiblename='Generate Commit Message with AI']").list().isNotEmpty()
+        }
+        val message = ui.textComponent("//div[@class='CommitMessage']//div[@class='EditorComponentImpl']")
+        message.text = "readme text"
+        ui.x("//div[@class='ActionButton' and @accessiblename='Generate Commit Message with AI']").click()
+        waitFor("The AI writes the commit message", 1.minutes, getter = { message.text }) {
+          it == "Change the README text\n\nThe agent test needs the new text."
+        }
+        val prompt = requests.first { "You write the commit message" in it }
+        check("docs: add the README" in prompt && "readme text" in prompt && "+ReStudio agent UI test project." in prompt) { prompt }
+        Thread.sleep(1000)
+        ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("ai-commit-message.png"))
+      }
+    }
+    finally {
+      server.stop(0)
+    }
+  }
 }

@@ -124,6 +124,26 @@ object AiPrompts {
     return hide(context, AiRequest(system, "The statement:\n\n${fence(query)}\n\nThe error:\n\n${fence(error)}"))
   }
 
+  /**
+   * The prompt that writes a commit message for [diff]. [recentSubjects] show the style of the repository. [hint] is
+   * the text that the user typed before, and tells the intent of the change.
+   */
+  fun commitMessage(diff: String, recentSubjects: List<String>, hint: String): AiRequest {
+    val system = StringBuilder("""
+      You write the commit message for a change. Write a short subject line, at most 72 characters, in the imperative mood.
+      When the change needs more words, add an empty line and a short body that tells why the change was made.
+      Answer with the commit message only: no fenced code block, no quotes, no explanation.
+    """.trimIndent())
+    if (recentSubjects.isNotEmpty()) {
+      system.append("\n\nFollow the style and the language of the last commit subjects of the repository:\n")
+      recentSubjects.forEach { system.append("- ").append(it).append('\n') }
+    }
+    val user = StringBuilder()
+    if (hint.isNotBlank()) user.append("The developer describes the change like this:\n${fence(hint)}\n\n")
+    user.append("The change:\n```diff\n${diff.trimEnd()}\n```")
+    return AiRequest(system.toString().trimEnd(), user.toString())
+  }
+
   /** The schema part of a prompt. It writes only what [SchemaContext.access] allows. */
   fun schemaText(context: SchemaContext): String {
     val access = context.access
