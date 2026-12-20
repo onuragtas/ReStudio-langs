@@ -58,7 +58,7 @@ class AiCompletionClient(
       val status = response.statusCode()
       if (api == Api.INFILL && (status == 404 || status == 405)) throw NoInfill()
       if (status !in 200..299) throw AiException(AiClient.errorMessage(status, response.body()))
-      AiCompletionText.clean(parse(api, response.body()), context.suffix)
+      AiCompletionText.clean(parse(api, response.body()), context.suffix, context.prefix)
     }
   }
 
@@ -120,16 +120,44 @@ object AiCompletionText {
 
   private val SPECIAL = Regex("<\\|[a-z_]+\\|>|<(fim|FIM)_[a-z]+>|</s>")
 
-  fun clean(answer: String, suffix: String): String {
+  /**
+   * The text to show at the caret. [prefix] and [suffix] are the text before and after the caret. The cleaning removes
+   * the space that the line already has before the caret, and the closing lines that are already after the caret.
+   */
+  fun clean(answer: String, suffix: String, prefix: String = ""): String {
     var text = answer.substringBefore("<|endoftext|>").substringBefore("<|file_sep|>").replace(SPECIAL, "")
     text = text.trimEnd()
     // A blank line ends the block that the model completes.
     val blank = Regex("\n[ \t]*\n").find(text)
     if (blank != null) text = text.substring(0, blank.range.first)
     text = text.lines().take(MAX_LINES).joinToString("\n").trimEnd()
+    // The line has the space before the caret already, for example after "return ".
+    if (prefix.endsWith(' ') || prefix.endsWith('\t')) text = text.trimStart(' ', '\t')
     // The model often writes again the rest of the line after the caret. That text is already there.
     val rest = suffix.substringBefore('\n').trim()
     if (rest.isNotEmpty() && text.trimEnd().endsWith(rest)) text = text.trimEnd().removeSuffix(rest).trimEnd()
+    text = removeNextLines(text, suffix)
     return if (text.isBlank()) "" else text
   }
+
+  /**
+   * Removes the last lines of [text] that are the same as the next lines after the caret, for example a closing "}".
+   * It removes them only when [text] closes more brackets than it opens, so a complete inner block stays.
+   */
+  private fun removeNextLines(text: String, suffix: String): String {
+    val next = suffix.substringAfter('\n', "").lines().map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_LINES)
+    val lines = text.lines()
+    if (next.isEmpty() || lines.size < 2 || balance(text) >= 0) return text
+    for (count in minOf(lines.size - 1, next.size) downTo 1) {
+      val tail = lines.takeLast(count).map { it.trim() }
+      if (tail == next.take(count)) {
+        val kept = lines.dropLast(count).joinToString("\n").trimEnd()
+        if (balance(kept) >= 0) return kept
+      }
+    }
+    return text
+  }
+
+  /** The opened brackets minus the closed brackets of [text]. */
+  private fun balance(text: String): Int = text.count { it in "({[" } - text.count { it in ")}]" }
 }

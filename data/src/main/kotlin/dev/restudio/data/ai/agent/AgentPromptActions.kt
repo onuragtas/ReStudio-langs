@@ -4,7 +4,10 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.openapi.vcs.VcsDataKeys
+import com.intellij.openapi.vcs.changes.Change
 import dev.restudio.data.ai.AiSettings
+import java.nio.file.Path
 
 /** The tasks of the "AI Actions" menu of the editor. */
 enum class AgentPrompt {
@@ -74,3 +77,41 @@ class AgentWriteDocsAction : AgentPromptAction(AgentPrompt.DOCS)
 class AgentFindProblemsAction : AgentPromptAction(AgentPrompt.PROBLEMS)
 
 class AgentRefactorAction : AgentPromptAction(AgentPrompt.REFACTOR)
+
+/**
+ * "Review Changes with AI Agent" in the Changes view and in the commit toolbar. The agent reads the selected changes,
+ * or all uncommitted changes, with get_changes and reports the problems. It does not change files.
+ */
+class AgentReviewChangesAction : DumbAwareAction() {
+  override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+  override fun update(e: AnActionEvent) {
+    e.presentation.isEnabledAndVisible = e.project != null && AiSettings.provider in AgentChat.SUPPORTED &&
+      (e.getData(VcsDataKeys.COMMIT_WORKFLOW_UI) != null || e.getData(VcsDataKeys.CHANGES) != null)
+  }
+
+  override fun actionPerformed(e: AnActionEvent) {
+    val project = e.project ?: return
+    val root = project.basePath?.let { Path.of(it) } ?: return
+    val workflow = e.getData(VcsDataKeys.COMMIT_WORKFLOW_UI)
+    val changes = workflow?.getIncludedChanges()?.takeIf { it.isNotEmpty() } ?: e.getData(VcsDataKeys.CHANGES)?.toList().orEmpty()
+    val paths = changes.mapNotNull { path(it) }.filter { it.startsWith(root) }.map { root.relativize(it).toString().replace('\\', '/') }.distinct()
+    AgentSendAction.withPanel(project) { it.start(task(paths)) }
+  }
+
+  companion object {
+    /** The most files that the task names. With more files, the agent reviews all changes. */
+    const val MAX_FILES = 30
+
+    /** The review task for the changed files [paths], relative to the project root. No paths means all changes. */
+    fun task(paths: List<String>): String {
+      val scope = if (paths.isEmpty() || paths.size > MAX_FILES) "the uncommitted changes of the project. Call get_changes once without a path"
+      else "the uncommitted changes in " + paths.joinToString(", ") + ". Call get_changes with each path"
+      return "Review $scope, and read the changed files where you need more context. Look for bugs, missing error handling, " +
+             "security problems and missing tests. For each problem, give the file, the line, the reason and a fix. " +
+             "Say when the changes look good. Do not change files."
+    }
+
+    private fun path(change: Change): Path? = (change.afterRevision ?: change.beforeRevision)?.file?.ioFile?.toPath()?.toAbsolutePath()?.normalize()
+  }
+}

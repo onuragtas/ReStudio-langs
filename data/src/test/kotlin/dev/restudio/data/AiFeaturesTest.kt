@@ -130,6 +130,12 @@ class AiFeaturesTest : BasePlatformTestCase() {
     assertEquals("", AiCompletionText.clean("   \n", ""))
     assertEquals(AiCompletionText.MAX_LINES, AiCompletionText.clean((1..30).joinToString("\n") { "line $it" }, "").lines().size)
     assertEquals("x", AiCompletionText.clean("<fim_middle>x<|file_sep|>other file", ""))
+    // A real model wrote the space before the caret and the closing brace after it again.
+    assertEquals("number % 2 == 0", AiCompletionText.clean("    number % 2 == 0\n}", "\n}\n", "fun isEven(number: Int): Boolean {\n  return "))
+    assertEquals(" + b", AiCompletionText.clean(" + b", "", "val c = a"))
+    // A complete inner block keeps its closing brace.
+    assertEquals("if (x) {\n    y()\n  }", AiCompletionText.clean("if (x) {\n    y()\n  }", "\n}\n", "  "))
+    assertEquals("a()\n  b()", AiCompletionText.clean("a()\n  b()\n}\n", "\n}\nfun next() {}\n", "  "))
   }
 
   fun `test the completion context keeps whole lines`() {

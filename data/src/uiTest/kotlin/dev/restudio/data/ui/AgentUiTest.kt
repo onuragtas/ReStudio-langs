@@ -593,4 +593,77 @@ class AgentUiTest {
       server.stop(0)
     }
   }
+
+  @Test
+  fun consoleOutputGoesToTheAgent() {
+    val requests = CopyOnWriteArrayList<String>()
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      requests.add(exchange.requestBody.readAllBytes().decodeToString())
+      val body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"The script stopped with exit code 3.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    try {
+      val project = UiTestIde.newProject("agent-console")
+      Files.createDirectories(project.resolve(".run"))
+      Files.writeString(project.resolve(".run/Greeting.run.xml"), """
+        <component name="ProjectRunConfigurationManager">
+          <configuration default="false" name="Greeting" type="ShConfigurationType">
+            <option name="SCRIPT_TEXT" value="echo hello from the console; exit 3" />
+            <option name="INDEPENDENT_SCRIPT_PATH" value="true" />
+            <option name="SCRIPT_PATH" value="" />
+            <option name="SCRIPT_OPTIONS" value="" />
+            <option name="INDEPENDENT_SCRIPT_WORKING_DIRECTORY" value="true" />
+            <option name="SCRIPT_WORKING_DIRECTORY" value="${'$'}PROJECT_DIR${'$'}" />
+            <option name="INDEPENDENT_INTERPRETER_PATH" value="true" />
+            <option name="INTERPRETER_PATH" value="" />
+            <option name="INTERPRETER_OPTIONS" value="" />
+            <option name="EXECUTE_IN_TERMINAL" value="false" />
+            <option name="EXECUTE_SCRIPT_FILE" value="false" />
+            <envs />
+            <method v="2" />
+          </configuration>
+        </component>
+      """.trimIndent())
+      // The workspace selects the configuration, so the Run action starts it.
+      Files.createDirectories(project.resolve(".idea"))
+      Files.writeString(project.resolve(".idea/workspace.xml"),
+                        "<project version=\"4\">\n  <component name=\"RunManager\" selected=\"Shell Script.Greeting\" />\n</project>\n")
+      val properties = mapOf(
+        "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+        "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
+        "restudio.data.ai.model" to "test-model",
+      )
+      UiTestIde.run("consoleOutputGoesToTheAgent", project, properties = properties) {
+        waitForProjectOpen(3.minutes)
+        resizeIde(1440, 860)
+        // A shell script run shows its output in a console of the terminal, not in an editor.
+        val terminal = "//div[@class='JBTerminalPanel']"
+        waitFor("The run starts", 2.minutes, interval = 5.seconds) {
+          val shown = ui.xx(terminal).list().isNotEmpty()
+          if (!shown) runCatching { invokeAction("Run", now = false) }
+          shown
+        }
+        Thread.sleep(3000)
+        // The action is in the "More" menu of the run tab. The test calls it with the console as the context.
+        invokeAction("ReStudio.Agent.Send", component = ui.x(terminal).component)
+        waitFor("The AI Agent tool window opens", 60.seconds, interval = 1.seconds) { ui.xx("//div[@accessiblename='Agent task']").list().isNotEmpty() }
+        waitFor("The console text is attached", 30.seconds) { ui.xx("//div[@class='JBLabel' and @visible_text='Console: Greeting']").list().isNotEmpty() }
+        Thread.sleep(1000)
+        ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-console.png"))
+        ui.textComponent("//div[@accessiblename='Agent task']").text = "Why did the run fail?"
+        val send = ui.x("//div[@class='JButton' and @visible_text='Send']")
+        withContext(OnDispatcher.EDT) { cast(send.component, RemoteButton::class).doClick() }
+        val transcript = ui.textComponent("//div[@accessiblename='Agent conversation']")
+        waitFor("The agent answers", 60.seconds, getter = { transcript.text }) { "The script stopped with exit code 3." in it }
+        val request = requests.single()
+        check("Why did the run fail?" in request && "Text from Console: Greeting" in request && "hello from the console" in request) { request }
+      }
+    }
+    finally {
+      server.stop(0)
+    }
+  }
 }

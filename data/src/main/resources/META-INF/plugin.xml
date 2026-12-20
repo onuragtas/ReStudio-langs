@@ -66,9 +66,14 @@
       <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
       <add-to-group group-id="EditorTabPopupMenu" anchor="last"/>
       <add-to-group group-id="ConsoleEditorPopupMenu" anchor="last"/>
+      <add-to-group group-id="RunTab.TopToolbar.More" anchor="last"/>
     </action>
     <group id="ReStudio.Ai.Actions" popup="true" icon="AllIcons.Actions.Lightning">
-      <action id="ReStudio.Ai.EditCode" class="dev.restudio.data.ai.AiEditCodeAction"/>
+      <action id="ReStudio.Ai.EditCode" class="dev.restudio.data.ai.AiEditCodeAction">
+        <keyboard-shortcut keymap="$default" first-keystroke="control BACK_SLASH"/>
+        <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta BACK_SLASH" replace-all="true"/>
+        <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta BACK_SLASH" replace-all="true"/>
+      </action>
       <separator/>
       <action id="ReStudio.Agent.Explain" class="dev.restudio.data.ai.agent.AgentExplainAction"/>
       <action id="ReStudio.Agent.FindProblems" class="dev.restudio.data.ai.agent.AgentFindProblemsAction"/>
@@ -77,6 +82,10 @@
       <action id="ReStudio.Agent.WriteDocs" class="dev.restudio.data.ai.agent.AgentWriteDocsAction"/>
       <add-to-group group-id="EditorPopupMenu" anchor="last"/>
     </group>
+    <action id="ReStudio.Agent.ReviewChanges" class="dev.restudio.data.ai.agent.AgentReviewChangesAction" icon="AllIcons.Actions.Lightning">
+      <add-to-group group-id="ChangesViewPopupMenu" anchor="last"/>
+      <add-to-group group-id="Vcs.MessageActionGroup" anchor="last"/>
+    </action>
     <action id="ReStudio.Ai.GenerateCommitMessage" class="dev.restudio.data.ai.GenerateCommitMessageAction">
       <add-to-group group-id="Vcs.MessageActionGroup" anchor="first"/>
     </action>

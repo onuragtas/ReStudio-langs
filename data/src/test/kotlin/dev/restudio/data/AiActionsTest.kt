@@ -2,6 +2,7 @@ package dev.restudio.data
 
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.keymap.KeymapManager
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.command.undo.UndoManager
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -10,6 +11,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import dev.restudio.data.ai.AiEditCodeAction
 import dev.restudio.data.ai.AiInlineEdit
 import dev.restudio.data.ai.agent.AgentPrompt
+import dev.restudio.data.ai.agent.AgentReviewChangesAction
 import dev.restudio.data.ai.agent.AgentSendAction
 import dev.restudio.data.ai.agent.AgentSnippet
 import java.nio.file.Path
@@ -39,8 +41,29 @@ class AiActionsTest : BasePlatformTestCase() {
     for (id in ids) assertFalse(id, manager.getAction(id).templatePresentation.text.isNullOrBlank())
     val editorMenu = manager.getAction("EditorPopupMenu") as DefaultActionGroup
     assertTrue(editorMenu.getChildActionsOrStubs().any { manager.getId(it) == "ReStudio.Ai.Actions" })
-    val consoleMenu = manager.getAction("ConsoleEditorPopupMenu") as DefaultActionGroup
-    assertTrue(consoleMenu.getChildActionsOrStubs().any { manager.getId(it) == "ReStudio.Agent.Send" })
+    for (group in listOf("ConsoleEditorPopupMenu", "RunTab.TopToolbar.More")) {
+      assertTrue(group, (manager.getAction(group) as DefaultActionGroup).getChildActionsOrStubs().any { manager.getId(it) == "ReStudio.Agent.Send" })
+    }
+  }
+
+  fun `test the review task and its menus`() {
+    val some = AgentReviewChangesAction.task(listOf("src/A.kt", "README.md"))
+    assertTrue(some.contains("the uncommitted changes in src/A.kt, README.md. Call get_changes with each path"))
+    assertTrue(some.contains("Do not change files."))
+    val all = AgentReviewChangesAction.task(emptyList())
+    assertTrue(all.contains("Call get_changes once without a path"))
+    assertEquals(all, AgentReviewChangesAction.task((1..AgentReviewChangesAction.MAX_FILES + 1).map { "f$it.kt" }))
+    val manager = ActionManager.getInstance()
+    for (group in listOf("ChangesViewPopupMenu", "Vcs.MessageActionGroup")) {
+      assertTrue(group, (manager.getAction(group) as DefaultActionGroup).getChildActionsOrStubs().any { manager.getId(it) == "ReStudio.Agent.ReviewChanges" })
+    }
+    assertEquals("Review Changes with AI Agent", manager.getAction("ReStudio.Agent.ReviewChanges").templatePresentation.text)
+  }
+
+  fun `test the shortcut of Edit Code with AI`() {
+    val keymap = KeymapManager.getInstance().activeKeymap
+    val shortcuts = keymap.getShortcuts("ReStudio.Ai.EditCode").map { it.toString() }
+    assertTrue(shortcuts.toString(), shortcuts.any { "BACK_SLASH" in it || "\\" in it || "BACK SLASH" in it.uppercase() })
   }
 
   fun `test a console text for the agent`() {
