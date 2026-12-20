@@ -318,6 +318,12 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     showChips()
   }
 
+  /** Adds a text that has no file, for example the output of a console, to the next message. [source] names it. */
+  fun addText(source: String, text: String) {
+    snippets.add(AgentSnippet(null, 0, 0, text, source))
+    showChips()
+  }
+
   /** Starts [task] at once. When a task runs, the text waits in the input. */
   fun start(task: String) {
     input.text = task
@@ -454,8 +460,8 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       }.apply { toolTipText = DataBundle.message("agent.attach.remove") })
     }
     for (snippet in snippets.toList()) {
-      chips.add(JBLabel("${snippet.file.fileName}:${snippet.from}-${snippet.to}", AllIcons.Actions.Selectall, javax.swing.SwingConstants.LEFT).apply {
-        toolTipText = snippet.file.toString()
+      chips.add(JBLabel(snippet.label, AllIcons.Actions.Selectall, javax.swing.SwingConstants.LEFT).apply {
+        toolTipText = snippet.file?.toString() ?: snippet.source
       })
       chips.add(com.intellij.ui.components.ActionLink("×") {
         snippets.remove(snippet)
@@ -1131,11 +1137,18 @@ private class FileDropHandler(private val delegate: javax.swing.TransferHandler?
 }
 
 /** Selected code that the user sends with the next task. [from] and [to] are line numbers from 1. */
-data class AgentSnippet(val file: Path, val from: Int, val to: Int, val text: String) {
+/** A code selection of [file], or a text from [source] when the text has no file. */
+data class AgentSnippet(val file: Path?, val from: Int, val to: Int, val text: String, val source: String? = null) {
+  /** The text of the chip above the input. */
+  val label: String get() = if (file != null) "${file.fileName}:$from-$to" else source.orEmpty()
+
   companion object {
     fun message(task: String, snippets: List<AgentSnippet>): String {
       if (snippets.isEmpty()) return task
-      return task.trim() + "\n\n" + snippets.joinToString("\n\n") { "Selected code from ${it.file}, lines ${it.from}-${it.to}:\n```\n${it.text}\n```" }
+      return task.trim() + "\n\n" + snippets.joinToString("\n\n") {
+        if (it.file != null) "Selected code from ${it.file}, lines ${it.from}-${it.to}:\n```\n${it.text}\n```"
+        else "Text from ${it.source}:\n```\n${it.text}\n```"
+      }
     }
   }
 }

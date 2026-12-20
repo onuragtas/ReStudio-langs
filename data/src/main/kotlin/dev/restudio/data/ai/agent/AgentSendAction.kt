@@ -3,13 +3,16 @@ package dev.restudio.data.ai.agent
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.ExecutionDataKeys
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindowManager
+import dev.restudio.data.DataBundle
 
 /**
- * "Send to AI Agent" in the editor and in the Project view. In the editor it sends the selected code, or the file
- * when nothing is selected. In the Project view it attaches the selected files and folders.
+ * "Send to AI Agent" in the editor, in the Project view and in a console. In the editor it sends the selected code, or
+ * the file when nothing is selected. In the Project view it attaches the selected files and folders. In a console, for
+ * example the output of a run, it sends the selected text, or the last lines when nothing is selected.
  */
 class AgentSendAction : DumbAwareAction() {
   override fun getActionUpdateThread() = ActionUpdateThread.BGT
@@ -18,13 +21,21 @@ class AgentSendAction : DumbAwareAction() {
     val editor = e.getData(CommonDataKeys.EDITOR)
     val files = e.getData(CommonDataKeys.VIRTUAL_FILE_ARRAY)
     e.presentation.isEnabledAndVisible = e.project != null &&
-      ((editor != null && e.getData(CommonDataKeys.VIRTUAL_FILE)?.isInLocalFileSystem == true) || files?.any { it.isInLocalFileSystem } == true)
+      ((editor != null && (e.getData(CommonDataKeys.VIRTUAL_FILE)?.isInLocalFileSystem == true || e.getData(ExecutionDataKeys.CONSOLE_VIEW) != null)) ||
+       files?.any { it.isInLocalFileSystem } == true)
   }
 
   override fun actionPerformed(e: AnActionEvent) {
     val project = e.project ?: return
     val editor = e.getData(CommonDataKeys.EDITOR)
-    val file = e.getData(CommonDataKeys.VIRTUAL_FILE)
+    val file = e.getData(CommonDataKeys.VIRTUAL_FILE)?.takeIf { it.isInLocalFileSystem }
+    if (editor != null && file == null && e.getData(ExecutionDataKeys.CONSOLE_VIEW) != null) {
+      val text = consoleText(editor.selectionModel.selectedText, editor.document.text)
+      if (text.isBlank()) return
+      val source = e.getData(ExecutionDataKeys.RUN_CONTENT_DESCRIPTOR)?.displayName?.takeIf { it.isNotBlank() }
+      withPanel(project) { it.addText(if (source != null) DataBundle.message("agent.console.named", source) else DataBundle.message("agent.console"), text) }
+      return
+    }
     if (editor != null && file != null) {
       val path = file.toNioPath()
       val selection = editor.selectionModel
@@ -44,6 +55,18 @@ class AgentSendAction : DumbAwareAction() {
 
   companion object {
     const val TOOL_WINDOW = "AI Agent"
+
+    /** The last lines of a console that the agent gets when nothing is selected. */
+    const val CONSOLE_LINES = 200
+
+    /** The most characters of a console text. The agent gets the end of a longer text. */
+    const val CONSOLE_CHARS = 20_000
+
+    /** The selected text, or the last [CONSOLE_LINES] lines of [all]. Both are cut to the last [CONSOLE_CHARS]. */
+    fun consoleText(selected: String?, all: String): String {
+      val text = if (!selected.isNullOrBlank()) selected else all.trimEnd().lines().takeLast(CONSOLE_LINES).joinToString("\n")
+      return if (text.length <= CONSOLE_CHARS) text.trimEnd() else text.substring(text.length - CONSOLE_CHARS).substringAfter('\n').trimEnd()
+    }
 
     /** Opens the tool window and gives its panel to [block]. */
     fun withPanel(project: Project, block: (AgentPanel) -> Unit) {

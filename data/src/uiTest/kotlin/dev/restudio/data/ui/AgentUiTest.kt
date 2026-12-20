@@ -530,4 +530,67 @@ class AgentUiTest {
       server.stop(0)
     }
   }
+
+  @Test
+  fun aiEditsTheSelectedCodeAndExplainsIt() {
+    val requests = CopyOnWriteArrayList<String>()
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      val request = exchange.requestBody.readAllBytes().decodeToString()
+      requests.add(request)
+      val content = if ("You change code in the editor" in request) "```json\\n  \\\"size\\\": 3\\n```" else "It is a JSON file with a name and a size."
+      val body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"$content\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+      exchange.responseHeaders.add("Content-Type", "text/event-stream")
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    try {
+      val project = UiTestIde.newProject("ai-edit")
+      project.resolve("data.json").toFile().writeText("{\n  \"name\": \"x\",\n  \"size\": 1\n}\n")
+      val properties = mapOf(
+        "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+        "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
+        "restudio.data.ai.model" to "test-model",
+      )
+      UiTestIde.run("aiEditsTheSelectedCodeAndExplainsIt", project, properties = properties) {
+        waitForProjectOpen(3.minutes)
+        resizeIde(1440, 860)
+        openFile("data.json")
+        val editor = ui.codeEditor("//div[@class='EditorsSplitters']//div[@class='EditorComponentImpl']")
+        waitFor("The editor shows the file", 60.seconds, interval = 1.seconds) { "\"size\": 1" in editor.text }
+        editor.goToPosition(3, 1)
+        invokeAction("EditorSelectLine", component = editor.component)
+        invokeAction("ReStudio.Ai.EditCode", now = false, component = editor.component)
+
+        val ask = "//div[@title='Edit Code with AI' and .//div[@class='JTextArea' or @class='JBTextArea']]"
+        waitFor("The AI asks what to change", 30.seconds) { ui.xx(ask).list().isNotEmpty() }
+        ui.textComponent("$ask//div[@class='JTextArea' or @class='JBTextArea']").text = "Set the size to 3."
+        val ok = ui.x("$ask//div[@class='JButton' and @visible_text='OK']")
+        withContext(OnDispatcher.EDT) { cast(ok.component, RemoteButton::class).doClick() }
+
+        val diff = "//div[@title='Edit Code with AI' and .//div[@class='JButton' and @visible_text='Apply']]"
+        waitFor("The diff of the change opens", 60.seconds) { ui.xx(diff).list().isNotEmpty() }
+        Thread.sleep(1500)
+        ScreenReference.paint(ui.x("$diff//div[@class='DialogRootPane']"), UiTestIde.screenshotDir.resolve("ai-edit-diff.png"))
+        val apply = ui.x("$diff//div[@class='JButton' and @visible_text='Apply']")
+        withContext(OnDispatcher.EDT) { cast(apply.component, RemoteButton::class).doClick() }
+        waitFor("The change is in the file", 30.seconds, getter = { editor.text }) { "\"size\": 3" in it && "\"size\": 1" !in it }
+        check(editor.text == "{\n  \"name\": \"x\",\n  \"size\": 3\n}\n") { editor.text }
+        val edit = requests.single()
+        check("Set the size to 3." in edit && "The marked part:" in edit && "\\\"size\\\": 1" in edit) { edit }
+
+        editor.goToPosition(1, 1)
+        invokeAction("ReStudio.Agent.Explain", now = false, component = editor.component)
+        val transcript = ui.textComponent("//div[@accessiblename='Agent conversation']")
+        waitFor("The agent explains the file", 60.seconds, getter = { transcript.text }) { "It is a JSON file with a name and a size." in it }
+        check(requests.size == 2 && "Explain the file data.json" in requests[1]) { requests.joinToString("\n----\n") }
+        Thread.sleep(1000)
+        ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("ai-explain.png"))
+      }
+    }
+    finally {
+      server.stop(0)
+    }
+  }
 }
