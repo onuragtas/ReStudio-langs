@@ -34,7 +34,10 @@ jobs:
       # One job for each part, because each test starts its own IDE.
       matrix:
         include:
-          - { name: data, tasks: ':data:uiTest -Prestudio.data.docker=true' }
+          # The data tests take about 32 minutes, so three jobs run them. See the uiTest task in data/build.gradle.kts.
+          - { name: data-1, tasks: ':data:uiTest -Prestudio.data.docker=true -Prestudio.uiTest.shard=1' }
+          - { name: data-2, tasks: ':data:uiTest -Prestudio.data.docker=true -Prestudio.uiTest.shard=2' }
+          - { name: data-3, tasks: ':data:uiTest -Prestudio.data.docker=true -Prestudio.uiTest.shard=3' }
           - { name: gitflow, tasks: ':gitflow:uiTest' }
           - { name: editor, tasks: ":ui-tests:uiTest --tests '*EditorUiTest*'", languages: true }
           - { name: debug, tasks: ":ui-tests:uiTest --tests '*DebugUiTest*' --tests '*PhpListenUiTest*'", languages: true }

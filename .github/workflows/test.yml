@@ -28,6 +28,7 @@ jobs:
       contents: write
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
+      tested: ${{ steps.tested.outputs.tested }}
     steps:
       - uses: actions/checkout@v5
 
@@ -40,7 +41,24 @@ jobs:
           tag="$(sed -n 's/^tag=//p' "$RUNNER_TEMP/plan.txt")"
           echo "### ${tag:-No release: the plugins have no change after the last release.}" >> "$GITHUB_STEP_SUMMARY"
 
+      # The branch of a change gets its tests before main. A fast-forward push then puts the same commit on main. When a
+      # run of this workflow on another event passed for this commit, main does not run the tests again.
+      - id: tested
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/test.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=100" \
+            --jq '[.workflow_runs[] | select(.event != "push")] | length')"
+          if [ "${passed:-0}" -gt 0 ]; then
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+            echo "The tests of $GITHUB_SHA passed in an earlier run. This run does not run them again." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   test:
+    needs: plan
+    # On a pull request the plan job does not run, and its outputs are empty.
+    if: ${{ !cancelled() && needs.plan.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -95,6 +113,8 @@ jobs:
           path: '*/build/reports/tests/'
 
   data-docker:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -131,6 +151,8 @@ jobs:
 
   # The UI tests of all the plugins with the newest released IDE.
   ui:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.tested != 'true' }}
     uses: ./.github/workflows/ui-tests.yml
     with:
       # Before a release, a failed part runs one more time, the same as in the release of the IDE.
@@ -139,7 +161,13 @@ jobs:
   release:
     name: Publish ${{ needs.plan.outputs.tag }}
     needs: [plan, test, data-docker, ui]
-    if: needs.plan.outputs.tag != ''
+    # The test jobs pass, or they skip because an earlier run of the same commit passed.
+    if: >-
+      ${{ !cancelled() && needs.plan.outputs.tag != ''
+      && contains(fromJSON('["success", "skipped"]'), needs.test.result)
+      && contains(fromJSON('["success", "skipped"]'), needs.data-docker.result)
+      && contains(fromJSON('["success", "skipped"]'), needs.ui.result)
+      && (needs.plan.outputs.tested == 'true' || needs.test.result == 'success') }}
     permissions:
       contents: write
     uses: ./.github/workflows/release.yml

@@ -144,6 +144,19 @@ val uiTest by tasks.registering(Test::class) {
   dependsOn(tasks.buildPlugin)
   // The tests run one IDE at a time.
   maxParallelForks = 1
+  // CI runs the tests in parts at the same time (-Prestudio.uiTest.shard=1, 2 or 3). Each part takes about 10 minutes.
+  // The last part runs all other classes, so a new test class always runs.
+  providers.gradleProperty("restudio.uiTest.shard").orNull?.let { shard ->
+    val parts = listOf(
+      listOf("AgentUiTest", "TreeBulkUiTest", "ConsulUiTest", "ShortcutUiTest", "TypesUiTest", "RedisUiTest", "SearchUiTest", "SafetyUiTest"),
+      listOf("LogsUiTest", "DailyWorkUiTest", "FilterAndLogUiTest", "ServerToolsUiTest", "DiscoverUiTest", "ConsoleUiTest"),
+    )
+    when (shard) {
+      "1", "2" -> filter { parts[shard.toInt() - 1].forEach { includeTestsMatching("dev.restudio.data.ui.$it") } }
+      "3" -> filter { parts.flatten().forEach { excludeTestsMatching("dev.restudio.data.ui.$it") } }
+      else -> throw GradleException("restudio.uiTest.shard must be 1, 2 or 3, not $shard")
+    }
+  }
   outputs.upToDateWhen { false }
   val pluginArchive = tasks.buildPlugin.flatMap { it.archiveFile }
   val uiOut = layout.buildDirectory.dir("ui-test")
