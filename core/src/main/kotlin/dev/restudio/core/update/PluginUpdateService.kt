@@ -32,7 +32,7 @@ import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Finds and installs the updates of the ReStudio plugins. It checks after the start and every 6 hours, when the IDE
+ * Finds and installs the updates of the ReStudio plugins. It checks after the start and every hour, when the IDE
  * setting "Check for plugin updates" is on. The user starts the update from the notification, and a restart applies it.
  */
 @Service(Service.Level.APP)
@@ -44,6 +44,10 @@ class PluginUpdateService(private val scope: CoroutineScope) {
   @Volatile
   private var installedVersion: String? = null
 
+  /** The version that the periodic check showed. It shows a version once; a manual check shows it again. */
+  @Volatile
+  private var offeredVersion: String? = null
+
   /** Starts the periodic check once for the IDE. */
   fun start() {
     if (!enabled() || !started.compareAndSet(false, true)) return
@@ -51,7 +55,7 @@ class PluginUpdateService(private val scope: CoroutineScope) {
       delay(30.seconds)
       while (true) {
         if (UpdateSettings.getInstance().isPluginsCheckNeeded) check(project = null, manual = false)
-        delay(6.hours)
+        delay(1.hours)
       }
     }
   }
@@ -84,6 +88,8 @@ class PluginUpdateService(private val scope: CoroutineScope) {
       if (manual) notify(project, CoreBundle.message("plugin.update.none"), NotificationType.INFORMATION)
       return
     }
+    if (!manual && offeredVersion == release.version) return
+    offeredVersion = release.version
     val notification = group().createNotification(CoreBundle.message("plugin.update.available.title"),
                                                   CoreBundle.message("plugin.update.available", release.version, updates.size),
                                                   NotificationType.INFORMATION)
