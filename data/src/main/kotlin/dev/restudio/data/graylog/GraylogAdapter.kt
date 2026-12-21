@@ -98,13 +98,8 @@ class GraylogLogs(private val client: ElasticClient) : LogSource {
   }
 
   override fun fields(stream: LogStream): List<LogField> {
-    val body = JsonObject().apply { add("streams", streams(stream)) }
-    val list = runCatching { client.request("POST", "/api/views/fields", body.toString()) }.getOrElse { client.request("GET", "/api/views/fields", null) }
-    val known = list.asJsonArray.map { it.asJsonObject }.map { field ->
-      val type = field.getAsJsonObject("type")
-      val properties = type?.getAsJsonArray("properties")?.map { it.asString }.orEmpty()
-      LogField(field.get("name").asString, type?.get("type")?.asString ?: "string", "enumerable" in properties)
-    }
+    // A failed field list must not stop the log view. The fields of the newest messages then give the list.
+    val known = runCatching { knownFields(stream) }.getOrDefault(emptyList())
     // Graylog reads the field types from the index mappings every few minutes, so a new field is missing for some time.
     // The fields of the newest messages fill the gap.
     val names = known.map { it.name }.toSet()
@@ -113,6 +108,13 @@ class GraylogLogs(private val client: ElasticClient) : LogSource {
         .flatMap { it.fields.keys }.distinct().filter { it !in names }.map { LogField(it, "unknown", true) }
     }.getOrDefault(emptyList())
     return (known + recent).filterNot { it.name in HIDDEN }.sortedBy { it.name }
+  }
+
+  /** The fields of the index mappings. An entry without a name is skipped; a type or a property can be null. */
+  private fun knownFields(stream: LogStream): List<LogField> {
+    val body = JsonObject().apply { add("streams", streams(stream)) }
+    val list = runCatching { client.request("POST", "/api/views/fields", body.toString()) }.getOrElse { client.request("GET", "/api/views/fields", null) }
+    return fieldsOf(list)
   }
 
   override fun search(query: LogQuery): LogPage {
@@ -294,6 +296,17 @@ class GraylogLogs(private val client: ElasticClient) : LogSource {
 
     /** The internal fields of Graylog. The view does not show them. */
     private val HIDDEN = setOf("gl2_accounted_message_size", "gl2_processing_duration_ms", "gl2_second_sort_field", "gl2_message_id")
+
+    /** The fields in a response of `/api/views/fields`. An entry without a name is skipped. */
+    fun fieldsOf(list: JsonElement): List<LogField> = (list as? JsonArray ?: return emptyList()).mapNotNull { element ->
+      val field = element as? JsonObject ?: return@mapNotNull null
+      val name = text(field.get("name"))?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+      val type = field.get("type") as? JsonObject
+      val properties = (type?.get("properties") as? JsonArray)?.mapNotNull(::text).orEmpty()
+      LogField(name, text(type?.get("type")) ?: "string", "enumerable" in properties)
+    }
+
+    private fun text(element: JsonElement?): String? = (element as? JsonPrimitive)?.asString
 
     /** The query text of Graylog: the text of the user and the filters. */
     fun queryText(query: LogQuery): String {

@@ -216,6 +216,9 @@ object LogFields {
   val TRACE = listOf("trace_id", "traceId", "trace.id", "traceID", "trace", "otelTraceID", "dd.trace_id", "x_request_id", "request_id", "requestId", "correlation_id", "correlationId")
   val CONTEXT = listOf("kubernetes.pod.name", "kubernetes.pod_name", "pod", "host.name", "hostname", "host", "source", "service.name", "service", "container.name", "container_name", "app", "application")
 
+  /** The field names of [records], sorted. The log view uses them when the source gives no field list. */
+  fun recordFields(records: List<LogRecord>): List<String> = records.flatMapTo(HashSet()) { it.fields.keys }.sorted()
+
   /** The first name of [candidates] that [names] contains. */
   fun first(candidates: List<String>, names: Collection<String>): String? = candidates.firstOrNull { it in names }
 

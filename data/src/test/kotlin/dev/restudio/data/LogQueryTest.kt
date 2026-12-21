@@ -88,6 +88,30 @@ class LogQueryTest : TestCase() {
     assertEquals("my\\ field:\"v\"", text("", LogFilter("my field", "v")))
   }
 
+  fun `test Graylog field list with odd entries`() {
+    val list = JsonParser.parseString("""[
+      {"name":"message","type":{"type":"string","properties":["full-text-search"]}},
+      {"name":"level","type":{"type":"long","properties":["enumerable","numeric"]}},
+      {"name":"ctx_body","type":{"type":null,"properties":[null,"enumerable"]}},
+      {"name":"ctx_headers","type":null},
+      {"name":null,"type":{"type":"string"}},
+      {"type":{"type":"string"}},
+      "text"
+    ]""")
+    val fields = GraylogLogs.fieldsOf(list)
+    assertEquals(listOf("message", "level", "ctx_body", "ctx_headers"), fields.map { it.name })
+    assertEquals(listOf("string", "long", "string", "string"), fields.map { it.type })
+    assertEquals(listOf(false, true, true, false), fields.map { it.aggregatable })
+    assertEquals(emptyList<Any>(), GraylogLogs.fieldsOf(JsonParser.parseString("""{"error":"x"}""")))
+  }
+
+  fun `test fields of the records`() {
+    fun record(vararg names: String) = LogRecord("", "", null, LinkedHashMap(names.associateWith { com.google.gson.JsonPrimitive("v") }))
+    assertEquals(listOf("level", "message", "source", "timestamp"),
+                 LogFields.recordFields(listOf(record("timestamp", "message"), record("source", "level", "message"))))
+    assertEquals(emptyList<String>(), LogFields.recordFields(emptyList()))
+  }
+
   fun `test index patterns and times`() {
     assertEquals("logs-app-*", ElasticLogs.patternOf("logs-app-2026.12.18"))
     assertEquals("filebeat-8.15.0-*", ElasticLogs.patternOf("filebeat-8.15.0-2026.12.18"))

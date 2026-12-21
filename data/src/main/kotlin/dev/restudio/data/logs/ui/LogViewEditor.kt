@@ -234,7 +234,13 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
       val logs = logsOf(session)
       val found = logs.streams().firstOrNull { it.id == streamId } ?: stream
       savedFilters = (logs as? dev.restudio.data.kibana.KibanaLogs)?.savedFilters(found).orEmpty()
-      Triple(found, logs.fields(found), logs.languages)
+      // Without the field list the view still shows the records. The search then gives the fields.
+      val fieldsOf = runCatching { logs.fields(found) }.getOrElse { e ->
+        if (e is kotlinx.coroutines.CancellationException) throw e
+        com.intellij.openapi.diagnostic.Logger.getInstance(LogViewEditor::class.java).warn("The field list of the log stream failed", e)
+        emptyList()
+      }
+      Triple(found, fieldsOf, logs.languages)
     }, failed = { e -> status.text = e.message ?: e.javaClass.simpleName; status.foreground = com.intellij.ui.JBColor.RED }) { (found, fieldsOf, languagesOf) ->
       fields = fieldsOf
       val names = fieldsOf.map { it.name }.toSet()
@@ -262,6 +268,22 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
     val message = LogFields.first(LogFields.MESSAGE, names)
     return listOfNotNull(LogColumn(stream.timeField), level?.let { LogColumn(it, format = ColumnFormat.LEVEL) },
                          LogColumn(message ?: LogCells.SOURCE))
+  }
+
+  /**
+   * Takes the fields from [records] when the source gave no field list. The default columns change to the message
+   * column of these fields. Columns that the user chose stay.
+   */
+  private fun useRecordFields(records: List<LogRecord>) {
+    val names = LogFields.recordFields(records)
+    if (names.isEmpty()) return
+    val defaults = defaultColumns(emptySet())
+    fields = names.map { LogField(it, "unknown", true) }
+    if (layout.columns.isEmpty() || layout.columns == defaults) {
+      saveLayout { it.copy(columns = defaultColumns(names.toSet())) }
+      applyColumns()
+    }
+    fieldList.setFields(fields)
   }
 
   private fun logsOf(session: dev.restudio.data.api.DataSession): LogSource =
@@ -303,6 +325,7 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
         histogram.loading = false
         result.onSuccess { (found, bars) ->
           page = found
+          if (fields.isEmpty() && found.records.isNotEmpty()) useRecordFields(found.records)
           model.setRecords(found.records)
           tables.updateRowHeights(layout.wrap, layout.density)
           histogram.histogram = bars.getOrNull()
