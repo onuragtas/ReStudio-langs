@@ -37,6 +37,8 @@
                              key="tools.settings.title"
                              instance="dev.restudio.core.sdk.ToolsConfigurable"/>
     <notificationGroup id="ReStudio" displayType="BALLOON" key="notification.group.restudio"/>
+    <notificationGroup id="ReStudio Plugin Updates" displayType="STICKY_BALLOON" key="notification.group.plugin.updates"/>
+    <postStartupActivity implementation="dev.restudio.core.update.PluginUpdateActivity"/>
     <!-- Before the LSP4IJ services: LSP4IJ formats only the first of many ranges. -->
     <formattingService id="ReStudioChangedRangesFormattingService" order="first"
                        implementation="dev.restudio.core.lsp.ChangedRangesFormattingService"/>
@@ -67,6 +69,9 @@
   <actions>
     <action id="dev.restudio.OpenLspTrace" class="dev.restudio.core.lsp.OpenLspTraceAction">
       <add-to-group group-id="HelpDiagnosticTools"/>
+    </action>
+    <action id="dev.restudio.CheckPluginUpdates" class="dev.restudio.core.update.CheckPluginUpdatesAction">
+      <add-to-group group-id="HelpMenu" anchor="last"/>
     </action>
   </actions>
 </idea-plugin>

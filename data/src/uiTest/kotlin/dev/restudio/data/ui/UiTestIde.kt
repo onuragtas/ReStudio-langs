@@ -89,6 +89,8 @@ object UiTestIde {
     context.applyVMOptionsPatch {
       addSystemProperty("driver.robot.use.input.events", "true")
       addSystemProperty("ide.show.tips.on.startup.default.value", "false")
+      // The test IDE must not look for ReStudio plugin updates on the network.
+      addSystemProperty("restudio.plugin.updates", "false")
       addSystemProperty("idea.trust.all.projects", "true")
       addSystemProperty("debugger.mayBringFrameToFrontOnBreakpoint", "false")
       // In the integration test mode, a listener of the performance plugin reads under the lock of the highlighting. This

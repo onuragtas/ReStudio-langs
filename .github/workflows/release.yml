@@ -52,6 +52,14 @@ jobs:
           for zip in */build/distributions/*.zip; do
             shasum --algorithm 256 "$zip"
           done
-          gh release create "$TAG" */build/distributions/*.zip \
+          # plugins.json: the version and the zip of each plugin. The ReStudio core plugin reads it to update the plugins
+          # without a new IDE (core/src/main/kotlin/dev/restudio/core/update).
+          manifest="$RUNNER_TEMP/plugins.json"
+          for zip in */build/distributions/*.zip; do
+            jq -n --arg name "$(basename "$zip" "-${TAG#v}.zip")" --arg file "$(basename "$zip")" \
+              --arg sha256 "$(shasum --algorithm 256 "$zip" | cut -d ' ' -f 1)" '{($name): {file: $file, sha256: $sha256}}'
+          done | jq -s --arg version "${TAG#v}" '{version: $version, plugins: add}' > "$manifest"
+          cat "$manifest"
+          gh release create "$TAG" */build/distributions/*.zip "$manifest" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --latest --title "ReStudio language plugins $TAG" \
             --notes "The language plugins of ReStudio: core, Go, .NET, web and PHP. The ReStudio installers contain them."
