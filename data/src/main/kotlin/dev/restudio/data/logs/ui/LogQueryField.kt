@@ -40,7 +40,7 @@ class LogQueryField(project: Project, private val fields: () -> Collection<Strin
   val component = TextFieldWithAutoCompletion(project, provider, false, "").apply {
     setPlaceholder(DataBundle.message("logs.query.placeholder"))
     setShowPlaceholderWhenFocused(true)
-    accessibleContext.accessibleName = DataBundle.message("logs.query.name")
+    getAccessibleContext().accessibleName = DataBundle.message("logs.query.name")
     border = JBUI.Borders.empty()
   }
 

@@ -66,7 +66,7 @@ class DateTimePanel(private val kind: ColumnKind, private val initial: Temporal?
   }
 
   private fun spinner(value: Int, max: Int, name: String) = JBIntSpinner(value, 0, max).apply {
-    accessibleContext.accessibleName = DataBundle.message("type.picker.$name")
+    getAccessibleContext().accessibleName = DataBundle.message("type.picker.$name")
   }
 
   private fun show(newMonth: YearMonth) {
@@ -85,7 +85,7 @@ class DateTimePanel(private val kind: ColumnKind, private val initial: Temporal?
   }
 
   private fun dayButton(day: LocalDate) = JButton(day.dayOfMonth.toString()).apply {
-    accessibleContext.accessibleName = day.toString()
+    getAccessibleContext().accessibleName = day.toString()
     margin = JBUI.emptyInsets()
     isContentAreaFilled = false
     putClientProperty("ActionToolbar.smallVariant", true)

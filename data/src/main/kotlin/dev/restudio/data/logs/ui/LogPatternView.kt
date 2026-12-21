@@ -44,7 +44,7 @@ class LogPatternView(
   private val table = JBTable(model).apply {
     setShowGrid(false)
     emptyText.text = DataBundle.message("logs.patterns.empty")
-    accessibleContext.accessibleName = DataBundle.message("logs.tab.patterns")
+    getAccessibleContext().accessibleName = DataBundle.message("logs.tab.patterns")
     autoResizeMode = JBTable.AUTO_RESIZE_LAST_COLUMN
     val right = DefaultTableCellRenderer().apply { horizontalAlignment = SwingConstants.RIGHT }
     columnModel.getColumn(0).apply { preferredWidth = JBUI.scale(70); maxWidth = JBUI.scale(120); cellRenderer = right }

@@ -86,7 +86,7 @@ class LogFilterBar(private val project: Project, private val fields: () -> List<
       cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
       foreground = if (filter.enabled) UIUtil.getLabelForeground() else UIUtil.getContextHelpForeground()
       toolTipText = DataBundle.message("logs.filter.tooltip")
-      accessibleContext.accessibleName = DataBundle.message("logs.filter.pill", text(filter))
+      getAccessibleContext().accessibleName = DataBundle.message("logs.filter.pill", text(filter))
       addMouseListener(object : MouseAdapter() {
         override fun mouseClicked(e: MouseEvent) = menu(this@Pill, 0, height)
       })

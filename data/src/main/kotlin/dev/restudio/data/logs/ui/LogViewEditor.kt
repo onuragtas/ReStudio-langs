@@ -105,7 +105,7 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
   private val liveTimer = Timer(LIVE_MILLIS) { tail() }.apply { isRepeats = true }
 
   private val queryField = LogQueryField(project, { fields.map { it.name } }) { field -> blockingValues(field) }
-  private val language = ComboBox<QueryLanguage>().apply { accessibleContext.accessibleName = DataBundle.message("logs.language.name") }
+  private val language = ComboBox<QueryLanguage>().apply { getAccessibleContext().accessibleName = DataBundle.message("logs.language.name") }
   private val rangeLink = ActionLink("") { rangePopup(it.source as JComponent) }.apply { setDropDownLinkIcon() }
   private val filterBar = LogFilterBar(project, { fields.map { it.name } }) { filters -> saveLayout { it.copy(filters = filters) }; search() }
   private val histogram = LogHistogramPanel { from, to -> setRange(TimeRange.Absolute(from, to)) }
@@ -116,7 +116,7 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
   private val detailModel = object : DefaultTableModel(arrayOf<Any>(DataBundle.message("logs.detail.field"), DataBundle.message("logs.detail.value")), 0) {
     override fun isCellEditable(row: Int, column: Int) = false
   }
-  private val detailTable = DetailTable(detailModel).apply { setShowGrid(false); accessibleContext.accessibleName = DataBundle.message("logs.detail.name") }
+  private val detailTable = DetailTable(detailModel).apply { setShowGrid(false); getAccessibleContext().accessibleName = DataBundle.message("logs.detail.name") }
   private val detailJson = TextView(project, this)
   private val detailText = LogLinks.console(project).also { Disposer.register(this, it) }
   private val detail = JBTabbedPane().apply {
@@ -784,7 +784,7 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
       addMouseMotionListener(mouse)
     }
 
-    private fun shows(row: Int) = (row == hoverRow || isRowSelected(row)) && !(model.getValueAt(row, 0) as String).startsWith("_")
+    private fun shows(row: Int) = row in 0 until rowCount && (row == hoverRow || isRowSelected(row)) && !(model.getValueAt(row, 0) as String).startsWith("_")
 
     private fun iconSize() = AllIcons.General.Add.iconWidth
 

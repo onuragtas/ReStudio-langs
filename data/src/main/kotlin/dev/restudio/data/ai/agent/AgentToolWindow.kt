@@ -79,13 +79,13 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   private val transcript = JTextPane().apply {
     isEditable = false
     border = JBUI.Borders.empty(8)
-    accessibleContext.accessibleName = DataBundle.message("agent.transcript")
+    getAccessibleContext().accessibleName = DataBundle.message("agent.transcript")
   }
   private val input = JBTextArea(3, 40).apply {
     lineWrap = true
     wrapStyleWord = true
     emptyText.text = DataBundle.message("agent.input.hint")
-    accessibleContext.accessibleName = DataBundle.message("agent.input")
+    getAccessibleContext().accessibleName = DataBundle.message("agent.input")
   }
   private val send = JButton(DataBundle.message("agent.send"))
   private val status = JBLabel().apply {
@@ -98,7 +98,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     renderer = textListCellRenderer("") { it: AgentMode -> DataBundle.message("agent.mode." + it.name.lowercase()) }
     selectedItem = AiSettings.agentMode
     toolTipText = DataBundle.message("agent.mode.tooltip")
-    accessibleContext.accessibleName = DataBundle.message("agent.mode")
+    getAccessibleContext().accessibleName = DataBundle.message("agent.mode")
     addActionListener { AiSettings.agentMode = selectedItem as AgentMode }
   }
 
@@ -189,7 +189,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val attach = JButton(AllIcons.Actions.AddFile).apply {
       preferredSize = JBUI.size(30, 26)
       toolTipText = DataBundle.message("agent.attach.description")
-      accessibleContext.accessibleName = DataBundle.message("agent.attach")
+      getAccessibleContext().accessibleName = DataBundle.message("agent.attach")
       addActionListener { chooseFiles() }
     }
     val controls = JPanel(BorderLayout()).apply {

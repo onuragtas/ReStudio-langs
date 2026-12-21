@@ -62,7 +62,7 @@ class LogFieldList(private val host: LogFieldHost) : JPanel(BorderLayout()) {
   val list = JBList(listModel).apply {
     selectionMode = ListSelectionModel.SINGLE_SELECTION
     cellRenderer = Renderer()
-    accessibleContext.accessibleName = DataBundle.message("logs.fields.name")
+    getAccessibleContext().accessibleName = DataBundle.message("logs.fields.name")
   }
   private var fields: List<LogField> = emptyList()
   private var popup: JBPopup? = null
