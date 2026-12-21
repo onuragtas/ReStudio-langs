@@ -38,7 +38,6 @@
                              instance="dev.restudio.core.sdk.ToolsConfigurable"/>
     <notificationGroup id="ReStudio" displayType="BALLOON" key="notification.group.restudio"/>
     <notificationGroup id="ReStudio Plugin Updates" displayType="STICKY_BALLOON" key="notification.group.plugin.updates"/>
-    <postStartupActivity implementation="dev.restudio.core.update.PluginUpdateActivity"/>
     <!-- Before the LSP4IJ services: LSP4IJ formats only the first of many ranges. -->
     <formattingService id="ReStudioChangedRangesFormattingService" order="first"
                        implementation="dev.restudio.core.lsp.ChangedRangesFormattingService"/>
@@ -61,6 +60,10 @@
     <statusBarWidgetFactory id="dev.restudio.LanguageServerStatus"
                             implementation="dev.restudio.core.lsp.LanguageServerStatusWidgetFactory"/>
   </extensions>
+
+  <applicationListeners>
+    <listener class="dev.restudio.core.update.PluginUpdateStarter" topic="com.intellij.ide.AppLifecycleListener"/>
+  </applicationListeners>
 
   <projectListeners>
     <listener class="dev.restudio.core.lsp.CreatedFolderListener" topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
