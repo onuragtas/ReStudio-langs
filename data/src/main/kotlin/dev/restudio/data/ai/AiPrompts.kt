@@ -92,6 +92,7 @@ object AiPrompts {
     "kafka" -> "Kafka console commands"
     "rabbitmq" -> "RabbitMQ console commands: overview, vhosts, queues, exchanges, bindings <queue>, connections, peek <queue> --count n, " +
                   "publish <exchange> <routing key> <payload> --header k=v, purge <queue>; each takes --vhost"
+    "kubectl" -> "kubectl commands without the word kubectl, one on each line, for example: get pods -n shop, describe deployment web -n shop, logs deploy/web --tail 50"
     else -> "${kind.displayName} queries"
   }
 

@@ -200,18 +200,6 @@ class LogsUiTest {
     return out.toByteArray()
   }
 
-  /** Selects the tab [title] of the tabbed pane in the log view that has it. */
-  private fun com.intellij.driver.client.Driver.selectTab(title: String) {
-    val panes = ui.xx("//div[@class='EditorsSplitters']//div[@class='JBTabbedPane']").list()
-    withContext(OnDispatcher.EDT) {
-      for (pane in panes) {
-        val tabs = cast(pane.component, RemoteTabbedPane::class)
-        val index = tabs.indexOfTab(title)
-        if (index >= 0) tabs.setSelectedIndex(index)
-      }
-    }
-  }
-
   private val client = HttpClient.newHttpClient()
 
   private fun http(method: String, url: String, body: String?, type: String = "application/json"): String {

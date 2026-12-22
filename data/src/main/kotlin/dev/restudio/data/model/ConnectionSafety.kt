@@ -74,6 +74,7 @@ object WriteGuard {
       "es" -> isElasticWrite(clean)
       "kafka" -> clean.lines().map { it.trim() }.filter { it.isNotEmpty() }.any { it.substringBefore(' ').lowercase() !in KAFKA_READS }
       "rabbitmq" -> clean.lines().map { it.trim() }.filter { it.isNotEmpty() }.any { it.substringBefore(' ').lowercase() !in dev.restudio.data.rabbitmq.RabbitSession.READS }
+      "kubectl" -> clean.lines().map { it.trim() }.filter { it.isNotEmpty() }.any { !dev.restudio.data.k8s.KubernetesSession.isRead(it) }
       else -> true
     }
   }

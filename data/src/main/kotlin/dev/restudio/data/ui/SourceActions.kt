@@ -45,6 +45,9 @@ internal fun openSourceNode(project: Project, config: ConnectionConfig, node: Da
     config.kind == DataKind.GRAFANA && node.path.containsKey(dev.restudio.data.grafana.GrafanaSession.DATASOURCE) -> SourceTab.GRAFANA_QUERY
     config.kind == DataKind.GRAFANA && node.path.containsKey(dev.restudio.data.grafana.GrafanaSession.DASHBOARD) -> SourceTab.GRAFANA_DASHBOARD
     config.kind == DataKind.GRAFANA && node.path.containsKey(dev.restudio.data.grafana.GrafanaSession.ALERTS) -> SourceTab.GRAFANA_ALERTS
+    config.kind == DataKind.KUBERNETES && node.path.containsKey(dev.restudio.data.k8s.KubernetesSession.NAME) -> SourceTab.K8S_RESOURCE
+    config.kind == DataKind.KUBERNETES && node.path.containsKey(dev.restudio.data.k8s.KubernetesSession.KIND) -> SourceTab.K8S_LIST
+    config.kind == DataKind.KUBERNETES && node.path.containsKey(dev.restudio.data.k8s.KubernetesSession.FORWARDS) -> SourceTab.K8S_FORWARDS
     else -> return false
   }
   SourceFile.open(project, tab, config.id, config.name, node, node.name)

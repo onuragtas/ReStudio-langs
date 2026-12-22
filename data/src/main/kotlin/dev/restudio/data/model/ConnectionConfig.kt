@@ -49,7 +49,8 @@ enum class DataKind(
   KIBANA("Kibana / OpenSearch Dashboards", 5601, multiHost = true),
   GRAYLOG("Graylog", 9000, multiHost = true, hasConsole = false),
   RABBITMQ("RabbitMQ", 15672, multiHost = true),
-  GRAFANA("Grafana", 3000, hasConsole = false);
+  GRAFANA("Grafana", 3000, hasConsole = false),
+  KUBERNETES("Kubernetes", 0);
 
   /** True for a source that holds log records and opens them in the log view. */
   val hasLogs: Boolean get() = this == ELASTICSEARCH || this == KIBANA || this == GRAYLOG || this == GRAFANA
@@ -70,6 +71,7 @@ enum class DataKind(
     GRAYLOG -> GraylogAdapter()
     RABBITMQ -> dev.restudio.data.rabbitmq.RabbitAdapter()
     GRAFANA -> dev.restudio.data.grafana.GrafanaAdapter()
+    KUBERNETES -> dev.restudio.data.k8s.KubernetesAdapter()
   }
 
   override fun toString(): String = displayName

@@ -26,9 +26,24 @@ object ConsoleCompletion {
     "redis" -> redis(model, text, offset)
     "kafka" -> kafka(model, text, offset)
     "rabbitmq" -> rabbit(model, text, offset)
+    "kubectl" -> kubectl(text, offset)
     "es" -> elastic(model, text, offset)
     "js" -> mongo(model, text, offset)
     else -> sql(model, text, offset)
+  }
+
+  /** The verbs of kubectl at the start of a line, then the kinds of resources. */
+  fun kubectl(text: CharSequence, offset: Int): Result {
+    val line = text.subSequence(0, offset).toString().substringAfterLast('\n')
+    val words = line.trimStart().split(Regex("\\s+"))
+    val prefix = words.last()
+    val items = when (words.size) {
+      1 -> listOf("get", "describe", "logs", "top", "rollout", "events", "explain", "api-resources", "version", "auth", "scale", "delete", "apply", "label", "annotate")
+        .map { Item(it, Kind.METHOD) }
+      2 -> dev.restudio.data.k8s.KubeKind.entries.map { Item(it.resource, Kind.TABLE) }
+      else -> listOf("-n", "--all-namespaces", "-l", "--tail", "-c", "--previous", "-o").map { Item(it, Kind.KEYWORD) }
+    }
+    return Result(prefix, items.filter { it.text.startsWith(prefix, ignoreCase = true) })
   }
 
   fun sql(model: CompletionModel, text: CharSequence, offset: Int): Result {

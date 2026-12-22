@@ -59,6 +59,8 @@ class ConnectionDialog(
   private lateinit var networkBox: JComboBox<String>
   private val sshPortField = JBTextField(config.sshPort.toString(), 6)
   private lateinit var kindBox: JComboBox<DataKind>
+  /** The Kubernetes fields: a field, its getter and setter, and whether it writes now. Two rows share each setting. */
+  private val kubeFields = mutableListOf<Pair<Triple<JBTextField, () -> String, (String) -> Unit>, () -> Boolean>>()
   private val portField = JBTextField(config.port.takeIf { it > 0 }?.toString().orEmpty(), 6)
   private val portText: String get() = portField.text.trim()
   private val urlField = JBTextField()
@@ -102,10 +104,37 @@ class ConnectionDialog(
         kindBox.addItemListener { listener(invoke()) }
       }
     }
-    val server = object : ComponentPredicate() {
-      override fun invoke() = !usesFile()
-      override fun addListener(listener: (Boolean) -> Unit) = usesFile.addListener { listener(!it) }
+    // A Kubernetes connection has no host or login of its own: kubectl reads them from the kubeconfig.
+    val kube = object : ComponentPredicate() {
+      override fun invoke() = kindBox.selectedItem == DataKind.KUBERNETES
+      override fun addListener(listener: (Boolean) -> Unit) {
+        kindBox.addItemListener { listener(invoke()) }
+      }
     }
+    val server = object : ComponentPredicate() {
+      override fun invoke() = !usesFile() && !kube()
+      override fun addListener(listener: (Boolean) -> Unit) {
+        usesFile.addListener { listener(invoke()) }
+        kube.addListener { listener(invoke()) }
+      }
+    }
+    fun kubeText(get: () -> String, set: (String) -> Unit, active: () -> Boolean) = JBTextField(get()).also { field ->
+      kubeFields += Triple(field, get, set) to active
+    }
+    val kubeContextField = kubeText({ config.kubeContext }, { config.kubeContext = it }) { kindBox.selectedItem == DataKind.KUBERNETES }
+    val kubeNamespaceField = kubeText({ config.kubeNamespace }, { config.kubeNamespace = it }) { kindBox.selectedItem == DataKind.KUBERNETES }
+    row(DataBundle.message("dialog.kube.context")) {
+      cell(kubeContextField).align(AlignX.FILL).comment(DataBundle.message("dialog.k8s.context.comment"))
+    }.visibleIf(kube)
+    row(DataBundle.message("dialog.kube.namespace")) {
+      cell(kubeNamespaceField).align(AlignX.FILL).comment(DataBundle.message("dialog.k8s.namespace.comment"))
+    }.visibleIf(kube)
+    row(DataBundle.message("dialog.kube.config")) {
+      val chooser = textFieldWithBrowseButton(FileChooserDescriptorFactory.singleFile().withTitle(DataBundle.message("dialog.kube.config.title")), project)
+        .align(AlignX.FILL).comment(DataBundle.message("dialog.kube.config.comment")).component
+      chooser.text = config.kubeConfig
+      kubeFields += Triple(chooser.textField as JBTextField? ?: JBTextField(), { config.kubeConfig }, { value: String -> config.kubeConfig = value }) to { kindBox.selectedItem == DataKind.KUBERNETES }
+    }.visibleIf(kube)
     val multiHost = object : ComponentPredicate() {
       override fun invoke() = (kindBox.selectedItem as DataKind).multiHost
       override fun addListener(listener: (Boolean) -> Unit) {
@@ -235,11 +264,17 @@ class ConnectionDialog(
       row(DataBundle.message("dialog.password")) { cell(proxyPasswordField).align(AlignX.FILL) }.visibleIf(proxy)
       val kubernetes = whenSelected(routeBox) { it == NetworkRoute.KUBERNETES }
       row(DataBundle.message("dialog.kube.resource")) { textField().bindText(config::kubeResource).align(AlignX.FILL).comment(DataBundle.message("dialog.kube.comment")) }.visibleIf(kubernetes)
-      row(DataBundle.message("dialog.kube.namespace")) { textField().bindText(config::kubeNamespace).align(AlignX.FILL) }.visibleIf(kubernetes)
-      row(DataBundle.message("dialog.kube.context")) { textField().bindText(config::kubeContext).align(AlignX.FILL).comment(DataBundle.message("dialog.kube.context.comment")) }.visibleIf(kubernetes)
+      // These fields share the settings of a Kubernetes connection, so each one writes only while its route is selected.
+      val routeKube = { routeBox.selectedItem == NetworkRoute.KUBERNETES && kindBox.selectedItem != DataKind.KUBERNETES }
+      row(DataBundle.message("dialog.kube.namespace")) { cell(kubeText({ config.kubeNamespace }, { config.kubeNamespace = it }, routeKube)).align(AlignX.FILL) }.visibleIf(kubernetes)
+      row(DataBundle.message("dialog.kube.context")) {
+        cell(kubeText({ config.kubeContext }, { config.kubeContext = it }, routeKube)).align(AlignX.FILL).comment(DataBundle.message("dialog.kube.context.comment"))
+      }.visibleIf(kubernetes)
       row(DataBundle.message("dialog.kube.config")) {
-        textFieldWithBrowseButton(FileChooserDescriptorFactory.singleFile().withTitle(DataBundle.message("dialog.kube.config.title")), project)
-          .bindText(config::kubeConfig).align(AlignX.FILL).comment(DataBundle.message("dialog.kube.config.comment"))
+        val chooser = textFieldWithBrowseButton(FileChooserDescriptorFactory.singleFile().withTitle(DataBundle.message("dialog.kube.config.title")), project)
+          .align(AlignX.FILL).comment(DataBundle.message("dialog.kube.config.comment")).component
+        chooser.text = config.kubeConfig
+        kubeFields += Triple(chooser.textField as JBTextField? ?: JBTextField(), { config.kubeConfig }, { value: String -> config.kubeConfig = value }) to routeKube
       }.visibleIf(kubernetes)
       row(DataBundle.message("dialog.ssm.target")) { textField().bindText(config::awsTarget).align(AlignX.FILL).comment(DataBundle.message("dialog.ssm.comment")) }
         .visibleIf(whenSelected(routeBox) { it == NetworkRoute.AWS_SSM })
@@ -463,8 +498,13 @@ class ConnectionDialog(
     else -> null
   }
 
+  private fun applyKube() {
+    for ((field, active) in kubeFields) if (active()) field.third(field.first.text.trim())
+  }
+
   override fun doOKAction() {
     content.apply()
+    applyKube()
     config.port = portText.toIntOrNull() ?: config.kind.defaultPort
     config.sshPort = sshPortField.text.trim().toIntOrNull() ?: 22
     config.color = colorPanel.selectedColor?.takeIf { customColor.isSelected }?.let { "#" + com.intellij.ui.ColorUtil.toHex(it) }.orEmpty()
@@ -474,6 +514,7 @@ class ConnectionDialog(
 
   private fun testConnection() {
     content.apply()
+    applyKube()
     val probe = config.copy().also {
       it.port = portText.toIntOrNull() ?: it.kind.defaultPort
       it.sshPort = sshPortField.text.trim().toIntOrNull() ?: 22

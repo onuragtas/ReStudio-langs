@@ -1,5 +1,7 @@
 package dev.restudio.data.ui
 
+import com.intellij.driver.model.OnDispatcher
+
 import com.intellij.driver.client.Driver
 import com.intellij.driver.sdk.closeToolWindow
 import com.intellij.driver.sdk.openToolWindow
@@ -201,5 +203,17 @@ fun Driver.openConnectionDialog() {
     if (ui.xx("//div[@title='New Connection']").list().isEmpty()) ui.action("New Connection…").click()
     Thread.sleep(1000)
     ui.xx("//div[@title='New Connection']").list().isNotEmpty()
+  }
+}
+
+/** Selects the tab [title] of the tabbed panes of the editors that have it. */
+fun com.intellij.driver.client.Driver.selectTab(title: String) {
+  val panes = ui.xx("//div[@class='EditorsSplitters']//div[@class='JBTabbedPane']").list()
+  withContext(OnDispatcher.EDT) {
+    for (pane in panes) {
+      val tabs = cast(pane.component, RemoteTabbedPane::class)
+      val index = tabs.indexOfTab(title)
+      if (index >= 0) tabs.setSelectedIndex(index)
+    }
   }
 }

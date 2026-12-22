@@ -21,6 +21,9 @@ data class SeedConnection(
   /** The login source by its name, for example COMMAND. Empty means the password of the password safe. */
   val login: String = "",
   val loginReference: String = "",
+  /** The kubeconfig file and the namespace of a Kubernetes connection. */
+  val kubeConfig: String = "",
+  val kubeNamespace: String = "",
 ) {
   companion object {
     /**
@@ -52,6 +55,8 @@ data class SeedConnection(
           if (c.mongoDriver != "AUTO") add("mongoDriver" to c.mongoDriver)
           if (c.login.isNotEmpty()) add("login" to c.login)
           if (c.loginReference.isNotEmpty()) add("loginReference" to c.loginReference)
+          if (c.kubeConfig.isNotEmpty()) add("kubeConfig" to c.kubeConfig)
+          if (c.kubeNamespace.isNotEmpty()) add("kubeNamespace" to c.kubeNamespace)
         }
         "      <ConnectionConfig>\n" + options.joinToString("\n") { (k, v) -> "        <option name=\"$k\" value=\"${xml(v)}\" />" } + "\n      </ConnectionConfig>"
       }
