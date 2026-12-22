@@ -51,7 +51,13 @@ class ConnectionDialog(
 ) : DialogWrapper(project) {
   private val databaseLabel = javax.swing.JLabel()
   private val passwordLabel = javax.swing.JLabel()
-  private val passwordField = JBPasswordField().apply { text = password.orEmpty() }
+  private val passwordField = JBPasswordField().apply { text = password.orEmpty().takeIf { config.kind != DataKind.KUBERNETES }.orEmpty() }
+  /** The pasted kubeconfig of a Kubernetes connection. It goes into the password safe, as a password does. */
+  private val kubeconfigArea = com.intellij.ui.components.JBTextArea(password.orEmpty().takeIf { config.kind == DataKind.KUBERNETES }.orEmpty(), 8, 60).apply {
+    font = com.intellij.openapi.editor.colors.EditorColorsManager.getInstance().globalScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN)
+    emptyText.text = DataBundle.message("dialog.k8s.paste.empty")
+    getAccessibleContext().accessibleName = DataBundle.message("dialog.k8s.paste")
+  }
   private val sshSecretField = JBPasswordField().apply { text = sshSecret.orEmpty() }
   private val proxyPasswordField = JBPasswordField().apply { text = proxyPassword.orEmpty() }
   private lateinit var loginBox: JComboBox<LoginSource>
@@ -79,7 +85,7 @@ class ConnectionDialog(
   private var guessing = false
 
   /** The password that the user typed. */
-  val password: String get() = String(passwordField.password)
+  val password: String get() = if (kindBox.selectedItem == DataKind.KUBERNETES) kubeconfigArea.text.trim() else String(passwordField.password)
 
   /** The SSH password or key passphrase that the user typed. */
   val sshSecret: String get() = String(sshSecretField.password)
@@ -134,6 +140,9 @@ class ConnectionDialog(
         .align(AlignX.FILL).comment(DataBundle.message("dialog.kube.config.comment")).component
       chooser.text = config.kubeConfig
       kubeFields += Triple(chooser.textField as JBTextField? ?: JBTextField(), { config.kubeConfig }, { value: String -> config.kubeConfig = value }) to { kindBox.selectedItem == DataKind.KUBERNETES }
+    }.visibleIf(kube)
+    row(DataBundle.message("dialog.k8s.paste")) {
+      cell(com.intellij.ui.components.JBScrollPane(kubeconfigArea)).align(AlignX.FILL).comment(DataBundle.message("dialog.k8s.paste.comment"))
     }.visibleIf(kube)
     val multiHost = object : ComponentPredicate() {
       override fun invoke() = (kindBox.selectedItem as DataKind).multiHost

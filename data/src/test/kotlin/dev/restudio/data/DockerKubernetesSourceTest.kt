@@ -138,6 +138,28 @@ class DockerKubernetesSourceTest : BasePlatformTestCase() {
         assertTrue(runCatching { mcp("k8s_get", """{"kind":"widget","name":"x"}""") }.exceptionOrNull() is McpToolError)
         assertTrue(runCatching { mcp("k8s_get", """{"kind":"pod","name":"--all"}""") }.exceptionOrNull() is McpToolError)
 
+        // A pasted kubeconfig: the password slot holds it, a private temporary file serves kubectl, and the close deletes it.
+        val pastedConfig = ConnectionConfig().apply { id = "k8s-pasted"; this.name = "k3s pasted"; kind = DataKind.KUBERNETES; kubeNamespace = "shop" }
+        val pasted = DataConnector.connect(pastedConfig, kubeconfig.readText(), null) as KubernetesSession
+        val file = java.io.File(pasted.kubectl.kubeconfig)
+        assertTrue(file.exists())
+        assertFalse(file.path == kubeconfig.path)
+        assertEquals(2, (pasted.execute("get deploy") as QueryResult.Table).rows.size)
+        pasted.close()
+        assertFalse(file.exists())
+        assertTrue(runCatching { DataConnector.connect(pastedConfig, "not a kubeconfig", null) }.exceptionOrNull()?.message.orEmpty().contains("not a kubeconfig"))
+        // The MCP tools read the pasted kubeconfig of a saved connection from the password safe.
+        dev.restudio.data.model.DataConnections.getInstance().save(pastedConfig)
+        dev.restudio.data.model.DataPasswords.set(pastedConfig.id, kubeconfig.readText())
+        try {
+          val viaConnection = McpKubernetesTools(enabled = { true }).call("k8s_resources", JsonParser.parseString("""{"connection":"k3s pasted","kind":"deploy"}""").asJsonObject).asJsonObject
+          assertEquals(2, viaConnection.get("total").asInt)
+        }
+        finally {
+          dev.restudio.data.model.DataPasswords.set(pastedConfig.id, null)
+          dev.restudio.data.model.DataConnections.getInstance().remove(pastedConfig.id)
+        }
+
         // The editors: the list of the pods, one deployment and the port forwards.
         checkSourceEditorUi(project, testRootDisposable, config, null, listOf(
           SourceTab.K8S_LIST to kinds.getValue("Pods"), SourceTab.K8S_RESOURCE to deployments.getValue("web"),

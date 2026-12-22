@@ -209,7 +209,10 @@ class McpKubernetesTools(
     }
     val context = text(arguments, "context") ?: config?.kubeContext?.takeIf { it.isNotBlank() }
     val namespace = text(arguments, "namespace") ?: config?.kubeNamespace?.takeIf { it.isNotBlank() }
-    return (config?.kubeConfig?.takeIf { it.isNotBlank() }?.let { listOf("--kubeconfig", it) } ?: emptyList()) +
+    // A pasted kubeconfig is in the password safe; it wins against the file, as in the session.
+    val pasted = config?.let { dev.restudio.data.model.DataPasswords.get(it.id) }?.takeIf { it.isNotBlank() }
+      ?.let { dev.restudio.data.k8s.KubeconfigFiles.forConnection(config.id, it).path }
+    return ((pasted ?: config?.kubeConfig?.takeIf { it.isNotBlank() })?.let { listOf("--kubeconfig", it) } ?: emptyList()) +
            (context?.let { listOf("--context", it) } ?: emptyList()) +
            (namespace?.let { listOf("--namespace", it) } ?: emptyList())
   }

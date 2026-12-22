@@ -114,6 +114,27 @@ class KubernetesTest : TestCase() {
     assertEquals("Error exit=1 at 2026-12-22T11:58:00Z", rows["  last termination"])
   }
 
+  fun `test a pasted kubeconfig goes into a private file`() {
+    val content = "apiVersion: v1\nclusters:\n- name: a\ncontexts:\n- name: a\nusers:\n- name: a\n"
+    assertTrue(dev.restudio.data.k8s.KubeconfigFiles.looksLikeKubeconfig(content))
+    assertFalse(dev.restudio.data.k8s.KubeconfigFiles.looksLikeKubeconfig("hello"))
+    assertFalse(dev.restudio.data.k8s.KubeconfigFiles.looksLikeKubeconfig("clusters: []"))
+    val file = dev.restudio.data.k8s.KubeconfigFiles.write(content)
+    try {
+      assertEquals(content, file.readText())
+      val permissions = java.nio.file.Files.getPosixFilePermissions(file.toPath())
+      assertEquals(java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"), permissions)
+      assertTrue(runCatching { dev.restudio.data.k8s.KubeconfigFiles.write("password: x") }.exceptionOrNull() is IllegalArgumentException)
+      val shared = dev.restudio.data.k8s.KubeconfigFiles.forConnection("c1", content)
+      assertSame(shared, dev.restudio.data.k8s.KubeconfigFiles.forConnection("c1", content))
+      assertNotSame(shared, dev.restudio.data.k8s.KubeconfigFiles.forConnection("c1", content + "# changed\n"))
+      assertFalse(shared.exists())
+    }
+    finally {
+      file.delete()
+    }
+  }
+
   fun `test the Kubernetes kind`() {
     assertTrue(DataKind.KUBERNETES.hasConsole)
     assertFalse(DataKind.KUBERNETES.hasLogs)

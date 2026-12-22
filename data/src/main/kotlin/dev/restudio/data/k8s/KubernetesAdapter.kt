@@ -18,18 +18,33 @@ import dev.restudio.data.model.ConnectionConfig
  * resources. The console runs `kubectl` commands; a `get` gives a table.
  */
 class KubernetesAdapter : DataAdapter {
+  /**
+   * The password slot of a Kubernetes connection holds a pasted kubeconfig, when the user pasted one. It then wins
+   * against the kubeconfig file.
+   */
   override fun connect(config: ConnectionConfig, password: String?): DataSession {
-    val kubectl = Kubectl(config.kubeConfig.trim(), config.kubeContext.trim())
+    val pasted = password?.takeIf { it.isNotBlank() }?.let(KubeconfigFiles::write)
+    try {
+      return connect(config, pasted)
+    }
+    catch (e: Exception) {
+      pasted?.delete()
+      throw e
+    }
+  }
+
+  private fun connect(config: ConnectionConfig, pasted: java.io.File?): DataSession {
+    val kubectl = Kubectl(pasted?.path ?: config.kubeConfig.trim(), config.kubeContext.trim())
     val version = kubectl.json(listOf("version", "--request-timeout=20s"), 30)
     val server = version.obj("serverVersion").str("gitVersion")
     val namespace = config.kubeNamespace.trim().ifEmpty {
       runCatching { kubectl.run(listOf("config", "view", "--minify", "-o", "jsonpath={..namespace}"), 10).trim() }.getOrNull().orEmpty().ifEmpty { "default" }
     }
-    return KubernetesSession(kubectl, namespace, server)
+    return KubernetesSession(kubectl, namespace, server, pasted)
   }
 }
 
-class KubernetesSession(val kubectl: Kubectl, val namespace: String, val version: String) : DataSession {
+class KubernetesSession(val kubectl: Kubectl, val namespace: String, val version: String, private val pasted: java.io.File? = null) : DataSession {
   override val consoleExtension: String = "kubectl"
 
   override fun children(parent: DataNode?): List<DataNode> = when {
@@ -140,7 +155,9 @@ class KubernetesSession(val kubectl: Kubectl, val namespace: String, val version
 
   override fun cancel() = kubectl.cancel()
 
-  override fun close() = Unit
+  override fun close() {
+    pasted?.delete()
+  }
 
   companion object {
     const val NS = "k8sNamespace"
