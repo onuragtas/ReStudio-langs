@@ -277,11 +277,13 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     chatTitle = chat.title
     chatCreated = chat.created
     session.restore(chat.messages)
+    session.restoreUsage(chat.usage)
     attached.addAll(chat.attached.mapNotNull { runCatching { Path.of(it) }.getOrNull() })
     chat.transcript.forEach { part ->
       val style = runCatching { Style.valueOf(part.style) }.getOrDefault(Style.ANSWER)
       append(part.text, style, part.link)
     }
+    if (chat.usage.requests > 0) showUsage()
   }
 
   private fun deleteChat() {
@@ -303,10 +305,37 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     status.text = DataBundle.message("agent.status.ready")
   }
 
+  /**
+   * Shows the context, the tokens and the cost of the chat in the status line, as opencode does. The tooltip has the
+   * details. Call it on the EDT.
+   */
+  private fun showUsage() {
+    val limit = AiSettings.agentContextTokens
+    val used = session.usedTokens
+    val percent = if (limit > 0) used * 100 / limit else 0
+    val context = DataBundle.message(if (session.countedTokens) "agent.usage.context" else "agent.usage.context.estimated",
+                                     AgentUsageTotals.tokens(used.toLong()), AgentUsageTotals.tokens(limit.toLong()), percent)
+    val totals = session.usage
+    status.text = if (totals.requests == 0) context else "$context · ${usageText(totals)}"
+    status.toolTipText = if (totals.requests == 0) null else DataBundle.message("agent.usage.tooltip", totals.requests, totals.input, totals.cachedInput,
+                                                                                totals.cacheWrite, totals.output, totals.reasoning,
+                                                                                if (totals.hasCost) AgentUsageTotals.money(totals.cost) else "-",
+                                                                                if (totals.serviceCost > 0) AgentUsageTotals.money(totals.serviceCost) else "-",
+                                                                                totals.unpriced)
+  }
+
+  /** The tokens and the cost of [totals] in one line. The cost is missing when no call has a price. */
+  private fun usageText(totals: AgentUsageTotals): String {
+    val tokens = DataBundle.message("agent.usage.tokens", AgentUsageTotals.tokens(totals.input), AgentUsageTotals.tokens(totals.output)) +
+                 if (totals.cachedInput > 0) " " + DataBundle.message("agent.usage.cached", AgentUsageTotals.tokens(totals.cachedInput)) else ""
+    return if (totals.hasCost) "$tokens · ${AgentUsageTotals.money(totals.cost)}" else tokens
+  }
+
   /** Saves the chat on a pooled thread. Call it on the EDT. */
   private fun save() {
     if (parts.isEmpty()) return
-    val chat = AgentSavedChat(chatId, chatTitle, chatCreated, System.currentTimeMillis(), session.messages, parts.toList(), attached.map { it.toString() })
+    val chat = AgentSavedChat(chatId, chatTitle, chatCreated, System.currentTimeMillis(), session.messages, parts.toList(), attached.map { it.toString() },
+                              session.usage)
     ApplicationManager.getApplication().executeOnPooledThread {
       runCatching { store.save(chat) }.onFailure { com.intellij.openapi.diagnostic.Logger.getInstance(AgentPanel::class.java).warn("Cannot save the agent chat", it) }
     }
@@ -380,6 +409,10 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
 
   @get:org.jetbrains.annotations.VisibleForTesting
   val transcriptText: String get() = transcript.text
+
+  /** The status line and its tooltip, for the tests. */
+  val statusText: String get() = status.text
+  val statusTooltip: String? get() = status.toolTipText
 
   @get:org.jetbrains.annotations.VisibleForTesting
   val isRunning: Boolean get() = running != null
@@ -612,7 +645,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
         answerStarted = false
         thinking = false
         later {
-          status.text = DataBundle.message(if (session.countedTokens) "agent.status.tokens.counted" else "agent.status.tokens", session.usedTokens, AiSettings.agentContextTokens)
+          showUsage()
           save()
         }
       }
@@ -644,6 +677,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
         append("\n\n", Style.ERROR)
       }
     }
+    val start = session.usage
     try {
       session.run(setup.setup, task, listener, { cancelled.get() }, images)
     }
@@ -659,7 +693,9 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     }
     finally {
       val changes = host.changes()
+      val spent = session.usage.minus(start)
       later {
+        if (spent.requests > 0) append(DataBundle.message("agent.usage.task", spent.requests, usageText(spent)) + "\n\n", Style.TOOL)
         if (changes.isNotEmpty()) showChanges(changes, label)
         save()
         running = null
@@ -694,7 +730,8 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       if (plan) AgentSession.PLAN_RULES else "",
     ).filter { it.isNotBlank() }.joinToString("\n\n")
     val system = AgentSession.systemPrompt(root.toString(), System.getProperty("os.name"), extra, endpoint.model)
-    val setup = AgentSetup(AgentChat(endpoint, reasoningEffort = AiSettings.agentReasoningEffort), tools, system, AiSettings.agentMaxSteps.coerceAtLeast(1), context, answer)
+    val setup = AgentSetup(AgentChat(endpoint, reasoningEffort = AiSettings.agentReasoningEffort), tools, system, AiSettings.agentMaxSteps.coerceAtLeast(1), context, answer,
+                           AiSettings.agentPrices)
     return PanelSetup(setup, ideHost)
   }
 

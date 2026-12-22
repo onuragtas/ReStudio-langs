@@ -63,6 +63,24 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
           loadModels(event.source as javax.swing.JComponent, provider.component.item ?: AiProvider.OFF, baseUrl.text, model)
         }.visibleIf(service)
       }.visibleIf(provider.component.selectedValueMatches { it != AiProvider.COMMAND })
+      row(DataBundle.message("ai.settings.prices")) {
+        textField().bindText(AiSettings::priceInput).columns(7).applyToComponent {
+          emptyText.text = DataBundle.message("ai.settings.prices.input")
+          getAccessibleContext().accessibleName = DataBundle.message("ai.settings.prices.input")
+        }
+        textField().bindText(AiSettings::priceCachedInput).columns(7).applyToComponent {
+          emptyText.text = DataBundle.message("ai.settings.prices.cached")
+          getAccessibleContext().accessibleName = DataBundle.message("ai.settings.prices.cached")
+        }
+        textField().bindText(AiSettings::priceCacheWrite).columns(7).applyToComponent {
+          emptyText.text = DataBundle.message("ai.settings.prices.cache.write")
+          getAccessibleContext().accessibleName = DataBundle.message("ai.settings.prices.cache.write")
+        }
+        textField().bindText(AiSettings::priceOutput).columns(7).applyToComponent {
+          emptyText.text = DataBundle.message("ai.settings.prices.output")
+          getAccessibleContext().accessibleName = DataBundle.message("ai.settings.prices.output")
+        }.comment(DataBundle.message("ai.settings.prices.comment"), COMMENT_WIDTH)
+      }.visibleIf(service)
       row(DataBundle.message("ai.settings.key")) {
         cell(keyField).align(AlignX.FILL).comment(DataBundle.message("ai.settings.key.comment"), COMMENT_WIDTH)
       }.visibleIf(service)

@@ -240,7 +240,8 @@ class AgentTest : TestCase() {
         dev.restudio.data.ai.agent.AgentTranscriptPart("USER", "Fix the typo\n"),
         dev.restudio.data.ai.agent.AgentTranscriptPart("FILE", "a.txt", "/project/a.txt"),
       )
-      val first = dev.restudio.data.ai.agent.AgentSavedChat("one", "First", 1, 10, messages, transcript, listOf("/tmp/trace.pcap"))
+      val first = dev.restudio.data.ai.agent.AgentSavedChat("one", "First", 1, 10, messages, transcript, listOf("/tmp/trace.pcap"),
+                                                            dev.restudio.data.ai.agent.AgentUsageTotals(3, 45_000, 900, 20_000, 100, 0.0123, 1, 500, 0.011))
       store.save(first)
       store.save(first.copy(id = "two", title = "Second", updated = 20, messages = emptyList()))
       assertEquals(listOf("two", "one"), store.list().map { it.id })
@@ -827,10 +828,80 @@ class AgentTest : TestCase() {
       assertEquals(6003, session.usedTokens)
       // The estimate was far below 6000 tokens, so the session counts more tokens for the same text now.
       assertTrue(session.tokenFactor.toString(), session.tokenFactor > 1.0)
+      // Without a cost of the service and without prices, the call has no cost.
+      assertEquals(1, session.usage.requests)
+      assertEquals(6000L, session.usage.input)
+      assertFalse(session.usage.hasCost)
     }
     finally {
       server.stop(0)
     }
+  }
+
+  fun `test the cost of the service and the prices of the settings`() {
+    var cost = true
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      exchange.requestBody.readAllBytes()
+      // Like OpenRouter and NanoGPT: the usage has the cost in US dollars and the cached tokens.
+      val usage = if (cost) ""","cost":0.0042,"estimated_cost":0.005""" else ""","estimated_cost":0.005"""
+      val body = listOf(
+        """{"choices":[{"index":0,"delta":{"content":"Hi."},"finish_reason":"stop"}]}""",
+        """{"choices":[],"usage":{"prompt_tokens":10000,"completion_tokens":2000,"prompt_tokens_details":{"cached_tokens":4000},"completion_tokens_details":{"reasoning_tokens":500}$usage}}""",
+      ).joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n"
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    try {
+      val endpoint = AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://127.0.0.1:${server.address.port}/v1", "m", null, 500)
+      val usage = AgentChat(endpoint).send("sys", listOf(AgentMessage(AgentRole.USER, "Say hi.")), emptyList()).usage!!
+      assertEquals(dev.restudio.data.ai.agent.AgentCallUsage(10000, 2000, 4000, 500, 0.0042, 0.005), usage)
+
+      // The prices of the settings win: 6000 input, 4000 cache read and 2000 output tokens.
+      val prices = dev.restudio.data.ai.agent.AgentPrices(input = 1.0, output = 4.0, cachedInput = 0.1)
+      val session = AgentSession()
+      session.run(AgentSetup(AgentChat(endpoint), tools(), "sys", 5, 64_000, 500, prices), "Say hi.", object : AgentListener {})
+      assertEquals((6000 * 1.0 + 4000 * 0.1 + 2000 * 4.0) / 1_000_000, session.usage.cost, 1e-9)
+      assertEquals(0.0042, session.usage.serviceCost, 1e-9)
+      // Without prices, the cost of the service gives it.
+      session.run(AgentSetup(AgentChat(endpoint), tools(), "sys", 5, 64_000, 500), "Again.", object : AgentListener {})
+      assertEquals(0.0144 + 0.0042, session.usage.cost, 1e-9)
+      // Without prices and without the cost of the service, the estimate of the service gives it.
+      cost = false
+      session.run(AgentSetup(AgentChat(endpoint), tools(), "sys", 5, 64_000, 500), "Once more.", object : AgentListener {})
+      assertEquals(3, session.usage.requests)
+      assertEquals(30000L, session.usage.input)
+      assertEquals(12000L, session.usage.cachedInput)
+      assertEquals(1500L, session.usage.reasoning)
+      assertEquals(0.0144 + 0.0042 + 0.005, session.usage.cost, 1e-9)
+      assertEquals(0.0084, session.usage.serviceCost, 1e-9)
+      assertEquals(0, session.usage.unpriced)
+      session.clear()
+      assertEquals(0, session.usage.requests)
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  fun `test the usage texts and the typed prices`() {
+    assertEquals("950", dev.restudio.data.ai.agent.AgentUsageTotals.tokens(950))
+    assertEquals("12.4k", dev.restudio.data.ai.agent.AgentUsageTotals.tokens(12_400))
+    assertEquals("1.2M", dev.restudio.data.ai.agent.AgentUsageTotals.tokens(1_234_567))
+    assertEquals("$0.0042", dev.restudio.data.ai.agent.AgentUsageTotals.money(0.0042))
+    assertEquals("$1.50", dev.restudio.data.ai.agent.AgentUsageTotals.money(1.5))
+    assertEquals(0.06, dev.restudio.data.ai.agent.AgentPrices.parse(" 0,06 "))
+    // 4000 plain input, 4000 cache read, 2000 cache write and 1000 output tokens.
+    val usage = dev.restudio.data.ai.agent.AgentCallUsage(input = 10_000, output = 1_000, cachedInput = 4_000, cacheWrite = 2_000)
+    assertEquals(0.0109, dev.restudio.data.ai.agent.AgentPrices(1.0, 4.0, 0.1, 1.25).cost(usage), 1e-9)
+    // A cache price that is not set is the input price.
+    assertEquals(0.014, dev.restudio.data.ai.agent.AgentPrices(1.0, 4.0).cost(usage), 1e-9)
+    assertEquals(0.0, dev.restudio.data.ai.agent.AgentPrices.parse("abc"))
+    assertEquals(0.0, dev.restudio.data.ai.agent.AgentPrices.parse("-1"))
+    val start = dev.restudio.data.ai.agent.AgentUsageTotals(1, 100, 10, 0, 0, 0.5, 0)
+    val end = dev.restudio.data.ai.agent.AgentUsageTotals(3, 400, 30, 50, 5, 0.75, 1, 20, 0.5)
+    assertEquals(dev.restudio.data.ai.agent.AgentUsageTotals(2, 300, 20, 50, 5, 0.25, 1, 20, 0.5), end.minus(start))
   }
 
   fun `test the Anthropic token counts are read`() {
@@ -838,7 +909,7 @@ class AgentTest : TestCase() {
     server.createContext("/v1/messages") { exchange ->
       exchange.requestBody.readAllBytes()
       val body = listOf(
-        """{"type":"message_start","message":{"usage":{"input_tokens":50,"cache_read_input_tokens":200,"output_tokens":1}}}""",
+        """{"type":"message_start","message":{"usage":{"input_tokens":50,"cache_read_input_tokens":200,"cache_creation_input_tokens":30,"output_tokens":1}}}""",
         """{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi."}}""",
         """{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7}}""",
         """{"type":"message_stop"}""",
@@ -851,8 +922,9 @@ class AgentTest : TestCase() {
       val reply = AgentChat(AiEndpoint(AiProvider.ANTHROPIC, "http://127.0.0.1:${server.address.port}", "m", "k", 500))
         .send("sys", listOf(AgentMessage(AgentRole.USER, "Say hi.")), emptyList())
       assertEquals("Hi.", reply.text)
-      assertEquals(250, reply.promptTokens)
+      assertEquals(280, reply.promptTokens)
       assertEquals(7, reply.outputTokens)
+      assertEquals(dev.restudio.data.ai.agent.AgentCallUsage(280, 7, 200, cacheWrite = 30), reply.usage)
     }
     finally {
       server.stop(0)

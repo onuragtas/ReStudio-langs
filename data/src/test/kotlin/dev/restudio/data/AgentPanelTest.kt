@@ -61,6 +61,49 @@ class AgentPanelTest : BasePlatformTestCase() {
     }
   }
 
+  fun `test the status line shows the context, the tokens and the cost`() {
+    val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      exchange.requestBody.readAllBytes()
+      val body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Done.\"},\"finish_reason\":\"stop\"}]}\n\n" +
+                 "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":12400,\"completion_tokens\":600,\"prompt_tokens_details\":{\"cached_tokens\":8000},\"cost\":0.0031}}\n\n" +
+                 "data: [DONE]\n\n"
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write(body.toByteArray()) }
+    }
+    server.start()
+    val properties = com.intellij.ide.util.PropertiesComponent.getInstance()
+    val keys = mapOf(
+      "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+      "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
+      "restudio.data.ai.model" to "test",
+      "restudio.data.ai.agent.contextTokens" to "100000",
+    )
+    keys.forEach { (key, value) -> properties.setValue(key, value) }
+    val panel = AgentPanel(project)
+    try {
+      // Without prices in the settings, the panel shows the cost of the service.
+      panel.sendForTest("Do it.")
+      waitUntil(panel) { !panel.isRunning }
+      assertEquals("Context 13.0k / 100.0k (13%) · in 12.4k · out 600 (cached 8.0k) · $0.0031", panel.statusText)
+      assertTrue(panel.transcriptText, panel.transcriptText.contains("This task: 1 model calls · in 12.4k · out 600 (cached 8.0k) · $0.0031"))
+      assertTrue(panel.statusTooltip.orEmpty(), panel.statusTooltip.orEmpty().contains("Cost of the service: $0.0031"))
+
+      // With prices, the panel computes the cost of the new call: 4400 input, 8000 cache read and 600 output tokens give $0.0076.
+      properties.setValue("restudio.data.ai.price.input", "1")
+      properties.setValue("restudio.data.ai.price.cachedInput", "0.1")
+      properties.setValue("restudio.data.ai.price.output", "4")
+      panel.sendForTest("Again.")
+      waitUntil(panel) { !panel.isRunning }
+      assertTrue(panel.statusText, panel.statusText.endsWith("in 24.8k · out 1.2k (cached 16.0k) · $0.0107"))
+    }
+    finally {
+      Disposer.dispose(panel)
+      (keys.keys + listOf("restudio.data.ai.price.input", "restudio.data.ai.price.cachedInput", "restudio.data.ai.price.output")).forEach(properties::unsetValue)
+      server.stop(0)
+    }
+  }
+
   fun `test a code block of the answer can go into the editor`() {
     val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
     server.createContext("/v1/chat/completions") { exchange ->

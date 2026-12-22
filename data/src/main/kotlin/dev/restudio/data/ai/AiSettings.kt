@@ -53,6 +53,30 @@ object AiSettings {
     get() = properties.getValue(PREFIX + "command").orEmpty()
     set(value) = properties.setValue(PREFIX + "command", value.trim(), "")
 
+  /** The prices of the model in US dollars for one million tokens, as the user typed them. Empty is no price. */
+  var priceInput: String
+    get() = properties.getValue(PREFIX + "price.input").orEmpty()
+    set(value) = properties.setValue(PREFIX + "price.input", value.trim(), "")
+
+  var priceCachedInput: String
+    get() = properties.getValue(PREFIX + "price.cachedInput").orEmpty()
+    set(value) = properties.setValue(PREFIX + "price.cachedInput", value.trim(), "")
+
+  var priceCacheWrite: String
+    get() = properties.getValue(PREFIX + "price.cacheWrite").orEmpty()
+    set(value) = properties.setValue(PREFIX + "price.cacheWrite", value.trim(), "")
+
+  var priceOutput: String
+    get() = properties.getValue(PREFIX + "price.output").orEmpty()
+    set(value) = properties.setValue(PREFIX + "price.output", value.trim(), "")
+
+  /** The prices for the cost of the agent calls when the service does not give the cost. */
+  val agentPrices: dev.restudio.data.ai.agent.AgentPrices
+    get() = dev.restudio.data.ai.agent.AgentPrices(dev.restudio.data.ai.agent.AgentPrices.parse(priceInput),
+                                                dev.restudio.data.ai.agent.AgentPrices.parse(priceOutput),
+                                                dev.restudio.data.ai.agent.AgentPrices.parse(priceCachedInput),
+                                                dev.restudio.data.ai.agent.AgentPrices.parse(priceCacheWrite))
+
   var maxTokens: Int
     get() = properties.getInt(PREFIX + "maxTokens", DEFAULT_MAX_TOKENS)
     set(value) = properties.setValue(PREFIX + "maxTokens", value, DEFAULT_MAX_TOKENS)

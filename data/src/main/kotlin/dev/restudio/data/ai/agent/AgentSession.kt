@@ -41,6 +41,8 @@ data class AgentSetup(
   val maxSteps: Int,
   val contextTokens: Int,
   val answerTokens: Int,
+  /** The prices of the settings, for the cost of a call when the service does not give it. */
+  val prices: AgentPrices = AgentPrices(),
 )
 
 class AgentSession {
@@ -66,7 +68,27 @@ class AgentSession {
   var tokenFactor: Double = 1.0
     private set
 
-  fun clear() = synchronized(history) { history.clear() }
+  /** The model calls, the tokens and the cost of this chat. */
+  @Volatile
+  var usage: AgentUsageTotals = AgentUsageTotals()
+    private set
+
+  @Volatile
+  private var prices = AgentPrices()
+
+  /** Puts back the usage of a saved chat. */
+  fun restoreUsage(totals: AgentUsageTotals) {
+    usage = totals
+  }
+
+  private fun record(reply: AgentReply) {
+    reply.usage?.let { usage = usage.plus(it, prices) }
+  }
+
+  fun clear() {
+    synchronized(history) { history.clear() }
+    usage = AgentUsageTotals()
+  }
 
   /** Puts back a saved conversation. */
   fun restore(messages: List<AgentMessage>) = synchronized(history) {
@@ -80,6 +102,7 @@ class AgentSession {
    */
   fun run(setup: AgentSetup, task: String?, listener: AgentListener, cancelled: () -> Boolean = { false }, images: List<AgentImage> = emptyList()) {
     val (chat, tools, system, maxSteps) = setup
+    prices = setup.prices
     if (task != null) add(AgentMessage(AgentRole.USER, task, images = images))
     val definitions = tools.definitions()
     val fixed = estimate(system) + estimate(definitions.joinToString { it.name + it.description + it.schema })
@@ -88,6 +111,7 @@ class AgentSession {
       val estimated = usedTokens
       val reply = chat.send(system, messages, definitions, cancelled, listener::onText, listener::onThinking)
       count(reply, estimated)
+      record(reply)
       add(AgentMessage(AgentRole.ASSISTANT, reply.text, reply.calls))
       listener.onAnswer(reply)
       if (reply.calls.isEmpty()) return
@@ -122,7 +146,8 @@ class AgentSession {
   fun compact(setup: AgentSetup, listener: AgentListener, cancelled: () -> Boolean = { false }): Boolean {
     val old = messages
     if (old.none { it.role == AgentRole.ASSISTANT }) return false
-    val summary = summarize(setup.chat, old, summaryChars(setup.contextTokens - setup.answerTokens), cancelled)
+    prices = setup.prices
+    val summary = summarize(setup.chat, old, summaryChars(setup.contextTokens - setup.answerTokens), cancelled, ::record)
     synchronized(history) {
       history.clear()
       history.add(AgentMessage(AgentRole.USER, SUMMARY_PREFIX + summary))
@@ -154,7 +179,7 @@ class AgentSession {
       return
     }
     val summary = try {
-      summarize(chat, old, summaryChars(room - scaled(fixed)), cancelled)
+      summarize(chat, old, summaryChars(room - scaled(fixed)), cancelled, ::record)
     }
     catch (e: java.util.concurrent.CancellationException) {
       throw e
@@ -228,7 +253,8 @@ class AgentSession {
     private const val MAX_TOOL_CHARS = 1_500
 
     /** Asks the model for a summary of [messages]. The text of the conversation is cut at [maxChars]. */
-    fun summarize(chat: AgentChat, messages: List<AgentMessage>, maxChars: Int, cancelled: () -> Boolean = { false }): String {
+    fun summarize(chat: AgentChat, messages: List<AgentMessage>, maxChars: Int, cancelled: () -> Boolean = { false },
+                  onReply: (AgentReply) -> Unit = {}): String {
       val text = messages.joinToString("\n\n") { message ->
         when (message.role) {
           AgentRole.USER -> "User: " + message.text
@@ -238,7 +264,7 @@ class AgentSession {
       }
       val shown = if (text.length <= maxChars) text else text.take(maxChars / 4) + "\n\n[The middle part is cut.]\n\n" + text.takeLast(maxChars - maxChars / 4)
       val request = listOf(AgentMessage(AgentRole.USER, "Summarize this conversation:\n\n$shown"))
-      val summary = chat.send(SUMMARY_SYSTEM, request, emptyList(), cancelled).text.trim()
+      val summary = chat.send(SUMMARY_SYSTEM, request, emptyList(), cancelled).also(onReply).text.trim()
       if (summary.isEmpty()) throw AgentToolError("The model gave no summary.")
       return summary
     }

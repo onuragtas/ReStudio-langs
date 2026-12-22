@@ -45,6 +45,8 @@ data class AgentReply(
   val promptTokens: Int? = null,
   /** The tokens of the answer that the service counted. */
   val outputTokens: Int? = null,
+  /** The tokens and the cost of the call. Null when the service does not tell them. */
+  val usage: AgentCallUsage? = null,
 )
 
 /**
@@ -276,12 +278,14 @@ class AgentChat(
     private var finished = false
     private var promptTokens: Int? = null
     private var outputTokens: Int? = null
+    private var usage: AgentCallUsage? = null
 
     override fun accept(event: JsonObject) {
       event.getAsJsonObject("error")?.let { throw AiException(it.string("message") ?: "The AI service stopped with an error") }
       event.get("usage")?.takeIf { it.isJsonObject }?.asJsonObject?.let { usage ->
         promptTokens = usage.int("prompt_tokens") ?: promptTokens
         outputTokens = usage.int("completion_tokens") ?: outputTokens
+        if (usage.int("prompt_tokens") != null) this.usage = AgentCallUsage.openAi(usage)
       }
       // The token counts come with the last choice or in one more event, so the read waits for them or for [DONE].
       if (finished && promptTokens != null) done = true
@@ -315,6 +319,7 @@ class AgentChat(
       stopReason,
       promptTokens,
       outputTokens,
+      usage,
     ) }
   }
 
@@ -322,6 +327,7 @@ class AgentChat(
     override var done = false
     private var promptTokens: Int? = null
     private var outputTokens: Int? = null
+    private var usage: AgentCallUsage? = null
     private val text = StringBuilder()
     private val calls = sortedMapOf<Int, PartialCall>()
     private var stopReason: String? = null
@@ -348,10 +354,14 @@ class AgentChat(
         "message_start" -> event.getAsJsonObject("message")?.getAsJsonObject("usage")?.let { usage ->
           promptTokens = (usage.int("input_tokens") ?: 0) + (usage.int("cache_read_input_tokens") ?: 0) + (usage.int("cache_creation_input_tokens") ?: 0)
           outputTokens = usage.int("output_tokens")
+          this.usage = AgentCallUsage.anthropic(usage, null)
         }
         "message_delta" -> {
           stopReason = event.getAsJsonObject("delta")?.string("stop_reason") ?: stopReason
-          event.getAsJsonObject("usage")?.int("output_tokens")?.let { outputTokens = it }
+          event.getAsJsonObject("usage")?.let { delta ->
+            delta.int("output_tokens")?.let { outputTokens = it }
+            usage = AgentCallUsage.anthropic(delta, usage)
+          }
         }
         "message_stop" -> done = true
         "error" -> throw AiException(event.getAsJsonObject("error")?.string("message") ?: "The AI service stopped with an error")
@@ -360,7 +370,7 @@ class AgentChat(
 
     override fun reply(): AgentReply {
       if (stopReason == "refusal") throw AiException("The model declined to answer this request.")
-      return AgentReply(text.toString(), calls.values.map { AgentToolCall(it.id, it.name, it.arguments.toString().ifBlank { "{}" }) }, stopReason, promptTokens, outputTokens)
+      return AgentReply(text.toString(), calls.values.map { AgentToolCall(it.id, it.name, it.arguments.toString().ifBlank { "{}" }) }, stopReason, promptTokens, outputTokens, usage)
     }
   }
 

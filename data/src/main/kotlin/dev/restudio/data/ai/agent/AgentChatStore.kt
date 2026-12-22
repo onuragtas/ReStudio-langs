@@ -24,6 +24,8 @@ data class AgentSavedChat(
   val messages: List<AgentMessage>,
   val transcript: List<AgentTranscriptPart>,
   val attached: List<String> = emptyList(),
+  /** The model calls, the tokens and the cost of the chat. */
+  val usage: AgentUsageTotals = AgentUsageTotals(),
 )
 
 /** The chats of one project, one JSON file for each chat in [folder]. */
@@ -96,6 +98,7 @@ class AgentChatStore(private val folder: Path) {
         }
       })
       add("attached", JsonArray().apply { chat.attached.forEach(::add) })
+      add("usage", chat.usage.toJson())
     }
 
     fun fromJson(json: JsonObject): AgentSavedChat {
@@ -125,6 +128,7 @@ class AgentChatStore(private val folder: Path) {
         messages,
         transcript,
         json.getAsJsonArray("attached")?.map { it.asString } ?: emptyList(),
+        AgentUsageTotals.fromJson(json.get("usage")?.takeIf { it.isJsonObject }?.asJsonObject),
       )
     }
   }
