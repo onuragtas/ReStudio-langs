@@ -262,8 +262,16 @@ class AgentSession {
     const val PLAN_RULES = "Plan mode: you cannot change files or run commands. Read the code, then give a short, numbered plan " +
       "with the files and the changes. The user switches to another mode to apply the plan."
 
-    fun systemPrompt(root: String, os: String, extra: String = ""): String = buildString {
+    /**
+     * The system prompt. [model] is the model of the settings. A model can take the name of another model from its
+     * training data, so the prompt gives its real name.
+     */
+    fun systemPrompt(root: String, os: String, extra: String = "", model: String = ""): String = buildString {
       append("You are a coding agent in the ReStudio IDE. You work in the project at ").append(root).append(" on ").append(os).append(".\n")
+      if (model.isNotBlank()) {
+        append("The model of this agent is ").append(model.trim()).append(". When the user asks who you are or which model answers, ")
+        append("say this name. Do not say that you are another model or another assistant.\n")
+      }
       append("Use the tools to look at the project and to change it. Do not guess the content of a file: read it.\n")
       append("To change a file, use edit_file with an exact, unique old_text. Keep each change small.\n")
       append("Use run_command for builds, tests and git, or run_configuration for a run configuration of the IDE. The user must accept changes and commands.\n")

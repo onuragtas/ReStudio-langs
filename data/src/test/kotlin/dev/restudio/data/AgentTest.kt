@@ -69,6 +69,12 @@ class AgentTest : TestCase() {
 
   private fun call(name: String, arguments: String) = tools().call(AgentToolCall("1", name, arguments))
 
+  fun `test the system prompt names the model of the settings`() {
+    val prompt = AgentSession.systemPrompt("/p", "Mac OS X", model = "TEE/qwen4-35b-a3b")
+    assertTrue(prompt.contains("The model of this agent is TEE/qwen4-35b-a3b."))
+    assertFalse(AgentSession.systemPrompt("/p", "Mac OS X").contains("The model of this agent"))
+  }
+
   fun `test the file tools stay in the project and skip the build folders`() {
     val list = call("list_files", "{}").text
     assertTrue(list, list.contains("src/"))

@@ -693,7 +693,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       AgentSession.projectInstructions(root),
       if (plan) AgentSession.PLAN_RULES else "",
     ).filter { it.isNotBlank() }.joinToString("\n\n")
-    val system = AgentSession.systemPrompt(root.toString(), System.getProperty("os.name"), extra)
+    val system = AgentSession.systemPrompt(root.toString(), System.getProperty("os.name"), extra, endpoint.model)
     val setup = AgentSetup(AgentChat(endpoint, reasoningEffort = AiSettings.agentReasoningEffort), tools, system, AiSettings.agentMaxSteps.coerceAtLeast(1), context, answer)
     return PanelSetup(setup, ideHost)
   }
