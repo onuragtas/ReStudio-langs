@@ -3,6 +3,7 @@ package dev.restudio.data
 import com.google.gson.JsonParser
 import dev.restudio.data.ai.mcp.McpGrafanaTools
 import dev.restudio.data.ai.mcp.McpToolError
+import dev.restudio.data.grafana.DashboardVariable
 import dev.restudio.data.grafana.GrafanaApi
 import dev.restudio.data.grafana.GrafanaDatasource
 import dev.restudio.data.grafana.GrafanaLoki
@@ -139,10 +140,115 @@ class GrafanaTest : TestCase() {
     assertEquals("42", MetricChart.format(42.0))
   }
 
+  private val dashboardJson = """{"uid":"pos","title":"POS Overview","time":{"from":"now-6h","to":"now"},
+    "templating":{"list":[
+     {"name":"job","label":"Job","type":"query","datasource":{"type":"prometheus","uid":"prom"},"query":{"query":"label_values(up, job)","refId":"A"},"current":{"text":"api","value":"api"},"includeAll":true,"allValue":".+"},
+     {"name":"bank","type":"custom","query":"alpha,beta , gamma","current":{"value":["alpha","beta"]},"multi":true,"regex":"/^(a.*|b.*)$/"},
+     {"name":"env","type":"constant","query":"prod","hide":2}]},
+    "panels":[
+     {"id":1,"type":"row","title":"Health","gridPos":{"x":0,"y":0,"w":24,"h":1}},
+     {"id":3,"type":"timeseries","title":"Scrape time","gridPos":{"x":6,"y":1,"w":18,"h":8},"datasource":{"type":"prometheus","uid":"prom"},
+      "targets":[{"refId":"A","expr":"rate(x{job=~\"${'$'}job\"}[${'$'}__rate_interval])","legendFormat":"{{instance}}"},{"refId":"B","expr":"y","hide":true}],"fieldConfig":{"defaults":{"unit":"s"}}},
+     {"id":2,"type":"stat","title":"Up","gridPos":{"x":0,"y":1,"w":6,"h":4},"datasource":"prom","targets":[{"refId":"A","expr":"sum(up)"}],"options":{"reduceOptions":{"calcs":["mean"]}}},
+     {"id":5,"type":"text","title":"Notes","gridPos":{"x":0,"y":9,"w":12,"h":4},"options":{"content":"# Runbook"}},
+     {"id":6,"type":"row","title":"More","collapsed":true,"gridPos":{"x":0,"y":13,"w":24,"h":1},"panels":[
+       {"id":7,"type":"gauge","title":"Heap","gridPos":{"x":0,"y":14,"w":8,"h":6},"targets":[{"refId":"A","expr":"heap","format":"table"}],"fieldConfig":{"defaults":{"unit":"bytes"}}}]}]}"""
+
+  fun `test the model of a dashboard`() {
+    val dashboard = dev.restudio.data.grafana.GrafanaDashboards.parse(JsonParser.parseString(dashboardJson).asJsonObject, "Payments")
+    assertEquals("POS Overview", dashboard.title)
+    assertEquals("now-6h", dashboard.defaultRange)
+    assertEquals(listOf("Health", "Up", "Scrape time", "Notes", "More", "Heap"), dashboard.panels.map { it.title })
+    assertEquals(listOf(null, "Health", "Health", "Health", null, "More"), dashboard.panels.map { it.row })
+    val scrape = dashboard.panels.single { it.id == 3 }
+    assertEquals("prom", scrape.datasourceUid)
+    assertEquals(listOf(false, true), scrape.targets.map { it.hidden })
+    assertEquals("{{instance}}", scrape.targets[0].legend)
+    assertEquals("s", scrape.unit)
+    assertEquals("mean", dashboard.panels.single { it.id == 2 }.reducer)
+    assertEquals("prom", dashboard.panels.single { it.id == 2 }.datasourceUid)
+    assertEquals("# Runbook", dashboard.panels.single { it.id == 5 }.text)
+    assertTrue(dashboard.panels.single { it.id == 7 }.targets.single().instant)
+    val (job, bank, env) = dashboard.variables
+    assertEquals("label_values(up, job)", job.query)
+    assertEquals(listOf("api"), job.current)
+    assertEquals(".+", job.allValue)
+    assertEquals(listOf("alpha", "beta", "gamma"), bank.options)
+    assertEquals(listOf("alpha", "beta"), bank.current)
+    assertTrue(bank.multi)
+    assertTrue(env.hidden)
+    assertEquals(listOf("prod"), env.current)
+    assertEquals(listOf("alpha", "beta"), dev.restudio.data.grafana.GrafanaDashboards.filter(bank.options, bank.regex))
+    assertEquals(listOf("api"), dev.restudio.data.grafana.GrafanaDashboards.filter(listOf("api-prod", "web"), "/(.*)-prod/"))
+  }
+
+  fun `test the variables in a query`() {
+    val dashboard = dev.restudio.data.grafana.GrafanaDashboards.parse(JsonParser.parseString(dashboardJson).asJsonObject, null)
+    val from = Instant.parse("2026-12-22T00:00:00Z")
+    val to = from.plusSeconds(3600)
+    fun fill(text: String, values: Map<String, List<String>>) = dev.restudio.data.grafana.GrafanaDashboards.interpolate(text, dashboard, values, from, to, Duration.ofSeconds(15))
+    val values = mapOf("job" to listOf("api"), "bank" to listOf("alpha", "b.x"), "env" to listOf("prod"))
+    assertEquals("x{job=~\"api\", bank=~\"(alpha|b\\.x)\"}", fill("x{job=~\"${'$'}job\", bank=~\"${'$'}{bank}\"}", values))
+    assertEquals("rate(x[60s]) [15s] 3600s prod", fill("rate(x[${'$'}__rate_interval]) [${'$'}__interval] ${'$'}__range [[env]]", values))
+    assertEquals("alpha,b.x alpha|b.x 'alpha','b.x'", fill("${'$'}{bank:csv} ${'$'}{bank:pipe} ${'$'}{bank:singlequote}", values))
+    assertEquals(".+", fill("${'$'}job", mapOf("job" to listOf(DashboardVariable.ALL, "a", "b"))))
+    assertEquals("(a|b)", fill("${'$'}bank", mapOf("bank" to listOf(DashboardVariable.ALL, "a", "b"))))
+    assertEquals("${'$'}unknown", fill("${'$'}unknown", values))
+    assertEquals("${from.toEpochMilli()}", fill("${'$'}__from", values))
+  }
+
+  fun `test the legends, the reducers and the units of the panels`() {
+    val series = MetricSeries(mapOf("__name__" to "x", "instance" to "a:1"), listOf(MetricPoint(Instant.EPOCH, 1.0), MetricPoint(Instant.EPOCH.plusSeconds(1), 3.0)))
+    assertEquals("a:1 (x)", dev.restudio.data.grafana.GrafanaDashboards.legend("{{instance}} ({{__name__}})", series))
+    assertEquals("x{instance=\"a:1\"}", dev.restudio.data.grafana.GrafanaDashboards.legend("__auto", series))
+    assertEquals(3.0, dev.restudio.data.grafana.GrafanaDashboards.reduce(series, "lastNotNull"))
+    assertEquals(2.0, dev.restudio.data.grafana.GrafanaDashboards.reduce(series, "mean"))
+    assertEquals(4.0, dev.restudio.data.grafana.GrafanaDashboards.reduce(series, "sum"))
+    assertNull(dev.restudio.data.grafana.GrafanaDashboards.reduce(MetricSeries(emptyMap(), emptyList()), "mean"))
+    fun unit(value: Double, unit: String?) = dev.restudio.data.grafana.GrafanaDashboards.formatUnit(value, unit)
+    assertEquals("420 ms", unit(0.42, "s"))
+    assertEquals("2.5 min", unit(150.0, "s"))
+    assertEquals("1.5 s", unit(1500.0, "ms"))
+    assertEquals("1.5 GiB", unit(1.5 * 1024 * 1024 * 1024, "bytes"))
+    assertEquals("97.5%", unit(0.975, "percentunit"))
+    assertEquals("12 req/s", unit(12.0, "reqps"))
+    assertEquals("42", unit(42.0, null))
+    assertEquals(Duration.ofMinutes(5), dev.restudio.data.grafana.GrafanaDashboards.parseDuration(">5m"))
+  }
+
+  fun `test the alert rules, the history and the annotations`() {
+    val rules = dev.restudio.data.grafana.GrafanaAlerts.parseRules(JsonParser.parseString("""{"status":"success","data":{"groups":[
+      {"name":"payments","file":"Payments","interval":10,"rules":[
+        {"name":"Targets up","state":"firing","health":"ok","type":"alerting","lastEvaluation":"2026-12-22T09:47:00Z","labels":{"team":"payments"},
+         "annotations":{"summary":"A target is up"},"query":"up","alerts":[{"state":"Alerting","activeAt":"2026-12-22T09:46:30Z","value":"1e+00",
+         "labels":{"__name__":"up","__alert_rule_uid__":"x","job":"prometheus"}}]},
+        {"name":"rate","type":"recording","query":"sum(x)"},
+        {"name":"Quiet","state":"inactive","health":"nodata","type":"alerting","lastEvaluation":"0001-01-01T00:00:00Z","query":"y","lastError":"no data"}]}]}}"""), "Grafana")
+    assertEquals(listOf("Targets up", "Quiet"), rules.map { it.name })
+    val firing = rules[0]
+    assertEquals("firing", firing.state)
+    assertEquals("Payments", firing.folder)
+    assertEquals("A target is up", firing.annotations["summary"])
+    assertEquals(mapOf("__name__" to "up", "job" to "prometheus"), firing.instances.single().labels)
+    assertEquals("firing", firing.instances.single().state)
+    assertEquals(Instant.parse("2026-12-22T09:46:30Z"), firing.instances.single().activeAt)
+    assertEquals("normal", rules[1].state)
+    assertNull(rules[1].lastEvaluation)
+    assertEquals("no data", rules[1].error)
+    val marks = dev.restudio.data.grafana.GrafanaAlerts.parseAnnotations(JsonParser.parseString("""[
+      {"time":1797932186000,"timeEnd":1797932186000,"text":"Deploy 1.4.2","tags":["deploy"],"dashboardUID":"pos","panelId":null},
+      {"time":1797932790000,"timeEnd":1797932850000,"text":"Window","tags":[],"dashboardUID":"","alertName":"Targets up"}]"""))
+    assertEquals(listOf("Window", "Deploy 1.4.2"), marks.map { it.text })
+    assertEquals("pos", marks[1].dashboardUid)
+    assertNull(marks[0].dashboardUid)
+    assertNull(marks[1].end)
+    assertEquals(Instant.ofEpochMilli(1797932850000), marks[0].end)
+  }
+
   fun `test the Grafana kind`() {
     assertTrue(DataKind.GRAFANA.hasLogs)
     assertFalse(DataKind.GRAFANA.hasConsole)
     assertEquals(3000, DataKind.GRAFANA.defaultPort)
-    assertEquals(setOf("grafana_datasources", "grafana_metrics", "grafana_query"), McpGrafanaTools.ALL)
+    assertEquals(7, McpGrafanaTools.ALL.size)
   }
 }

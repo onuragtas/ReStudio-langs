@@ -168,6 +168,9 @@ class GrafanaApi(internal val client: ElasticTransport) {
     return client.request("GET", proxy(source) + path, null)
   }
 
+  /** A GET call to the HTTP API of Grafana. */
+  fun get(path: String): JsonElement = client.request("GET", path, null)
+
   /** A call to the Loki HTTP API of a data source. */
   fun loki(source: GrafanaDatasource, path: String): JsonElement = client.request("GET", proxy(source) + path, null)
 
@@ -243,21 +246,48 @@ class GrafanaApi(internal val client: ElasticTransport) {
 }
 
 /**
- * The tree of a Grafana connection: the data sources. A metric source opens in the metric view, a Loki source in the
- * log view. Grafana has no console of its own.
+ * The tree of a Grafana connection: the data sources, the dashboards in their folders, and the alerts. A metric
+ * source opens in the metric view, a Loki source in the log view, a dashboard in the dashboard view. Grafana has no
+ * console of its own.
  */
 class GrafanaSession(val api: GrafanaApi, val version: String) : DataSession, LogSession {
   override val logs: GrafanaLoki = GrafanaLoki(api)
+  val dashboards = GrafanaDashboards(api)
+  val alerts = GrafanaAlerts(api)
   override val consoleExtension: String = "txt"
 
-  override fun children(parent: DataNode?): List<DataNode> = if (parent != null) emptyList() else api.datasources().map { source ->
-    val detail = source.type + if (source.isDefault) " · " + DataBundle.message("grafana.datasource.default") else ""
-    when (source.family) {
-      GrafanaDatasource.Family.LOGS -> DataNode(NodeKind.VIEW, source.name, mapOf(LogViewEditor.STREAM to source.uid, DATASOURCE to source.uid), detail, leaf = true)
-      // A view node, so that a double-click opens it.
-      else -> DataNode(NodeKind.VIEW, source.name, mapOf(DATASOURCE to source.uid), detail, leaf = true)
+  override fun children(parent: DataNode?): List<DataNode> = when {
+    parent == null -> listOf(
+      DataNode(NodeKind.FOLDER, DataBundle.message("grafana.node.datasources"), mapOf(GROUP to DATASOURCES)),
+      DataNode(NodeKind.FOLDER, DataBundle.message("grafana.node.dashboards"), mapOf(GROUP to DASHBOARDS)),
+      DataNode(NodeKind.VIEW, DataBundle.message("grafana.node.alerts"), mapOf(ALERTS to "all"), firing(), leaf = true),
+    )
+    parent.path[GROUP] == DATASOURCES -> api.datasources().map { source ->
+      val detail = source.type + if (source.isDefault) " · " + DataBundle.message("grafana.datasource.default") else ""
+      when (source.family) {
+        GrafanaDatasource.Family.LOGS -> DataNode(NodeKind.VIEW, source.name, mapOf(LogViewEditor.STREAM to source.uid, DATASOURCE to source.uid), detail, leaf = true)
+        // A view node, so that a double-click opens it.
+        else -> DataNode(NodeKind.VIEW, source.name, mapOf(DATASOURCE to source.uid), detail, leaf = true)
+      }
     }
+    parent.path[GROUP] == DASHBOARDS -> folder(null)
+    parent.path.containsKey(FOLDER) -> folder(parent.path.getValue(FOLDER))
+    else -> emptyList()
   }
+
+  /** The folders and the dashboards below the folder [uid], or at the top. */
+  private fun folder(uid: String?): List<DataNode> {
+    val folders = dashboards.folders().filter { it.parentUid.orEmpty() == uid.orEmpty() }
+      .map { DataNode(NodeKind.FOLDER, it.title, mapOf(FOLDER to it.uid)) }
+    val boards = dashboards.list().filter { it.folderUid.orEmpty() == uid.orEmpty() }
+      .map { DataNode(NodeKind.VIEW, it.title, mapOf(DASHBOARD to it.uid), it.tags.joinToString(", ").ifEmpty { null }, leaf = true) }
+    return folders + boards
+  }
+
+  /** The number of firing alerts as the detail of the alerts node, or nothing. */
+  private fun firing(): String? = runCatching {
+    alerts.rules().sumOf { rule -> rule.instances.count { it.state == "firing" } }.takeIf { it > 0 }?.let { DataBundle.message("grafana.alerts.firing", it) }
+  }.getOrNull()
 
   override fun execute(text: String): QueryResult = throw UnsupportedOperationException(DataBundle.message("grafana.error.console"))
 
@@ -269,5 +299,13 @@ class GrafanaSession(val api: GrafanaApi, val version: String) : DataSession, Lo
 
   companion object {
     const val DATASOURCE = "grafanaDatasource"
+    const val DASHBOARD = "grafanaDashboard"
+    const val FOLDER = "grafanaFolder"
+    const val ALERTS = "grafanaAlerts"
+    /** The metric query that a panel opens in the metric view. */
+    const val QUERY = "grafanaQuery"
+    private const val GROUP = "grafanaGroup"
+    private const val DATASOURCES = "datasources"
+    private const val DASHBOARDS = "dashboards"
   }
 }

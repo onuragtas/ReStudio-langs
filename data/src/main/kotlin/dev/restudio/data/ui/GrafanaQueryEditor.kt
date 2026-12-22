@@ -43,7 +43,9 @@ import javax.swing.table.DefaultTableCellRenderer
 class GrafanaQueryEditor(project: Project, file: SourceFile) : SourceEditor(project, file) {
   private val uid = file.node!!.path.getValue(GrafanaSession.DATASOURCE)
   private val memory = "restudio.grafana.query.${file.connectionId}.$uid"
-  private val query = JBTextArea(PropertiesComponent.getInstance(project).getValue(memory, "up"), 3, 60).apply {
+  /** A panel of a dashboard opens the view with its query. */
+  private val initial = file.node!!.path[GrafanaSession.QUERY]
+  private val query = JBTextArea(initial ?: PropertiesComponent.getInstance(project).getValue(memory, "up"), 3, 60).apply {
     lineWrap = true
     font = com.intellij.openapi.editor.colors.EditorColorsManager.getInstance().globalScheme.getFont(com.intellij.openapi.editor.colors.EditorFontType.PLAIN)
     getAccessibleContext().accessibleName = DataBundle.message("grafana.query.name")

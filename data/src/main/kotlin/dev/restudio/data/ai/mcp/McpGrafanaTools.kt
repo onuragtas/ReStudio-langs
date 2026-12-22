@@ -20,10 +20,11 @@ import java.time.Instant
  * of Loki. The tools only read. A series gives its statistics and its gaps, so a client sees whether a metric stopped.
  */
 object McpGrafanaTools {
-  val ALL = setOf("grafana_datasources", "grafana_metrics", "grafana_query")
+  val ALL = setOf("grafana_datasources", "grafana_metrics", "grafana_query", "grafana_dashboards", "grafana_dashboard", "grafana_alerts", "grafana_annotations")
 
   /** The tools that give only names, not values. */
-  val NAME_TOOLS = setOf("grafana_datasources", "grafana_metrics")
+  val NAME_TOOLS = setOf("grafana_datasources", "grafana_metrics", "grafana_dashboards")
+  private const val MAX_EVENTS = 200
 
   private const val DEFAULT_SERIES = 50
   private const val MAX_SERIES = 500
@@ -59,6 +60,48 @@ object McpGrafanaTools {
                  "max_series" to schema("integer", "The number of series. The default is $DEFAULT_SERIES, the maximum $MAX_SERIES."),
                  "points" to schema("boolean", "Also gives the points of each series, at most $MAX_POINTS for each.")),
            arrayOf("connection", "datasource", "query")),
+      tool("grafana_dashboards", "Lists the Grafana dashboards with their uid, title, folder and tags.",
+           props("connection" to connection, "query" to schema("string", "Only the dashboards whose title contains this text.")),
+           arrayOf("connection")),
+      tool("grafana_dashboard", "Runs a Grafana dashboard as the dashboard page does: it fills in the variables and runs each panel " +
+           "over the time range. A time series panel gives each series with its statistics and gaps, a stat panel its value " +
+           "with the unit, a table panel its rows, a text panel its text and a logs panel its newest lines. It also gives the " +
+           "variables with their values and options, and the annotations of the range, such as deploys.",
+           props("connection" to connection, "dashboard" to schema("string", "The uid or the title of the dashboard."),
+                 "variables" to JsonObject().apply {
+                   addProperty("type", "object")
+                   addProperty("description", "Values of the variables, such as {\"job\": \"payment\"} or {\"bank\": [\"a\", \"b\"]}. Use \"All\" for all values. " +
+                               "The default is the saved value of the dashboard.")
+                 },
+                 "panels" to JsonObject().apply {
+                   addProperty("type", "array")
+                   add("items", schema("string", "A panel title or id."))
+                   addProperty("description", "Only these panels. The default is all panels.")
+                 },
+                 "last" to schema("string", "The range up to now, such as 1h or 7d. The default is 1h."),
+                 "from" to schema("string", "The start instead of last: an ISO time or now-6h."),
+                 "to" to schema("string", "The end, with from.")),
+           arrayOf("connection", "dashboard")),
+      tool("grafana_alerts", "Gives the alert rules of Grafana and of the data sources with a ruler: the state (firing, pending, normal), " +
+           "the health, the query and the instances that fire. It also gives the state changes of the alerts over the range and " +
+           "the silences. Use it to see which alerts fired at night and when they ended.",
+           props("connection" to connection,
+                 "state" to schema("string", "Only the rules in this state: firing, pending, normal, error or nodata. The default is all."),
+                 "rule" to schema("string", "Only the rules whose name contains this text."),
+                 "last" to schema("string", "The range of the state changes, such as 12h or 7d. The default is 24h."),
+                 "from" to schema("string", "The start of the state changes instead of last."),
+                 "to" to schema("string", "The end, with from.")),
+           arrayOf("connection")),
+      tool("grafana_annotations", "Gives the annotations of Grafana over a range: deploys and other marks, with their tags and dashboard.",
+           props("connection" to connection, "dashboard" to schema("string", "Only the annotations of this dashboard uid or title."),
+                 "tags" to JsonObject().apply {
+                   addProperty("type", "array")
+                   add("items", schema("string", "A tag."))
+                   addProperty("description", "Only the annotations with all these tags.")
+                 },
+                 "last" to schema("string", "The range up to now. The default is 24h."),
+                 "from" to schema("string", "The start instead of last."), "to" to schema("string", "The end, with from.")),
+           arrayOf("connection")),
     )
   }
 
@@ -91,8 +134,206 @@ object McpGrafanaTools {
         }
       }
       "grafana_query" -> query(api, arguments)
+      "grafana_dashboards" -> dashboards(session, arguments)
+      "grafana_dashboard" -> dashboard(session, arguments)
+      "grafana_alerts" -> alerts(session, arguments)
+      "grafana_annotations" -> annotations(session, arguments)
       else -> throw McpToolError("Unknown tool: $name")
     }
+  }
+
+  private fun dashboards(session: GrafanaSession, arguments: JsonObject): JsonElement = JsonObject().apply {
+    val list = session.dashboards.list(McpToolProvider.text(arguments, "query"))
+    addProperty("total", list.size)
+    add("dashboards", JsonArray().apply {
+      list.take(MAX_NAMES).forEach { board ->
+        add(JsonObject().apply {
+          addProperty("uid", board.uid)
+          addProperty("title", board.title)
+          board.folderTitle?.let { addProperty("folder", it) }
+          if (board.tags.isNotEmpty()) add("tags", JsonArray().apply { board.tags.forEach(::add) })
+        })
+      }
+    })
+  }
+
+  private fun dashboard(session: GrafanaSession, arguments: JsonObject): JsonElement {
+    val id = McpToolProvider.text(arguments, "dashboard") ?: throw McpToolError("Give the dashboard. Call grafana_dashboards.")
+    val ref = runCatching { session.dashboards.find(id) }.getOrElse { throw McpToolError(it.message ?: "No dashboard \"$id\".") }
+    val model = session.dashboards.load(ref.uid)
+    val (from, to) = range(arguments, Instant.now())
+    val given = arguments.getAsJsonObject("variables")?.entrySet()?.associate { (name, value) ->
+      val values = if (value.isJsonArray) value.asJsonArray.map { it.asString } else listOf(value.asString)
+      name to values.map { if (it.equals("All", ignoreCase = true)) dev.restudio.data.grafana.DashboardVariable.ALL else it }
+    }.orEmpty()
+    val unknown = given.keys - model.variables.map { it.name }.toSet()
+    if (unknown.isNotEmpty()) throw McpToolError("The dashboard has no variable ${unknown.joinToString()}. Its variables are: ${model.variables.joinToString { it.name }}.")
+    val wanted = arguments.getAsJsonArray("panels")?.map { it.asString }.orEmpty()
+    val ids = if (wanted.isEmpty()) emptyList() else model.panels.filter { panel -> wanted.any { it == panel.id.toString() || it.equals(panel.title, ignoreCase = true) } }.map { it.id }
+    if (wanted.isNotEmpty() && ids.isEmpty()) throw McpToolError("No panel ${wanted.joinToString()}. The panels are: ${model.panels.filter { it.type != "row" }.joinToString { it.title }}.")
+    val selected = session.dashboards.defaults(model) + given
+    val results = session.dashboards.run(model, selected, from, to, ids)
+    val step = GrafanaApi.autoStep(from, to, 200)
+    val marks = runCatching { session.alerts.annotations(from, to).filter { it.dashboardUid == null || it.dashboardUid == model.uid } }.getOrDefault(emptyList())
+    return JsonObject().apply {
+      addProperty("uid", model.uid)
+      addProperty("title", model.title)
+      model.folderTitle?.let { addProperty("folder", it) }
+      addProperty("from", from.toString())
+      addProperty("to", to.toString())
+      add("variables", JsonArray().apply {
+        model.variables.filter { !it.hidden }.forEach { variable ->
+          add(JsonObject().apply {
+            addProperty("name", variable.name)
+            add("value", JsonArray().apply { selected[variable.name].orEmpty().forEach { add(if (it == dev.restudio.data.grafana.DashboardVariable.ALL) "All" else it) } })
+            val options = runCatching { session.dashboards.options(model, variable, selected, from, to) }.getOrDefault(variable.options)
+            add("options", JsonArray().apply { options.take(50).forEach(::add) })
+          })
+        }
+      })
+      add("panels", JsonArray().apply {
+        results.forEach { result -> add(panel(result, from, to, step)) }
+      })
+      add("annotations", JsonArray().apply {
+        marks.take(MAX_EVENTS).forEach { mark -> add(annotation(mark)) }
+      })
+    }
+  }
+
+  private fun panel(result: dev.restudio.data.grafana.PanelResult, from: Instant, to: Instant, step: Duration): JsonObject = JsonObject().apply {
+    val panel = result.panel
+    addProperty("id", panel.id)
+    addProperty("title", panel.title)
+    addProperty("type", panel.type)
+    panel.row?.let { addProperty("row", it) }
+    panel.unit?.let { addProperty("unit", it) }
+    result.error?.let { addProperty("error", it) }
+    result.note?.let { addProperty("note", it) }
+    if (result.queries.isNotEmpty()) add("queries", JsonArray().apply { result.queries.forEach { add(it.second) } })
+    panel.text?.takeIf { panel.type == "text" }?.let { addProperty("text", it) }
+    if (result.lines.isNotEmpty()) add("lines", JsonArray().apply {
+      result.lines.take(50).forEach { (time, line) -> add(JsonArray().apply { add(time.toString()); add(line.take(McpStoreTools.MAX_VALUE_TEXT)) }) }
+    })
+    if (result.series.isEmpty()) return@apply
+    val stat = panel.type in dev.restudio.data.grafana.GrafanaDashboards.INSTANT_TYPES
+    add("series", JsonArray().apply {
+      result.series.take(DEFAULT_SERIES).forEachIndexed { index, series ->
+        add(JsonObject().apply {
+          addProperty("legend", result.legends.getOrElse(index) { series.title })
+          if (stat) {
+            dev.restudio.data.grafana.GrafanaDashboards.reduce(series, panel.reducer)?.let { value ->
+              addProperty("value", value)
+              addProperty("display", dev.restudio.data.grafana.GrafanaDashboards.formatUnit(value, panel.unit))
+            }
+            if (panel.type == "table") add("labels", JsonObject().apply { series.labels.forEach(::addProperty) })
+            return@apply
+          }
+          addProperty("points", series.points.size)
+          series.min?.let { addProperty("min", it) }
+          series.max?.let { addProperty("max", it) }
+          series.average?.let { addProperty("avg", it) }
+          series.last?.let { addProperty("last", it) }
+          add("gaps", JsonArray().apply {
+            series.gaps(from, to, step).forEach { (start, end) ->
+              add(JsonObject().apply {
+                addProperty("from", start.toString())
+                addProperty("to", end.toString())
+                addProperty("seconds", Duration.between(start, end).seconds)
+              })
+            }
+          })
+        })
+      }
+    })
+    if (result.series.size > DEFAULT_SERIES) addProperty("series_total", result.series.size)
+  }
+
+  private fun alerts(session: GrafanaSession, arguments: JsonObject): JsonElement {
+    val state = McpToolProvider.text(arguments, "state")?.lowercase()
+    val name = McpToolProvider.text(arguments, "rule")
+    val (from, to) = range(arguments, Instant.now(), "24h")
+    val rules = session.alerts.rules().filter { (state == null || it.state == state) && (name == null || it.name.contains(name, ignoreCase = true)) }
+    val history = runCatching { session.alerts.history(from, to) }.getOrDefault(emptyList()).filter { name == null || it.rule.contains(name, ignoreCase = true) }
+    return JsonObject().apply {
+      addProperty("rules_total", rules.size)
+      addProperty("firing", rules.sumOf { rule -> rule.instances.count { it.state == "firing" } })
+      add("rules", JsonArray().apply {
+        rules.forEach { rule ->
+          add(JsonObject().apply {
+            addProperty("name", rule.name)
+            addProperty("state", rule.state)
+            addProperty("health", rule.health)
+            addProperty("folder", rule.folder)
+            addProperty("group", rule.group)
+            addProperty("source", rule.source)
+            addProperty("query", rule.query)
+            rule.lastEvaluation?.let { addProperty("last_evaluation", it.toString()) }
+            rule.error?.let { addProperty("error", it) }
+            if (rule.labels.isNotEmpty()) add("labels", JsonObject().apply { rule.labels.forEach(::addProperty) })
+            if (rule.annotations.isNotEmpty()) add("annotations", JsonObject().apply { rule.annotations.forEach(::addProperty) })
+            val active = rule.instances.filter { it.state != "normal" }
+            if (active.isNotEmpty()) add("instances", JsonArray().apply {
+              active.take(DEFAULT_SERIES).forEach { instance ->
+                add(JsonObject().apply {
+                  addProperty("state", instance.state)
+                  add("labels", JsonObject().apply { instance.labels.forEach(::addProperty) })
+                  instance.activeAt?.let { addProperty("since", it.toString()) }
+                  instance.value?.let { addProperty("value", it) }
+                })
+              }
+            })
+          })
+        }
+      })
+      addProperty("history_from", from.toString())
+      addProperty("history_to", to.toString())
+      add("history", JsonArray().apply {
+        history.take(MAX_EVENTS).forEach { event ->
+          add(JsonObject().apply {
+            addProperty("time", event.time.toString())
+            addProperty("rule", event.rule)
+            addProperty("from", event.previous)
+            addProperty("to", event.state)
+            addProperty("details", event.text.take(500))
+          })
+        }
+      })
+      if (history.size > MAX_EVENTS) addProperty("history_note", "Only the newest $MAX_EVENTS of ${history.size} changes. Use a shorter range or rule.")
+      add("silences", JsonArray().apply {
+        runCatching { session.alerts.silences() }.getOrDefault(emptyList()).filter { it.state != "expired" }.forEach { silence ->
+          add(JsonObject().apply {
+            addProperty("state", silence.state)
+            addProperty("matchers", silence.matchers)
+            silence.endsAt?.let { addProperty("ends", it.toString()) }
+            addProperty("created_by", silence.createdBy)
+            addProperty("comment", silence.comment)
+          })
+        }
+      })
+    }
+  }
+
+  private fun annotations(session: GrafanaSession, arguments: JsonObject): JsonElement {
+    val (from, to) = range(arguments, Instant.now(), "24h")
+    val board = McpToolProvider.text(arguments, "dashboard")?.let { id ->
+      runCatching { session.dashboards.find(id).uid }.getOrElse { throw McpToolError(it.message ?: "No dashboard \"$id\".") }
+    }
+    val tags = arguments.getAsJsonArray("tags")?.map { it.asString }.orEmpty()
+    val marks = session.alerts.annotations(from, to, board, tags)
+    return JsonObject().apply {
+      addProperty("from", from.toString())
+      addProperty("to", to.toString())
+      addProperty("total", marks.size)
+      add("annotations", JsonArray().apply { marks.take(MAX_EVENTS).forEach { add(annotation(it)) } })
+    }
+  }
+
+  private fun annotation(mark: dev.restudio.data.grafana.GrafanaAnnotation) = JsonObject().apply {
+    addProperty("time", mark.time.toString())
+    mark.end?.let { addProperty("end", it.toString()) }
+    addProperty("text", mark.text.take(500))
+    if (mark.tags.isNotEmpty()) add("tags", JsonArray().apply { mark.tags.forEach(::add) })
+    mark.dashboardUid?.let { addProperty("dashboard", it) }
   }
 
   private fun datasource(api: GrafanaApi, arguments: JsonObject): GrafanaDatasource {
@@ -176,7 +417,7 @@ object McpGrafanaTools {
   }
 
   /** The time range of [arguments]: last, or from and to. */
-  fun range(arguments: JsonObject, now: Instant): Pair<Instant, Instant> {
+  fun range(arguments: JsonObject, now: Instant, default: String = "1h"): Pair<Instant, Instant> {
     val fromText = McpToolProvider.text(arguments, "from")
     if (fromText != null) {
       val from = TimeRange.parseTime(fromText, now) ?: throw McpToolError("Cannot read the time \"$fromText\". Use an ISO time or now-6h.")
@@ -184,7 +425,7 @@ object McpGrafanaTools {
       if (!from.isBefore(to)) throw McpToolError("from must be before to.")
       return from to to
     }
-    val last = McpToolProvider.text(arguments, "last") ?: "1h"
+    val last = McpToolProvider.text(arguments, "last") ?: default
     val length = duration(last) ?: throw McpToolError("last is a number and a unit, such as 15m, 1h or 7d.")
     return now.minus(length) to now
   }

@@ -47,7 +47,7 @@ import javax.swing.JComponent
 import javax.swing.JPanel
 
 /** The editor tabs of MongoDB, Kafka and Elasticsearch. */
-enum class SourceTab { MONGO_COLLECTION, MONGO_SERVER, KAFKA_TOPIC, KAFKA_GROUP, ELASTIC_INDEX, LOGS, GRAYLOG_DASHBOARD, GRAFANA_QUERY }
+enum class SourceTab { MONGO_COLLECTION, MONGO_SERVER, KAFKA_TOPIC, KAFKA_GROUP, ELASTIC_INDEX, LOGS, GRAYLOG_DASHBOARD, GRAFANA_QUERY, GRAFANA_DASHBOARD, GRAFANA_ALERTS }
 
 /** One editor tab of a MongoDB, Kafka or Elasticsearch object. It is not a file on disk. */
 class SourceFile(val tab: SourceTab, val connectionId: String, val connectionName: String, val node: DataNode?, title: String) :
@@ -82,6 +82,8 @@ class SourceEditorProvider : FileEditorProvider, DumbAware {
       SourceTab.LOGS -> dev.restudio.data.logs.ui.LogViewEditor(project, source)
       SourceTab.GRAYLOG_DASHBOARD -> GraylogDashboardEditor(project, source)
       SourceTab.GRAFANA_QUERY -> GrafanaQueryEditor(project, source)
+      SourceTab.GRAFANA_DASHBOARD -> GrafanaDashboardEditor(project, source)
+      SourceTab.GRAFANA_ALERTS -> GrafanaAlertsEditor(project, source)
     }
   }
 

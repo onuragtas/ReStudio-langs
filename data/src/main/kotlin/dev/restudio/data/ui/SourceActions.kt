@@ -43,6 +43,8 @@ internal fun openSourceNode(project: Project, config: ConnectionConfig, node: Da
     config.kind == DataKind.KIBANA && node.kind == NodeKind.COLLECTION -> return openLogs(project, config, node)
     config.kind == DataKind.GRAYLOG && node.path.containsKey(dev.restudio.data.graylog.GraylogSession.DASHBOARD) -> SourceTab.GRAYLOG_DASHBOARD
     config.kind == DataKind.GRAFANA && node.path.containsKey(dev.restudio.data.grafana.GrafanaSession.DATASOURCE) -> SourceTab.GRAFANA_QUERY
+    config.kind == DataKind.GRAFANA && node.path.containsKey(dev.restudio.data.grafana.GrafanaSession.DASHBOARD) -> SourceTab.GRAFANA_DASHBOARD
+    config.kind == DataKind.GRAFANA && node.path.containsKey(dev.restudio.data.grafana.GrafanaSession.ALERTS) -> SourceTab.GRAFANA_ALERTS
     else -> return false
   }
   SourceFile.open(project, tab, config.id, config.name, node, node.name)

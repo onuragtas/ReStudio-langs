@@ -59,6 +59,12 @@ class DockerGrafanaTest : BasePlatformTestCase() {
       source("""{"name":"Loki","uid":"loki","type":"loki","url":"http://${names[3]}:3100","access":"proxy"}""")
       val account = admin.request("POST", "/api/serviceaccounts", """{"name":"restudio","role":"Viewer"}""").asJsonObject.get("id").asInt
       val token = admin.request("POST", "/api/serviceaccounts/$account/tokens", """{"name":"ide"}""").asJsonObject.get("key").asString
+      // A folder with a dashboard, a rule that fires, and a deploy annotation.
+      admin.request("POST", "/api/folders", """{"title":"Payments","uid":"payments"}""")
+      admin.request("POST", "/api/dashboards/db", DASHBOARD)
+      admin.request("POST", "/api/v1/provisioning/alert-rules", RULE)
+      admin.request("PUT", "/api/v1/provisioning/folder/payments/rule-groups/payments", """{"interval":10,"rules":[]}""")
+      admin.request("POST", "/api/annotations", """{"dashboardUID":"pos","time":${Instant.now().minusSeconds(600).toEpochMilli()},"tags":["deploy"],"text":"Deploy payment 1.4.2"}""")
 
       // The payment time of a POS: one point each minute for 30 minutes, without points from minute 10 to 25.
       val now = Instant.now()
@@ -77,7 +83,9 @@ class DockerGrafanaTest : BasePlatformTestCase() {
       val config = ConnectionConfig().apply { id = "grafana-test"; name = "grafana"; kind = DataKind.GRAFANA; host = "localhost"; port = grafanaPort }
       (retry(60) { DataConnector.connect(config, token, null) } as GrafanaSession).use { session ->
         // The tree: a metric source is a plain node, a Loki source opens in the log view.
-        val nodes = session.children(null).associateBy { it.name }
+        val top = session.children(null)
+        assertEquals(listOf("Data sources", "Dashboards", "Alerts"), top.map { it.name })
+        val nodes = session.children(top[0]).associateBy { it.name }
         assertEquals(setOf("Prometheus", "VictoriaMetrics", "Loki"), nodes.keys)
         assertEquals(NodeKind.VIEW, nodes.getValue("Loki").kind)
         assertEquals("loki", nodes.getValue("Loki").path[LogViewEditor.STREAM])
@@ -149,10 +157,82 @@ class DockerGrafanaTest : BasePlatformTestCase() {
         assertEquals(listOf("alpha"), logs.values(LogQuery(stream, "", QueryLanguage.LOGQL, TimeRange.Relative(900)), "bank", 10).values.map { it.first })
 
         // The editors: the metric view runs the query "up", and the log view shows the three records.
+        // The dashboards: the folder tree, the variables and the panels.
+        val payments = session.children(top[1]).single { it.name == "Payments" }
+        val board = session.children(payments).single()
+        assertEquals("POS Overview", board.name)
+        assertEquals("payments", board.detail)
+        val dashboards = session.dashboards
+        assertEquals("pos", dashboards.find("POS").uid)
+        val model = dashboards.load("pos")
+        val job = model.variables.single { it.name == "job" }
+        val now2 = Instant.now()
+        assertEquals(listOf("prometheus"), dashboards.options(model, job, dashboards.defaults(model), now2.minusSeconds(3600), now2))
+        val panels = dashboards.run(model, mapOf("job" to listOf(dev.restudio.data.grafana.DashboardVariable.ALL)), start, Instant.now()).associateBy { it.panel.title }
+        assertEquals(listOf("Targets up", "POS time", "Targets", "Notes", "Payment logs", "Heap"), panels.keys.toList())
+        assertEquals(1.0, dev.restudio.data.grafana.GrafanaDashboards.reduce(panels.getValue("Targets up").series.single(), "lastNotNull"))
+        assertEquals(listOf("alpha"), panels.getValue("POS time").legends)
+        assertTrue(panels.getValue("POS time").queries.single().second.contains("bank=~\"alpha\""))
+        assertEquals(listOf("prometheus"), panels.getValue("Targets").series.map { it.labels["job"] })
+        assertEquals(3, panels.getValue("Payment logs").lines.size)
+        assertTrue(panels.getValue("Heap").series.single().last!! > 0)
+        assertNull(panels.values.firstNotNullOfOrNull { it.error })
+
+        // The alerts and the annotations.
+        val alerts = session.alerts
+        val rule = retry(120) { alerts.rules().single { it.name == "Targets up" }.also { check(it.state == "firing") } }
+        assertEquals("Payments", rule.folder)
+        assertEquals("prometheus", rule.instances.single().labels["job"])
+        // Grafana also writes other changes, such as "Normal (MissingSeries)" when a series goes away.
+        val events = retry(60) { alerts.history(Instant.now().minusSeconds(900), Instant.now()).also { check(it.any { e -> e.state == "Alerting" }) } }
+        assertTrue(events.all { it.rule == "Targets up" })
+        assertEquals(listOf("Deploy payment 1.4.2"), alerts.annotations(Instant.now().minusSeconds(3600), Instant.now()).map { it.text })
+        assertEquals(emptyList<Any>(), alerts.silences())
+        assertEquals("1 firing", session.children(null)[2].detail)
+
+        // The MCP tools of the dashboards and the alerts.
+        assertEquals("POS Overview", mcp("grafana_dashboards", """{"query":"pos"}""").getAsJsonArray("dashboards").single().asJsonObject.get("title").asString)
+        val run = mcp("grafana_dashboard", """{"dashboard":"POS Overview","variables":{"bank":"alpha"},"last":"35m","panels":["POS time","Targets up"]}""")
+        val runPanels = run.getAsJsonArray("panels").map { it.asJsonObject }
+        assertEquals(listOf("Targets up", "POS time"), runPanels.map { it.get("title").asString })
+        assertEquals("1", runPanels[0].getAsJsonArray("series").single().asJsonObject.get("display").asString)
+        assertTrue(runPanels[1].getAsJsonArray("series").single().asJsonObject.getAsJsonArray("gaps").any { it.asJsonObject.get("seconds").asLong >= 600 })
+        assertEquals("Deploy payment 1.4.2", run.getAsJsonArray("annotations").single().asJsonObject.get("text").asString)
+        assertTrue(runCatching { mcp("grafana_dashboard", """{"dashboard":"POS Overview","variables":{"nothing":"x"}}""") }.exceptionOrNull() is McpToolError)
+        val firing = mcp("grafana_alerts", """{"state":"firing","last":"1h"}""")
+        assertEquals(1, firing.get("firing").asInt)
+        assertEquals("Targets up", firing.getAsJsonArray("rules").single().asJsonObject.get("name").asString)
+        assertTrue(firing.getAsJsonArray("history").size() >= 1)
+        assertEquals(1, mcp("grafana_annotations", """{"tags":["deploy"],"dashboard":"POS Overview"}""").get("total").asInt)
+
         checkSourceEditorUi(project, testRootDisposable, config, token, listOf(
+          SourceTab.GRAFANA_DASHBOARD to board, SourceTab.GRAFANA_ALERTS to top[2],
           SourceTab.GRAFANA_QUERY to nodes.getValue("Prometheus"), SourceTab.LOGS to nodes.getValue("Loki")))
       }
     }
+  }
+
+  private companion object {
+    /** A dashboard of the payments: a variable of Prometheus, a custom variable, each kind of panel, and a collapsed row. */
+    val DASHBOARD = """{"folderUid":"payments","overwrite":true,"dashboard":{"uid":"pos","title":"POS Overview","tags":["payments"],
+      "templating":{"list":[
+        {"name":"job","type":"query","datasource":{"type":"prometheus","uid":"prom"},"query":{"query":"label_values(up, job)","refId":"A"},"current":{"text":"All","value":"${'$'}__all"},"includeAll":true},
+        {"name":"bank","type":"custom","query":"alpha,beta","current":{"text":"alpha","value":"alpha"}}]},
+      "panels":[
+        {"id":1,"type":"row","title":"Health","gridPos":{"x":0,"y":0,"w":24,"h":1}},
+        {"id":2,"type":"stat","title":"Targets up","gridPos":{"x":0,"y":1,"w":6,"h":4},"datasource":{"type":"prometheus","uid":"prom"},"targets":[{"refId":"A","expr":"sum(up{job=~\"${'$'}job\"})"}]},
+        {"id":3,"type":"timeseries","title":"POS time","gridPos":{"x":6,"y":1,"w":18,"h":8},"datasource":{"type":"prometheus","uid":"vm"},"targets":[{"refId":"A","expr":"restudio_pos_duration_seconds{bank=~\"${'$'}bank\"}","legendFormat":"{{bank}}"}],"fieldConfig":{"defaults":{"unit":"s"}}},
+        {"id":4,"type":"table","title":"Targets","gridPos":{"x":0,"y":9,"w":12,"h":6},"datasource":{"type":"prometheus","uid":"prom"},"targets":[{"refId":"A","expr":"up","instant":true}]},
+        {"id":5,"type":"text","title":"Notes","gridPos":{"x":12,"y":9,"w":12,"h":6},"options":{"content":"Check the gateway."}},
+        {"id":8,"type":"logs","title":"Payment logs","gridPos":{"x":0,"y":15,"w":24,"h":6},"datasource":{"type":"loki","uid":"loki"},"targets":[{"refId":"A","expr":"{app=\"payment\"}"}]},
+        {"id":6,"type":"row","title":"Runtime","collapsed":true,"gridPos":{"x":0,"y":21,"w":24,"h":1},"panels":[
+          {"id":7,"type":"gauge","title":"Heap","gridPos":{"x":0,"y":22,"w":8,"h":6},"datasource":{"type":"prometheus","uid":"prom"},"targets":[{"refId":"A","expr":"go_memstats_heap_inuse_bytes"}],"fieldConfig":{"defaults":{"unit":"bytes"}}}]}]}}"""
+
+    /** A rule that fires while Prometheus scrapes itself. */
+    val RULE = """{"uid":"targetsup","title":"Targets up","ruleGroup":"payments","folderUID":"payments","orgID":1,"condition":"C","for":"0s",
+      "data":[{"refId":"A","relativeTimeRange":{"from":600,"to":0},"datasourceUid":"prom","model":{"expr":"up","refId":"A","instant":true}},
+              {"refId":"C","datasourceUid":"__expr__","model":{"type":"threshold","expression":"A","conditions":[{"evaluator":{"type":"gt","params":[0]}}],"refId":"C"}}],
+      "noDataState":"NoData","execErrState":"Error","labels":{"team":"payments"},"annotations":{"summary":"A target is up"}}"""
   }
 
   private fun post(url: String, body: String, type: String) {

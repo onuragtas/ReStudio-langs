@@ -47,6 +47,13 @@ class MetricChart : JPanel(null) {
 
   private var hover: Int? = null
 
+  /** The marks on the time axis, such as deploys and alert changes, with their texts. */
+  var annotations: List<Pair<Instant, String>> = emptyList()
+    set(value) {
+      field = value
+      repaint()
+    }
+
   init {
     isOpaque = true
     getAccessibleContext().accessibleName = DataBundle.message("grafana.chart.name")
@@ -176,6 +183,16 @@ class MetricChart : JPanel(null) {
           g2.fillOval(x(point.time).toInt() - r, y(point.value).toInt() - r, 2 * r, 2 * r)
         }
       }
+      // The annotations: a dashed line and a mark below the axis.
+      g2.color = ANNOTATION
+      g2.stroke = BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(4f, 3f), 0f)
+      for ((time, _) in annotations) {
+        if (time.isBefore(from) || time.isAfter(to)) continue
+        val ax = x(time).toInt()
+        g2.drawLine(ax, plotTop, ax, plotBottom)
+        val size = JBUI.scale(4)
+        g2.fillPolygon(intArrayOf(ax - size, ax + size, ax), intArrayOf(plotBottom + size * 2, plotBottom + size * 2, plotBottom), 3)
+      }
       hover?.takeIf { it in plotLeft..plotRight }?.let { hx ->
         g2.color = UIUtil.getContextHelpForeground()
         g2.stroke = BasicStroke(1f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10f, floatArrayOf(3f, 3f), 0f)
@@ -191,6 +208,10 @@ class MetricChart : JPanel(null) {
   private fun tooltip(x: Int): String? {
     if (series.isEmpty() || x !in plotLeft..plotRight) return null
     val time = time(x)
+    val marks = annotations.filter { abs(x(it.first) - x) <= JBUI.scale(4) }
+    if (marks.isNotEmpty()) {
+      return "<html>" + marks.joinToString("<br>") { (at, text) -> "<b>${timeFormat().format(at.atZone(ZoneId.systemDefault()))}</b> ${escape(text)}" } + "</html>"
+    }
     val rows = visible().mapNotNull { (index, item) ->
       val point = item.points.minByOrNull { abs(Duration.between(it.time, time).toMillis()) } ?: return@mapNotNull null
       if (abs(Duration.between(point.time, time).toMillis()) > step.multipliedBy(2).toMillis()) return@mapNotNull null
@@ -211,6 +232,7 @@ class MetricChart : JPanel(null) {
 
   companion object {
     private val GRID = JBColor(Color(0xE4E6EB), Color(0x393B40))
+    private val ANNOTATION = JBColor(Color(0xE08A00), Color(0xF2A33A))
 
     private val PALETTE = listOf(
       JBColor(0x3574F0, 0x548AF7), JBColor(0x1F9E5A, 0x57C38A), JBColor(0xE06C00, 0xF29C4A), JBColor(0xC94F4F, 0xE57373),

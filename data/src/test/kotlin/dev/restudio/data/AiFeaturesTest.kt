@@ -430,7 +430,7 @@ class AiFeaturesTest : BasePlatformTestCase() {
       val tools = rpc("tools/list").getAsJsonObject("result").getAsJsonArray("tools").map { it.asJsonObject.get("name").asString }
       assertEquals(listOf("list_connections", "list_objects", "describe_table", "run_query", "read_key", "list_log_streams", "list_log_fields",
                           "search_logs", "log_histogram", "log_field_values", "log_context", "redis_scan_keys", "redis_read_key",
-                          "kafka_topics", "kafka_consume", "kafka_groups", "kafka_group", "es_indices", "es_mapping", "graylog_dashboards", "graylog_dashboard", "rabbitmq_queues", "rabbitmq_peek", "grafana_datasources", "grafana_metrics", "grafana_query", "k8s_contexts", "k8s_pods", "k8s_pod_logs", "gitlab_merge_requests",
+                          "kafka_topics", "kafka_consume", "kafka_groups", "kafka_group", "es_indices", "es_mapping", "graylog_dashboards", "graylog_dashboard", "rabbitmq_queues", "rabbitmq_peek", "grafana_datasources", "grafana_metrics", "grafana_query", "grafana_dashboards", "grafana_dashboard", "grafana_alerts", "grafana_annotations", "k8s_contexts", "k8s_pods", "k8s_pod_logs", "gitlab_merge_requests",
                           "gitlab_merge_request", "gitlab_pipelines", "gitlab_pipeline_jobs", "gitlab_job_log"), tools)
 
       val (connections, _) = tool("list_connections", "{}")
