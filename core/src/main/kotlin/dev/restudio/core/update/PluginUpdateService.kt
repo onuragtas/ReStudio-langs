@@ -65,6 +65,25 @@ class PluginUpdateService(private val scope: CoroutineScope) {
     scope.launch { check(project, manual = true) }
   }
 
+  /**
+   * The release that updates the loaded plugins, with those updates, or null. It blocks; the update check of the IDE
+   * calls it in the background. A version that waits for a restart gives null.
+   */
+  fun pending(): Pair<PluginRelease, List<PluginUpdate>>? {
+    if (!supported()) return null
+    val release = PluginUpdates.parse(HttpRequests.request(PluginUpdates.manifestUrl()).productNameAsUserAgent().readString())
+    if (release.version == installedVersion) return null
+    return PluginUpdates.updates(release, loadedPlugins()).takeIf { it.isNotEmpty() }?.let { release to it }
+  }
+
+  /** Downloads and installs [updates] in the background, then offers the restart. */
+  fun installLater(release: PluginRelease, updates: List<PluginUpdate>) {
+    scope.launch { install(null, release, updates) }
+  }
+
+  /** The version of the loaded ReStudio plugins, or null in a development build. */
+  fun currentVersion(): String? = loadedPlugins().firstOrNull { it.id == PluginUpdates.ID_PREFIX + "core" }?.version
+
   private suspend fun check(project: Project?, manual: Boolean) {
     if (!supported()) {
       if (manual) notify(project, CoreBundle.message("plugin.update.unsupported"), NotificationType.WARNING)

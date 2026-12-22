@@ -38,6 +38,8 @@
                              instance="dev.restudio.core.sdk.ToolsConfigurable"/>
     <notificationGroup id="ReStudio" displayType="BALLOON" key="notification.group.restudio"/>
     <notificationGroup id="ReStudio Plugin Updates" displayType="STICKY_BALLOON" key="notification.group.plugin.updates"/>
+    <!-- Help | Check for Updates also finds the ReStudio plugins. -->
+    <externalComponentSource implementation="dev.restudio.core.update.ReStudioPluginsComponentSource"/>
     <!-- Before the LSP4IJ services: LSP4IJ formats only the first of many ranges. -->
     <formattingService id="ReStudioChangedRangesFormattingService" order="first"
                        implementation="dev.restudio.core.lsp.ChangedRangesFormattingService"/>
