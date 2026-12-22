@@ -63,6 +63,7 @@ class DockerGrafanaTest : BasePlatformTestCase() {
       admin.request("POST", "/api/folders", """{"title":"Payments","uid":"payments"}""")
       admin.request("POST", "/api/dashboards/db", DASHBOARD)
       admin.request("POST", "/api/v1/provisioning/alert-rules", RULE)
+      admin.request("POST", "/api/v1/provisioning/alert-rules", BAD_RULE)
       admin.request("PUT", "/api/v1/provisioning/folder/payments/rule-groups/payments", """{"interval":10,"rules":[]}""")
       admin.request("POST", "/api/annotations", """{"dashboardUID":"pos","time":${Instant.now().minusSeconds(600).toEpochMilli()},"tags":["deploy"],"text":"Deploy payment 1.4.2"}""")
 
@@ -185,10 +186,35 @@ class DockerGrafanaTest : BasePlatformTestCase() {
         assertEquals("prometheus", rule.instances.single().labels["job"])
         // Grafana also writes other changes, such as "Normal (MissingSeries)" when a series goes away.
         val events = retry(60) { alerts.history(Instant.now().minusSeconds(900), Instant.now()).also { check(it.any { e -> e.state == "Alerting" }) } }
-        assertTrue(events.all { it.rule == "Targets up" })
+        assertTrue(events.map { it.rule }.toSet().containsAll(setOf("Targets up")) && events.all { it.rule in setOf("Targets up", "Bad query") })
         assertEquals(listOf("Deploy payment 1.4.2"), alerts.annotations(Instant.now().minusSeconds(3600), Instant.now()).map { it.text })
         assertEquals(emptyList<Any>(), alerts.silences())
         assertEquals("1 firing", session.children(null)[2].detail)
+
+        // A rule with a broken query: its health, the error of its instance and its state history with the error.
+        val bad = retry(120) { alerts.rules().single { it.name == "Bad query" }.also { check(it.health == "error") } }
+        assertTrue(bad.error.orEmpty(), bad.error.orEmpty().contains("parse error"))
+        assertTrue(bad.instances.single().error.orEmpty().contains("parse error"))
+        assertEquals("error", bad.instances.single().state)
+        assertEquals("badquery", alerts.ruleUids()["Bad query"])
+        val badHistory = retry(60) { alerts.history(Instant.now().minusSeconds(900), Instant.now(), "Bad query").also { check(it.any { e -> e.error != null }) } }
+        assertTrue(badHistory.all { it.rule == "Bad query" })
+        assertEquals("Error", badHistory.first { it.error != null }.state)
+        val errorAlerts = mcp("grafana_alerts", """{"rule":"Bad query","errors":true,"last":"1h"}""")
+        val errorEvent = errorAlerts.getAsJsonArray("history").first().asJsonObject
+        assertTrue(errorEvent.get("error").asString.contains("parse error"))
+        assertEquals("Error", errorEvent.get("to").asString)
+        assertTrue(errorAlerts.getAsJsonArray("rules").single().asJsonObject.getAsJsonArray("instances").single().asJsonObject.get("error").asString.contains("parse error"))
+        assertEquals(1, mcp("grafana_alerts", """{"state":"firing"}""").get("firing").asInt)
+
+        // An instant and a range query on a data source chosen by name, and the points of a panel.
+        val instantUp = api.query(prometheus, "up", Instant.now().minusSeconds(300), Instant.now(), Duration.ofSeconds(15), instant = true)
+        assertEquals("vector", instantUp.type)
+        assertEquals(1, instantUp.series.single().points.size)
+        assertTrue(runCatching { api.query(api.datasource("Loki"), "{app=\"payment\"}", start, now, Duration.ofSeconds(60), instant = false) }.exceptionOrNull() is IllegalArgumentException)
+        val withPoints = mcp("grafana_dashboard", """{"dashboard":"pos","panels":["POS time"],"last":"35m","points":true}""")
+        val values = withPoints.getAsJsonArray("panels").single().asJsonObject.getAsJsonArray("series").single().asJsonObject.getAsJsonArray("values")
+        assertTrue(values.size() in 2..200)
 
         // The MCP tools of the dashboards and the alerts.
         assertEquals("POS Overview", mcp("grafana_dashboards", """{"query":"pos"}""").getAsJsonArray("dashboards").single().asJsonObject.get("title").asString)
@@ -227,6 +253,12 @@ class DockerGrafanaTest : BasePlatformTestCase() {
         {"id":8,"type":"logs","title":"Payment logs","gridPos":{"x":0,"y":15,"w":24,"h":6},"datasource":{"type":"loki","uid":"loki"},"targets":[{"refId":"A","expr":"{app=\"payment\"}"}]},
         {"id":6,"type":"row","title":"Runtime","collapsed":true,"gridPos":{"x":0,"y":21,"w":24,"h":1},"panels":[
           {"id":7,"type":"gauge","title":"Heap","gridPos":{"x":0,"y":22,"w":8,"h":6},"datasource":{"type":"prometheus","uid":"prom"},"targets":[{"refId":"A","expr":"go_memstats_heap_inuse_bytes"}],"fieldConfig":{"defaults":{"unit":"bytes"}}}]}]}}"""
+
+    /** A rule whose query does not parse, so each evaluation fails. */
+    val BAD_RULE = """{"uid":"badquery","title":"Bad query","ruleGroup":"payments","folderUID":"payments","orgID":1,"condition":"C","for":"0s",
+      "data":[{"refId":"A","relativeTimeRange":{"from":600,"to":0},"datasourceUid":"prom","model":{"expr":"sum(rate(up[5m]) by (","refId":"A","instant":true}},
+              {"refId":"C","datasourceUid":"__expr__","model":{"type":"threshold","expression":"A","conditions":[{"evaluator":{"type":"gt","params":[0]}}],"refId":"C"}}],
+      "noDataState":"NoData","execErrState":"Error","labels":{"team":"payments"},"annotations":{"summary":"Broken query"}}"""
 
     /** A rule that fires while Prometheus scrapes itself. */
     val RULE = """{"uid":"targetsup","title":"Targets up","ruleGroup":"payments","folderUID":"payments","orgID":1,"condition":"C","for":"0s",

@@ -68,6 +68,7 @@ class GrafanaUiTest {
       http("POST", "$grafana/api/folders", """{"title":"Payments","uid":"payments"}""", admin)
       http("POST", "$grafana/api/dashboards/db", DASHBOARD, admin)
       http("POST", "$grafana/api/v1/provisioning/alert-rules", RULE, admin)
+      http("POST", "$grafana/api/v1/provisioning/alert-rules", BAD_RULE, admin)
       http("PUT", "$grafana/api/v1/provisioning/folder/payments/rule-groups/payments", """{"interval":10,"rules":[]}""", admin)
       http("POST", "$grafana/api/annotations", """{"dashboardUID":"pos","time":${now.minusSeconds(1500).toEpochMilli()},"tags":["deploy"],"text":"Deploy payment 1.4.2"}""", admin)
 
@@ -107,10 +108,17 @@ class GrafanaUiTest {
 
         openDatabases().doubleClickPath("grafana", "Alerts", fullMatch = false)
         val rules = ui.dataTable("//div[@class='EditorsSplitters']//div[@class='JBTable' and @accessiblename='Rules']")
-        waitFor("The alerts view shows the firing rule", 120.seconds, getter = { rules.rowCount() to rules.getValueAt(0, 0) }, checker = { it.first == 1 && it.second == "firing" })
+        waitFor("The alerts view shows the firing rule and the broken rule", 120.seconds, getter = { rules.rowCount() to rules.getValueAt(0, 0) },
+                checker = { it.first == 2 && it.second == "firing" })
         hideDatabases()
         Thread.sleep(1500)
         ScreenReference.paint(ui.x(window), UiTestIde.screenshotDir.resolve("grafana-alerts.png"))
+        selectTab("Firing (2)")
+        Thread.sleep(1500)
+        ScreenReference.paint(ui.x(window), UiTestIde.screenshotDir.resolve("grafana-firing.png"))
+        selectTab("History")
+        Thread.sleep(1500)
+        ScreenReference.paint(ui.x(window), UiTestIde.screenshotDir.resolve("grafana-history.png"))
       }
     }
     finally {
@@ -131,6 +139,11 @@ class GrafanaUiTest {
         {"id":4,"type":"text","title":"Runbook","gridPos":{"x":0,"y":5,"w":6,"h":4},"options":{"content":"A slow bank: check the gateway and the timeouts."}},
         {"id":5,"type":"logs","title":"Payment errors","gridPos":{"x":0,"y":9,"w":24,"h":7},"datasource":{"type":"loki","uid":"loki"},
          "targets":[{"refId":"A","expr":"{app=\"payment\", level=\"error\"}"}]}]}}"""
+
+    val BAD_RULE = """{"uid":"badquery","title":"Bad query","ruleGroup":"payments","folderUID":"payments","orgID":1,"condition":"C","for":"0s",
+      "data":[{"refId":"A","relativeTimeRange":{"from":600,"to":0},"datasourceUid":"vm","model":{"expr":"sum(rate(pos_payment_duration_seconds[5m]) by (","refId":"A","instant":true}},
+              {"refId":"C","datasourceUid":"__expr__","model":{"type":"threshold","expression":"A","conditions":[{"evaluator":{"type":"gt","params":[0]}}],"refId":"C"}}],
+      "noDataState":"OK","execErrState":"Error","labels":{"team":"payments"},"annotations":{"summary":"The query of the POS rule is broken"}}"""
 
     val RULE = """{"uid":"slowpos","title":"Slow POS","ruleGroup":"payments","folderUID":"payments","orgID":1,"condition":"C","for":"0s",
       "data":[{"refId":"A","relativeTimeRange":{"from":600,"to":0},"datasourceUid":"vm","model":{"expr":"pos_payment_duration_seconds","refId":"A","instant":true}},

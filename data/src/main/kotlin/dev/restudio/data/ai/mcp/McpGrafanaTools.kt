@@ -25,6 +25,7 @@ object McpGrafanaTools {
   /** The tools that give only names, not values. */
   val NAME_TOOLS = setOf("grafana_datasources", "grafana_metrics", "grafana_dashboards")
   private const val MAX_EVENTS = 200
+  private const val MAX_PANEL_POINTS = 200
 
   private const val DEFAULT_SERIES = 50
   private const val MAX_SERIES = 500
@@ -80,14 +81,17 @@ object McpGrafanaTools {
                  },
                  "last" to schema("string", "The range up to now, such as 1h or 7d. The default is 1h."),
                  "from" to schema("string", "The start instead of last: an ISO time or now-6h."),
-                 "to" to schema("string", "The end, with from.")),
+                 "to" to schema("string", "The end, with from."),
+                 "points" to schema("boolean", "Also gives the points of each time series, at most $MAX_PANEL_POINTS for each, evenly spread.")),
            arrayOf("connection", "dashboard")),
       tool("grafana_alerts", "Gives the alert rules of Grafana and of the data sources with a ruler: the state (firing, pending, normal), " +
            "the health, the query and the instances that fire. It also gives the state changes of the alerts over the range and " +
            "the silences. Use it to see which alerts fired at night and when they ended.",
            props("connection" to connection,
                  "state" to schema("string", "Only the rules in this state: firing, pending, normal, error or nodata. The default is all."),
-                 "rule" to schema("string", "Only the rules whose name contains this text."),
+                 "rule" to schema("string", "Only the rules whose name contains this text. With the exact name of a rule, the state history " +
+                                           "also comes from the state history API of the rule, which works when Grafana keeps the history in Loki."),
+                 "errors" to schema("boolean", "Only the state changes to or from an error, such as a failed query. Each gives the error text."),
                  "last" to schema("string", "The range of the state changes, such as 12h or 7d. The default is 24h."),
                  "from" to schema("string", "The start of the state changes instead of last."),
                  "to" to schema("string", "The end, with from.")),
@@ -191,8 +195,9 @@ object McpGrafanaTools {
           })
         }
       })
+      val points = arguments.get("points")?.asBoolean == true
       add("panels", JsonArray().apply {
-        results.forEach { result -> add(panel(result, from, to, step)) }
+        results.forEach { result -> add(panel(result, from, to, step, points)) }
       })
       add("annotations", JsonArray().apply {
         marks.take(MAX_EVENTS).forEach { mark -> add(annotation(mark)) }
@@ -200,7 +205,7 @@ object McpGrafanaTools {
     }
   }
 
-  private fun panel(result: dev.restudio.data.grafana.PanelResult, from: Instant, to: Instant, step: Duration): JsonObject = JsonObject().apply {
+  private fun panel(result: dev.restudio.data.grafana.PanelResult, from: Instant, to: Instant, step: Duration, points: Boolean): JsonObject = JsonObject().apply {
     val panel = result.panel
     addProperty("id", panel.id)
     addProperty("title", panel.title)
@@ -233,6 +238,16 @@ object McpGrafanaTools {
           series.max?.let { addProperty("max", it) }
           series.average?.let { addProperty("avg", it) }
           series.last?.let { addProperty("last", it) }
+          if (points) add("values", JsonArray().apply {
+            // Every n-th point, so that a long range stays short.
+            val every = (series.points.size + MAX_PANEL_POINTS - 1) / MAX_PANEL_POINTS
+            series.points.filterIndexed { index, _ -> index % every.coerceAtLeast(1) == 0 }.forEach { point ->
+              add(JsonArray().apply {
+                add(point.time.toString())
+                add(point.value)
+              })
+            }
+          })
           add("gaps", JsonArray().apply {
             series.gaps(from, to, step).forEach { (start, end) ->
               add(JsonObject().apply {
@@ -253,7 +268,11 @@ object McpGrafanaTools {
     val name = McpToolProvider.text(arguments, "rule")
     val (from, to) = range(arguments, Instant.now(), "24h")
     val rules = session.alerts.rules().filter { (state == null || it.state == state) && (name == null || it.name.contains(name, ignoreCase = true)) }
-    val history = runCatching { session.alerts.history(from, to) }.getOrDefault(emptyList()).filter { name == null || it.rule.contains(name, ignoreCase = true) }
+    val exact = name?.let { n -> rules.firstOrNull { it.name.equals(n, ignoreCase = true) }?.name }
+    val onlyErrors = arguments.get("errors")?.asBoolean == true
+    val history = runCatching { session.alerts.history(from, to, exact) }.getOrDefault(emptyList())
+      .filter { name == null || it.rule.contains(name, ignoreCase = true) }
+      .filter { !onlyErrors || it.error != null || it.state.contains("Error", ignoreCase = true) || it.previous.contains("Error", ignoreCase = true) }
     return JsonObject().apply {
       addProperty("rules_total", rules.size)
       addProperty("firing", rules.sumOf { rule -> rule.instances.count { it.state == "firing" } })
@@ -279,6 +298,7 @@ object McpGrafanaTools {
                   add("labels", JsonObject().apply { instance.labels.forEach(::addProperty) })
                   instance.activeAt?.let { addProperty("since", it.toString()) }
                   instance.value?.let { addProperty("value", it) }
+                  instance.error?.let { addProperty("error", it) }
                 })
               }
             })
@@ -294,6 +314,8 @@ object McpGrafanaTools {
             addProperty("rule", event.rule)
             addProperty("from", event.previous)
             addProperty("to", event.state)
+            event.error?.let { addProperty("error", it) }
+            if (event.values.isNotEmpty()) add("values", JsonObject().apply { event.values.forEach(::addProperty) })
             addProperty("details", event.text.take(500))
           })
         }
@@ -349,11 +371,12 @@ object McpGrafanaTools {
     val instant = arguments.get("instant")?.asBoolean == true
     val step = McpToolProvider.text(arguments, "step")?.let { duration(it) ?: throw McpToolError("A step is a number and a unit, such as 30s or 5m.") }
                ?: GrafanaApi.autoStep(from, to)
-    val result = when (source.family) {
-      GrafanaDatasource.Family.METRICS -> if (instant) api.instantQuery(source, expression, to) else api.rangeQuery(source, expression, from, to, step)
-      GrafanaDatasource.Family.LOGS -> loki(api, source, expression, from, to, step, instant)
-      GrafanaDatasource.Family.OTHER -> throw McpToolError("The data source \"${source.name}\" is ${source.type}. grafana_query reads Prometheus, " +
-                                                           "VictoriaMetrics, Mimir, Thanos and Loki data sources.")
+    if (source.family == GrafanaDatasource.Family.OTHER) {
+      throw McpToolError("The data source \"${source.name}\" is ${source.type}. grafana_query reads Prometheus, VictoriaMetrics, Mimir, Thanos and Loki data sources.")
+    }
+    val result = runCatching { api.query(source, expression, from, to, step, instant) }.getOrElse { e ->
+      if (e is IllegalArgumentException) throw McpToolError("This is a log query. Use search_logs with the stream \"${source.name}\", or a metric query such as count_over_time.")
+      throw e
     }
     val limit = (arguments.get("max_series")?.asInt ?: DEFAULT_SERIES).coerceIn(1, MAX_SERIES)
     val withPoints = arguments.get("points")?.asBoolean == true
@@ -404,16 +427,6 @@ object McpGrafanaTools {
         }
       })
     }
-  }
-
-  /** A metric query of Loki. A log query gives log lines, and search_logs is the tool for them. */
-  private fun loki(api: GrafanaApi, source: GrafanaDatasource, expression: String, from: Instant, to: Instant, step: Duration, instant: Boolean): MetricResult {
-    val path = if (instant) "/loki/api/v1/query?query=${GrafanaApi.encode(expression)}&time=${GrafanaLoki.nanos(to)}"
-               else "/loki/api/v1/query_range?query=${GrafanaApi.encode(expression)}&start=${GrafanaLoki.nanos(from)}&end=${GrafanaLoki.nanos(to)}&step=${step.seconds}"
-    val answer = api.loki(source, path)
-    val type = answer.asJsonObject.getAsJsonObject("data")?.get("resultType")?.asString
-    if (type == "streams") throw McpToolError("This is a log query. Use search_logs with the stream \"${source.name}\", or a metric query such as count_over_time.")
-    return GrafanaApi.parse(answer)
   }
 
   /** The time range of [arguments]: last, or from and to. */

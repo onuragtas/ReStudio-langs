@@ -6,8 +6,8 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonPrimitive
 import java.time.Instant
 
-/** One instance of an alert rule: the labels of one series, its state, since when, and the value. */
-data class AlertInstance(val labels: Map<String, String>, val state: String, val activeAt: Instant?, val value: String?)
+/** One instance of an alert rule: the labels of one series, its state, since when, the value, and the error of the query. */
+data class AlertInstance(val labels: Map<String, String>, val state: String, val activeAt: Instant?, val value: String?, val error: String? = null)
 
 /**
  * An alert rule. [state] is firing, pending, normal (inactive) or recovering; [health] is ok, error or nodata. [source] is
@@ -28,8 +28,19 @@ data class AlertRule(
   val error: String?,
 )
 
-/** A change of the state of an alert instance, from the state history of Grafana. */
-data class AlertEvent(val time: Instant, val rule: String, val previous: String, val state: String, val text: String)
+/**
+ * A change of the state of an alert instance, from the state history of Grafana: the states before and after, such as
+ * "Normal" and "Error", the error of the query when the evaluation failed, and the values of the queries.
+ */
+data class AlertEvent(
+  val time: Instant,
+  val rule: String,
+  val previous: String,
+  val state: String,
+  val text: String,
+  val error: String? = null,
+  val values: Map<String, Double> = emptyMap(),
+)
 
 data class AlertSilence(val id: String, val state: String, val matchers: String, val createdBy: String, val comment: String, val startsAt: Instant?, val endsAt: Instant?)
 
@@ -47,13 +58,38 @@ class GrafanaAlerts(private val api: GrafanaApi) {
     return own + external
   }
 
-  /** The state changes of the alert instances from [from] to [to], newest first. They come from the annotations of Grafana. */
-  fun history(from: Instant, to: Instant, limit: Int = 500): List<AlertEvent> =
-    (api.get("/api/annotations?type=alert&from=${from.toEpochMilli()}&to=${to.toEpochMilli()}&limit=$limit") as? JsonArray)?.mapNotNull { item ->
-      val obj = item as? JsonObject ?: return@mapNotNull null
-      val time = obj.get("time")?.asLong?.let(Instant::ofEpochMilli) ?: return@mapNotNull null
-      AlertEvent(time, text(obj, "alertName").orEmpty(), text(obj, "prevState").orEmpty(), text(obj, "newState").orEmpty(), text(obj, "text").orEmpty())
-    }?.sortedByDescending { it.time }.orEmpty()
+  /**
+   * The state changes of the alert instances from [from] to [to], newest first, of the rule [rule] when it is given.
+   * Grafana keeps them as annotations, or in Loki. The annotations come first; the state history API of a rule adds the
+   * changes that only Loki has. Without a rule, that API answers only when Grafana keeps the history in Loki.
+   */
+  fun history(from: Instant, to: Instant, rule: String? = null, limit: Int = 500): List<AlertEvent> {
+    val annotations = parseHistory(api.get("/api/annotations?type=alert&from=${from.toEpochMilli()}&to=${to.toEpochMilli()}&limit=$limit"))
+      .filter { rule == null || it.rule.equals(rule, ignoreCase = true) }
+    val range = "from=${from.epochSecond}&to=${to.epochSecond}&limit=$limit"
+    val extra = if (rule != null) {
+      ruleUids().filterKeys { it.equals(rule, ignoreCase = true) }.values.flatMap { uid ->
+        runCatching { parseHistoryFrame(api.get("/api/v1/rules/history?ruleUID=${GrafanaApi.encode(uid)}&$range"), rule) }.getOrDefault(emptyList())
+      }
+    }
+    else if (annotations.isEmpty()) runCatching { parseHistoryFrame(api.get("/api/v1/rules/history?$range"), null) }.getOrDefault(emptyList())
+    else emptyList()
+    // The same change can come from both sources.
+    return (annotations + extra).distinctBy { Triple(it.time.toEpochMilli() / 1000, it.state, it.text) }.sortedByDescending { it.time }
+  }
+
+  /** The uid of each Grafana rule by its title, from the ruler API that a Viewer can read. */
+  fun ruleUids(): Map<String, String> {
+    val folders = api.get("/api/ruler/grafana/api/v1/rules") as? JsonObject ?: return emptyMap()
+    return folders.entrySet().flatMap { (_, groups) ->
+      (groups as? JsonArray).orEmpty().flatMap { group ->
+        group.asJsonObject.getAsJsonArray("rules")?.mapNotNull { rule ->
+          val alert = rule.asJsonObject.getAsJsonObject("grafana_alert") ?: return@mapNotNull null
+          (text(alert, "title") ?: return@mapNotNull null) to (text(alert, "uid") ?: return@mapNotNull null)
+        }.orEmpty()
+      }
+    }.toMap()
+  }
 
   fun silences(): List<AlertSilence> = (api.get("/api/alertmanager/grafana/api/v2/silences") as? JsonArray)?.mapNotNull { item ->
     val obj = item as? JsonObject ?: return@mapNotNull null
@@ -97,8 +133,10 @@ class GrafanaAlerts(private val api: GrafanaApi) {
                     text(rule, "query").orEmpty(), map(rule.getAsJsonObject("labels")), map(rule.getAsJsonObject("annotations")),
                     rule.getAsJsonArray("alerts")?.map { alert ->
                       val obj = alert.asJsonObject
+                      // Grafana puts the error of a failed query into the annotation "Error" of the instance.
                       AlertInstance(map(obj.getAsJsonObject("labels")).filterKeys { !it.startsWith("__") || it == "__name__" },
-                                    normalize(text(obj, "state").orEmpty()), text(obj, "activeAt")?.let(::instant), text(obj, "value"))
+                                    normalize(text(obj, "state").orEmpty()), text(obj, "activeAt")?.let(::instant), text(obj, "value")?.takeIf { it.isNotEmpty() },
+                                    obj.getAsJsonObject("annotations")?.let { text(it, "Error") }?.takeIf { it.isNotEmpty() })
                     }.orEmpty(),
                     text(rule, "lastError")?.takeIf { it.isNotEmpty() })
         }.orEmpty()
@@ -113,6 +151,44 @@ class GrafanaAlerts(private val api: GrafanaApi) {
       "error" -> "error"
       else -> state.lowercase()
     }
+
+    /** The alert annotations of Grafana: the states, the error of the query and the values in "data". */
+    fun parseHistory(answer: JsonElement): List<AlertEvent> = (answer as? JsonArray).orEmpty().mapNotNull { item ->
+      val obj = item as? JsonObject ?: return@mapNotNull null
+      val time = obj.get("time")?.asLong?.let(Instant::ofEpochMilli) ?: return@mapNotNull null
+      val data = obj.getAsJsonObject("data")
+      AlertEvent(time, text(obj, "alertName").orEmpty(), text(obj, "prevState").orEmpty(), text(obj, "newState").orEmpty(), text(obj, "text").orEmpty(),
+                 data?.let { text(it, "error") }?.takeIf { it.isNotEmpty() }, values(data?.getAsJsonObject("values")))
+    }
+
+    /**
+     * The data frame of the state history API: the columns time, text, prev, next and data. The data column holds JSON
+     * with the error and the values. The time can be in milliseconds or microseconds.
+     */
+    fun parseHistoryFrame(answer: JsonElement, rule: String?): List<AlertEvent> {
+      val frame = answer as? JsonObject ?: return emptyList()
+      val names = frame.getAsJsonObject("schema")?.getAsJsonArray("fields")?.map { text(it.asJsonObject, "name").orEmpty() }.orEmpty()
+      val columns = frame.getAsJsonObject("data")?.getAsJsonArray("values") ?: return emptyList()
+      fun column(name: String) = names.indexOf(name).takeIf { it >= 0 }?.let { columns[it].asJsonArray }
+      val times = column("time") ?: return emptyList()
+      val texts = column("text")
+      val previous = column("prev")
+      val next = column("next")
+      val data = column("data")
+      return (0 until times.size()).map { i ->
+        val raw = times[i].asLong
+        val time = if (raw > 100_000_000_000_000L) Instant.ofEpochMilli(raw / 1000) else Instant.ofEpochMilli(raw)
+        val details = data?.get(i)?.takeIf { it is JsonPrimitive }?.asString?.let { runCatching { com.google.gson.JsonParser.parseString(it).asJsonObject }.getOrNull() }
+        val text = texts?.get(i)?.asString.orEmpty()
+        AlertEvent(time, rule ?: text.substringBefore(" {"), previous?.get(i)?.asString.orEmpty(), next?.get(i)?.asString.orEmpty(), text,
+                   details?.let { text(it, "error") }?.takeIf { it.isNotEmpty() }, values(details?.getAsJsonObject("values")))
+      }
+    }
+
+    private fun values(source: JsonObject?): Map<String, Double> =
+      source?.entrySet()?.mapNotNull { (key, value) -> (value as? JsonPrimitive)?.takeIf { it.isNumber }?.let { key to it.asDouble } }?.toMap().orEmpty()
+
+    private fun JsonArray?.orEmpty(): List<JsonElement> = this?.toList().orEmpty()
 
     fun parseAnnotations(answer: JsonElement): List<GrafanaAnnotation> = (answer as? JsonArray)?.mapNotNull { item ->
       val obj = item as? JsonObject ?: return@mapNotNull null

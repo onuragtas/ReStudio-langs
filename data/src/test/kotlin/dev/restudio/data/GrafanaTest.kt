@@ -245,6 +245,36 @@ class GrafanaTest : TestCase() {
     assertEquals(Instant.ofEpochMilli(1797932850000), marks[0].end)
   }
 
+  fun `test the errors and the values of the alert history`() {
+    val events = dev.restudio.data.grafana.GrafanaAlerts.parseHistory(JsonParser.parseString("""[
+      {"time":1797938960000,"alertName":"Bad query","newState":"Error","prevState":"Normal","text":"Bad query {ref_id=A} - Error",
+       "data":{"error":"[sse.dataQueryError] failed to execute query [A]: bad_data: parse error"}},
+      {"time":1797938970000,"alertName":"Targets up","newState":"Alerting","prevState":"Normal","text":"Targets up - A=1","data":{"values":{"A":1,"C":1}}}]"""))
+    assertEquals("Error", events[0].state)
+    assertEquals("[sse.dataQueryError] failed to execute query [A]: bad_data: parse error", events[0].error)
+    assertEquals(mapOf("A" to 1.0, "C" to 1.0), events[1].values)
+    assertNull(events[1].error)
+    // The frame of /api/v1/rules/history, with the time in microseconds.
+    val frame = dev.restudio.data.grafana.GrafanaAlerts.parseHistoryFrame(JsonParser.parseString("""{"schema":{"fields":[
+      {"name":"time"},{"name":"text"},{"name":"prev"},{"name":"next"},{"name":"data"}]},
+      "data":{"values":[[1797938960000000],["Bad query {alertname=Bad query} - Error"],["Normal"],["Error"],["{\"error\":\"parse error\",\"values\":{\"B\":2}}"]]}}"""), null)
+    val event = frame.single()
+    assertEquals(Instant.ofEpochMilli(1797938960000), event.time)
+    assertEquals("Bad query", event.rule)
+    assertEquals("Normal" to "Error", event.previous to event.state)
+    assertEquals("parse error", event.error)
+    assertEquals(mapOf("B" to 2.0), event.values)
+    assertEquals(emptyList<Any>(), dev.restudio.data.grafana.GrafanaAlerts.parseHistoryFrame(JsonParser.parseString("""{"message":"ruleUID is required"}"""), null))
+    val rules = dev.restudio.data.grafana.GrafanaAlerts.parseRules(JsonParser.parseString("""{"data":{"groups":[{"name":"g","file":"F","rules":[
+      {"name":"Bad query","state":"inactive","health":"error","type":"alerting","lastError":"parse error","query":"sum(",
+       "alerts":[{"state":"Error","activeAt":"2026-12-22T11:29:20Z","value":"","labels":{"ref_id":"A"},"annotations":{"Error":"parse error","summary":"Broken"}}]}]}]}}"""), "Grafana")
+    val instance = rules.single().instances.single()
+    assertEquals("error", instance.state)
+    assertEquals("parse error", instance.error)
+    assertNull(instance.value)
+    assertEquals("error", rules.single().health)
+  }
+
   fun `test the Grafana kind`() {
     assertTrue(DataKind.GRAFANA.hasLogs)
     assertFalse(DataKind.GRAFANA.hasConsole)

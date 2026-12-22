@@ -148,6 +148,24 @@ class GrafanaApi(internal val client: ElasticTransport) {
   fun instantQuery(source: GrafanaDatasource, expression: String, time: Instant): MetricResult =
     parse(prometheus(source, "/api/v1/query?query=${encode(expression)}&time=${time.epochSecond}"))
 
+  /**
+   * A metric query of a Prometheus-like source or of Loki, over the range or at [to] when [instant] is true. A log query
+   * of Loki gives log lines, not series, so it throws.
+   */
+  fun query(source: GrafanaDatasource, expression: String, from: Instant, to: Instant, step: Duration, instant: Boolean): MetricResult = when (source.family) {
+    GrafanaDatasource.Family.METRICS -> if (instant) instantQuery(source, expression, to) else rangeQuery(source, expression, from, to, step)
+    GrafanaDatasource.Family.LOGS -> {
+      val path = if (instant) "/loki/api/v1/query?query=${encode(expression)}&time=${GrafanaLoki.nanos(to)}"
+                 else "/loki/api/v1/query_range?query=${encode(expression)}&start=${GrafanaLoki.nanos(from)}&end=${GrafanaLoki.nanos(to)}&step=${step.seconds}"
+      val answer = loki(source, path)
+      if (answer.asJsonObject.getAsJsonObject("data")?.get("resultType")?.asString == "streams") {
+        throw IllegalArgumentException(DataBundle.message("grafana.error.log.query", source.name))
+      }
+      parse(answer)
+    }
+    GrafanaDatasource.Family.OTHER -> throw IllegalArgumentException(DataBundle.message("grafana.error.not.metrics", source.name, source.type))
+  }
+
   /** The metric names that contain [contains], or all names. */
   fun metricNames(source: GrafanaDatasource, contains: String?): List<String> {
     val names = values(prometheus(source, "/api/v1/label/__name__/values"))

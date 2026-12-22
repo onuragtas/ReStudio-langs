@@ -41,8 +41,17 @@ import javax.swing.table.DefaultTableCellRenderer
  * view keeps the last query of each data source.
  */
 class GrafanaQueryEditor(project: Project, file: SourceFile) : SourceEditor(project, file) {
-  private val uid = file.node!!.path.getValue(GrafanaSession.DATASOURCE)
-  private val memory = "restudio.grafana.query.${file.connectionId}.$uid"
+  private var uid = file.node!!.path.getValue(GrafanaSession.DATASOURCE)
+  private val memory get() = "restudio.grafana.query.${file.connectionId}.$uid"
+  /** The data sources that the view can query: the metrics sources and Loki, for its metric queries. */
+  private val datasource = ComboBox<dev.restudio.data.grafana.GrafanaDatasource>().apply {
+    renderer = textRenderer { source: dev.restudio.data.grafana.GrafanaDatasource -> "${source.name} (${source.type})" }
+    getAccessibleContext().accessibleName = DataBundle.message("grafana.datasource.name")
+  }
+  private val instant = com.intellij.ui.components.JBCheckBox(DataBundle.message("grafana.query.instant")).apply {
+    toolTipText = DataBundle.message("grafana.query.instant.tooltip")
+    addActionListener { run() }
+  }
   /** A panel of a dashboard opens the view with its query. */
   private val initial = file.node!!.path[GrafanaSession.QUERY]
   private val query = JBTextArea(initial ?: PropertiesComponent.getInstance(project).getValue(memory, "up"), 3, 60).apply {
@@ -90,7 +99,9 @@ class GrafanaQueryEditor(project: Project, file: SourceFile) : SourceEditor(proj
     ), query)
     val options = JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
       add(bar)
+      add(datasource)
       add(range)
+      add(instant)
       add(JBLabel(DataBundle.message("grafana.step")))
       add(step)
       add(status)
@@ -104,7 +115,24 @@ class GrafanaQueryEditor(project: Project, file: SourceFile) : SourceEditor(proj
       firstComponent = chart
       secondComponent = JBScrollPane(table)
     }, BorderLayout.CENTER)
-    run()
+    loadSources()
+  }
+
+  /** Fills the data source list, then runs the query. A change of the data source runs it again. */
+  private fun loadSources() {
+    background({ session ->
+      (session as? GrafanaSession ?: error("Not a Grafana connection")).api.datasources().filter { it.family != dev.restudio.data.grafana.GrafanaDatasource.Family.OTHER }
+    }, failed = { e -> status.text = (e.message ?: e.javaClass.simpleName).lineSequence().first() }) { sources ->
+      datasource.model = javax.swing.DefaultComboBoxModel(sources.toTypedArray())
+      sources.firstOrNull { it.uid == uid }?.let { datasource.selectedItem = it }
+      datasource.addActionListener {
+        val chosen = datasource.selectedItem as? dev.restudio.data.grafana.GrafanaDatasource ?: return@addActionListener
+        if (chosen.uid == uid) return@addActionListener
+        uid = chosen.uid
+        run()
+      }
+      run()
+    }
   }
 
   /** Runs the query over the selected range. */
@@ -122,10 +150,12 @@ class GrafanaQueryEditor(project: Project, file: SourceFile) : SourceEditor(proj
     }
     status.text = DataBundle.message("grafana.running")
     val started = System.nanoTime()
+    val sourceUid = uid
+    val once = instant.isSelected
     background({ session ->
       val grafana = session as? GrafanaSession ?: error("Not a Grafana connection")
-      val datasource = grafana.api.datasource(uid)
-      datasource to grafana.api.rangeQuery(datasource, text, from, to, chosen)
+      val datasource = grafana.api.datasource(sourceUid)
+      datasource to grafana.api.query(datasource, text, from, to, chosen, once)
     }, failed = { e -> status.text = (e.message ?: e.javaClass.simpleName).lineSequence().first().take(300) }) { (datasource, result) ->
       source = datasource
       show(result, from, to, chosen, (System.nanoTime() - started) / 1_000_000)

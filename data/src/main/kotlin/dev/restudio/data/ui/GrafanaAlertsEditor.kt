@@ -40,6 +40,12 @@ class GrafanaAlertsEditor(project: Project, file: SourceFile) : SourceEditor(pro
     getAccessibleContext().accessibleName = DataBundle.message("grafana.range.name")
     addActionListener { load() }
   }
+  private val ruleFilter = ComboBox(DefaultComboBoxModel(arrayOf(""))).apply {
+    renderer = textRenderer { name: String -> name.ifEmpty { DataBundle.message("grafana.alerts.all.rules") } }
+    getAccessibleContext().accessibleName = DataBundle.message("grafana.alerts.rule.filter")
+    addActionListener { if (!filling) load() }
+  }
+  private var filling = false
   private val rules = ResultView()
   private val firing = ResultView()
   private val history = ResultView()
@@ -63,6 +69,7 @@ class GrafanaAlertsEditor(project: Project, file: SourceFile) : SourceEditor(pro
     content.add(JPanel(FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0)).apply {
       add(bar)
       add(range)
+      add(ruleFilter)
       add(status)
     }, BorderLayout.NORTH)
     content.add(tabs, BorderLayout.CENTER)
@@ -73,10 +80,11 @@ class GrafanaAlertsEditor(project: Project, file: SourceFile) : SourceEditor(pro
     status.text = DataBundle.message("grafana.running")
     val to = Instant.now()
     val from = to.minusSeconds(range.item ?: 86400L)
+    val rule = (ruleFilter.selectedItem as? String)?.takeIf { it.isNotEmpty() }
     background({ session ->
       val grafana = session as? GrafanaSession ?: error("Not a Grafana connection")
       val alerts = grafana.alerts
-      Snapshot(alerts.rules(), runCatching { alerts.history(from, to) }.getOrDefault(emptyList()),
+      Snapshot(alerts.rules(), runCatching { alerts.history(from, to, rule) }.getOrDefault(emptyList()),
                runCatching { alerts.silences() }.getOrDefault(emptyList()), runCatching { alerts.annotations(from, to) }.getOrDefault(emptyList()))
     }, failed = { e -> status.text = (e.message ?: e.javaClass.simpleName).lineSequence().first() }) { show(it) }
   }
@@ -96,11 +104,23 @@ class GrafanaAlertsEditor(project: Project, file: SourceFile) : SourceEditor(pro
                rule.annotations["summary"] ?: rule.annotations["description"])
       }, false, 0))
     val active = sorted.flatMap { rule -> rule.instances.filter { it.state != "normal" }.map { rule to it } }
-    firing.set(QueryResult.Table(listOf("state", "rule", "labels", "since", "value").map(::column),
-                                 active.map { (rule, instance) -> listOf(instance.state, rule.name, labels(instance.labels), instance.activeAt?.let(::time), instance.value) },
-                                 false, 0))
-    history.set(QueryResult.Table(listOf("time", "rule", "from", "to", "details").map(::column),
-                                  snapshot.history.map { listOf(time(it.time), it.rule, it.previous, it.state, it.text) }, false, 0))
+    firing.set(QueryResult.Table(listOf("state", "rule", "labels", "since", "value", "health", "error").map(::column),
+                                 active.map { (rule, instance) ->
+                                   listOf(instance.state, rule.name, labels(instance.labels), instance.activeAt?.let(::time),
+                                          instance.value?.let { v -> v.toDoubleOrNull()?.let(dev.restudio.data.grafana.ui.MetricChart::format) ?: v }, rule.health,
+                                          instance.error ?: rule.error)
+                                 }, false, 0))
+    history.set(QueryResult.Table(listOf("time", "rule", "from", "to", "error", "values", "details").map(::column),
+                                  snapshot.history.map { event ->
+                                    listOf(time(event.time), event.rule, event.previous, event.state, event.error,
+                                           event.values.entries.joinToString(", ") { (key, value) -> "$key=${dev.restudio.data.grafana.ui.MetricChart.format(value)}" }, event.text)
+                                  }, false, 0))
+    // The rule filter keeps its choice and lists the rules of the connection.
+    filling = true
+    val chosen = ruleFilter.selectedItem as? String
+    ruleFilter.model = DefaultComboBoxModel((listOf("") + snapshot.rules.map { it.name }.distinct().sorted()).toTypedArray())
+    ruleFilter.selectedItem = chosen?.takeIf { it.isEmpty() || snapshot.rules.any { r -> r.name == it } } ?: ""
+    filling = false
     silences.set(QueryResult.Table(listOf("state", "matchers", "starts", "ends", "created_by", "comment").map(::column),
                                    snapshot.silences.map { listOf(it.state, it.matchers, it.startsAt?.let(::time), it.endsAt?.let(::time), it.createdBy, it.comment) },
                                    false, 0))
