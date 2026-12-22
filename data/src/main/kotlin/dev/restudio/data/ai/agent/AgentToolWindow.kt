@@ -132,6 +132,20 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   private var running: Future<*>? = null
   private var dataTools: McpTools? = null
 
+  /** The usage of all chats on each day. */
+  private val ledger = AgentLedger(com.intellij.openapi.application.PathManager.getConfigDir().resolve("restudio-agent").resolve("usage.json"))
+
+  /** The usage of the chat that the ledger has. Changed only on the EDT. */
+  private var ledgerMark = AgentUsageTotals()
+
+  /** The text of each file before the first change of the agent in this chat. Null is a file that the agent made. */
+  private val originals = java.util.Collections.synchronizedMap(LinkedHashMap<Path, String?>())
+
+  /** The files that the agent changed in this chat, with their line counts. Changed only on the EDT. */
+  private var files: List<AgentFileChange> = emptyList()
+
+  private val sidebar = AgentSidebar({ id -> if (running == null) store.load(id)?.let(::open) }, ::showFileChange)
+
   init {
     val group = DefaultActionGroup(
       object : DumbAwareAction(DataBundle.message("agent.new"), null, AllIcons.General.Add) {
@@ -162,6 +176,15 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
         }
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
       },
+      object : com.intellij.openapi.project.DumbAwareToggleAction(DataBundle.message("agent.side.toggle"), null, AllIcons.Actions.PreviewDetails) {
+        override fun isSelected(e: AnActionEvent) = sidebar.isVisible
+        override fun setSelected(e: AnActionEvent, state: Boolean) {
+          sidebar.isVisible = state
+          com.intellij.ide.util.PropertiesComponent.getInstance().setValue(SIDEBAR_KEY, state, true)
+          sidebar.parent?.revalidate()
+        }
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+      },
       object : DumbAwareAction(DataBundle.message("ai.settings.open"), null, AllIcons.General.Settings) {
         override fun actionPerformed(e: AnActionEvent) = ShowSettingsUtil.getInstance().showSettingsDialog(project, AiConfigurable::class.java)
       },
@@ -169,7 +192,12 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val toolbar = ActionManager.getInstance().createActionToolbar("ReStudio.Agent", group, true)
     toolbar.targetComponent = this
     add(toolbar.component, BorderLayout.NORTH)
-    add(JBScrollPane(transcript), BorderLayout.CENTER)
+    val split = com.intellij.ui.OnePixelSplitter(false, "restudio.data.ai.agent.split", 0.72f).apply {
+      firstComponent = JBScrollPane(transcript)
+      secondComponent = sidebar
+    }
+    sidebar.isVisible = com.intellij.ide.util.PropertiesComponent.getInstance().getBoolean(SIDEBAR_KEY, true)
+    add(split, BorderLayout.CENTER)
 
     send.addActionListener { submit() }
     input.inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "agent.send")
@@ -216,7 +244,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     add(bottom, BorderLayout.SOUTH)
     status.text = DataBundle.message("agent.status.ready")
     installLinks()
-    store.list().firstOrNull()?.let(::open)
+    store.list().firstOrNull()?.let(::open) ?: refreshSidebar()
   }
 
   /** A click on a file part opens the file. A click on an action part runs the action. */
@@ -263,7 +291,8 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     com.intellij.openapi.ui.popup.JBPopupFactory.getInstance().createPopupChooserBuilder(chats)
       .setTitle(DataBundle.message("agent.history"))
       .setRenderer(textListCellRenderer("") { chat: AgentSavedChat ->
-        (if (chat.id == chatId) "● " else "") + chat.title.ifEmpty { "…" } + "   " + format.format(java.util.Date(chat.updated))
+        (if (chat.id == chatId) "● " else "") + chat.title.ifEmpty { "…" } + "   " + format.format(java.util.Date(chat.updated)) +
+        if (chat.usage.hasCost) "   " + AgentUsageTotals.money(chat.usage.cost) else ""
       })
       .setItemChosenCallback { chat -> if (chat.id != chatId) open(chat) }
       .setNamerForFiltering { it.title }
@@ -278,12 +307,14 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     chatCreated = chat.created
     session.restore(chat.messages)
     session.restoreUsage(chat.usage)
+    ledgerMark = chat.usage
+    files = chat.files
     attached.addAll(chat.attached.mapNotNull { runCatching { Path.of(it) }.getOrNull() })
     chat.transcript.forEach { part ->
       val style = runCatching { Style.valueOf(part.style) }.getOrDefault(Style.ANSWER)
       append(part.text, style, part.link)
     }
-    if (chat.usage.requests > 0) showUsage()
+    showUsage()
   }
 
   private fun deleteChat() {
@@ -292,6 +323,9 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   }
 
   private fun clearView() {
+    flushLedger()
+    originals.clear()
+    files = emptyList()
     webAllowed.set(false)
     mcpAllowed.clear()
     runAllowed.clear()
@@ -300,6 +334,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     snippets.clear()
     showChips()
     session.clear()
+    ledgerMark = AgentUsageTotals()
     parts.clear()
     transcript.text = ""
     status.text = DataBundle.message("agent.status.ready")
@@ -316,7 +351,14 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val context = DataBundle.message(if (session.countedTokens) "agent.usage.context" else "agent.usage.context.estimated",
                                      AgentUsageTotals.tokens(used.toLong()), AgentUsageTotals.tokens(limit.toLong()), percent)
     val totals = session.usage
-    status.text = if (totals.requests == 0) context else "$context · ${usageText(totals)}"
+    // The side panel shows the tokens, so the status line keeps only the context and the cost there.
+    status.text = when {
+      totals.requests == 0 -> context
+      sidebar.isVisible -> if (totals.hasCost) "$context · ${AgentUsageTotals.money(totals.cost)}" else context
+      else -> "$context · ${usageText(totals)}"
+    }
+    flushLedger()
+    refreshSidebar()
     status.toolTipText = if (totals.requests == 0) null else DataBundle.message("agent.usage.tooltip", totals.requests, totals.input, totals.cachedInput,
                                                                                 totals.cacheWrite, totals.output, totals.reasoning,
                                                                                 if (totals.hasCost) AgentUsageTotals.money(totals.cost) else "-",
@@ -331,13 +373,74 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     return if (totals.hasCost) "$tokens · ${AgentUsageTotals.money(totals.cost)}" else tokens
   }
 
+  /** Adds the usage since the last call to the ledger of all chats. Call it on the EDT. */
+  private fun flushLedger() {
+    val delta = session.usage.minus(ledgerMark)
+    ledgerMark = session.usage
+    if (delta.requests <= 0) return
+    ApplicationManager.getApplication().executeOnPooledThread {
+      runCatching { ledger.add(delta) }.onFailure { com.intellij.openapi.diagnostic.Logger.getInstance(AgentPanel::class.java).warn("Cannot save the agent usage", it) }
+    }
+  }
+
+  /** Reads the sessions and the ledger on a pooled thread, then shows them in the side panel. Call it on the EDT. */
+  private fun refreshSidebar() {
+    if (!sidebar.isVisible) return
+    val title = chatTitle
+    val used = session.usedTokens
+    val counted = session.countedTokens
+    val chat = session.usage
+    val changed = files
+    val current = chatId
+    ApplicationManager.getApplication().executeOnPooledThread {
+      val chats = runCatching { store.list() }.getOrDefault(emptyList())
+      val today = runCatching { ledger.day() }.getOrDefault(AgentUsageTotals())
+      val month = runCatching { ledger.month() }.getOrDefault(AgentUsageTotals())
+      val all = runCatching { ledger.total() }.getOrDefault(AgentUsageTotals())
+      later {
+        sidebar.show(AgentSidebarState(title, AiSettings.effectiveModel, used, AiSettings.agentContextTokens, counted, chat, today, month, all, changed, chats, current))
+      }
+    }
+  }
+
+  /** Counts the changed lines of each file of [originals] against the file now. Call it on a pooled thread. */
+  private fun countChanges(): List<AgentFileChange> {
+    val base = project.basePath?.let { "$it/" }.orEmpty()
+    val counted = synchronized(originals) { LinkedHashMap(originals) }.map { (path, before) ->
+      val after = runCatching { runReadActionBlocking {
+        LocalFileSystem.getInstance().findFileByNioFile(path)?.let { file -> FileDocumentManager.getInstance().getDocument(file)?.text } ?: if (Files.exists(path)) Files.readString(path) else null
+      } }.getOrNull()
+      AgentFileChange.of(path.toString().removePrefix(base), before, after)
+    }
+    // The files of a restored chat have no text from before, so they keep their counts.
+    val names = counted.map { it.path }.toSet()
+    return files.filter { it.path !in names } + counted.filter { it.added + it.removed > 0 || it.created }
+  }
+
+  /** Shows the changes of the agent in [change] as a diff, or opens the file when the text from before is not known. */
+  private fun showFileChange(change: AgentFileChange) {
+    val path = Path.of(change.path).let { if (it.isAbsolute) it else Path.of(project.basePath ?: "").resolve(it) }
+    val known = synchronized(originals) { originals.containsKey(path) }
+    val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)
+    if (!known || file == null) {
+      openFile(path.toString())
+      return
+    }
+    val factory = com.intellij.diff.DiffContentFactory.getInstance()
+    val before = factory.create(project, synchronized(originals) { originals[path] }.orEmpty(), file.fileType)
+    val request = com.intellij.diff.requests.SimpleDiffRequest(change.path, before, factory.create(project, file),
+                                                                 DataBundle.message("agent.side.diff.before"), DataBundle.message("agent.side.diff.now"))
+    com.intellij.diff.DiffManager.getInstance().showDiff(project, request)
+  }
+
   /** Saves the chat on a pooled thread. Call it on the EDT. */
   private fun save() {
     if (parts.isEmpty()) return
     val chat = AgentSavedChat(chatId, chatTitle, chatCreated, System.currentTimeMillis(), session.messages, parts.toList(), attached.map { it.toString() },
-                              session.usage)
+                              session.usage, files)
     ApplicationManager.getApplication().executeOnPooledThread {
       runCatching { store.save(chat) }.onFailure { com.intellij.openapi.diagnostic.Logger.getInstance(AgentPanel::class.java).warn("Cannot save the agent chat", it) }
+      later { refreshSidebar() }
     }
   }
 
@@ -413,6 +516,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   /** The status line and its tooltip, for the tests. */
   val statusText: String get() = status.text
   val statusTooltip: String? get() = status.toolTipText
+  internal val sidebarTexts: List<String> get() = sidebar.texts
 
   @get:org.jetbrains.annotations.VisibleForTesting
   val isRunning: Boolean get() = running != null
@@ -511,6 +615,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     chatId = newId()
     chatTitle = ""
     chatCreated = System.currentTimeMillis()
+    refreshSidebar()
   }
 
   private fun submit() {
@@ -694,7 +799,9 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     finally {
       val changes = host.changes()
       val spent = session.usage.minus(start)
+      val counted = if (changes.isEmpty()) null else countChanges()
       later {
+        counted?.let { files = it }
         if (spent.requests > 0) append(DataBundle.message("agent.usage.task", spent.requests, usageText(spent)) + "\n\n", Style.TOOL)
         if (changes.isNotEmpty()) showChanges(changes, label)
         save()
@@ -715,7 +822,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     val host = AiSettings.agentSshHost
     val folder = AiSettings.agentSshFolder
     val plan = mode.item == AgentMode.PLAN
-    val ideHost = IdeAgentHost(project, { mode.item }, { cancelled.get() }, webAllowed, mcpAllowed, runAllowed) { output ->
+    val ideHost = IdeAgentHost(project, { mode.item }, { cancelled.get() }, webAllowed, mcpAllowed, runAllowed, originals) { output ->
       val line = output.lines().lastOrNull { it.isNotBlank() }?.trim() ?: return@IdeAgentHost
       later { if (running != null) status.text = DataBundle.message("agent.status.output", line.take(120)) }
     }
@@ -826,7 +933,13 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     }
     if (failed.isEmpty()) append(DataBundle.message("agent.reverted", changes.size) + "\n\n", Style.TOOL)
     else append(failed.joinToString("\n", postfix = "\n\n"), Style.ERROR)
-    save()
+    ApplicationManager.getApplication().executeOnPooledThread {
+      val counted = countChanges()
+      later {
+        files = counted
+        save()
+      }
+    }
   }
 
   private fun summary(arguments: String): String {
@@ -903,6 +1016,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
 
   private companion object {
     const val COMPACT_COMMAND = "/compact"
+    const val SIDEBAR_KEY = "restudio.data.ai.agent.sidebar"
     const val RESULT_LINES = 4
     val THINKING_COLOR = JBColor(java.awt.Color(0x8A, 0x5C, 0xC0), java.awt.Color(0xB0, 0x8C, 0xE0))
     val CODE_BACKGROUND = JBColor(java.awt.Color(0xF2, 0xF3, 0xF5), java.awt.Color(0x2B, 0x2D, 0x30))
@@ -926,6 +1040,8 @@ class IdeAgentHost(
   private val mcpAllowed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet(),
   /** The run configurations that the user allowed for the chat. */
   private val runAllowed: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet(),
+  /** The text of each file before the first change of the chat. Null is a new file. */
+  private val originals: MutableMap<Path, String?> = java.util.Collections.synchronizedMap(LinkedHashMap()),
   private val progress: (String) -> Unit = {},
 ) : AgentHost {
   override fun onCommandOutput(text: String) = progress(text)
@@ -996,6 +1112,7 @@ class IdeAgentHost(
 
   override fun writeText(path: Path, text: String) {
     synchronized(changed) { if (path !in changed) changed[path] = Files.exists(path) }
+    synchronized(originals) { if (!originals.containsKey(path)) originals[path] = if (Files.exists(path)) runCatching { readText(path) }.getOrNull() else null }
     ApplicationManager.getApplication().invokeAndWait({
       WriteCommandAction.runWriteCommandAction(project, DataBundle.message("agent.edit.command"), null, {
         val existing = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)

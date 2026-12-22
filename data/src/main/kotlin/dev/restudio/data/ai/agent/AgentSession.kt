@@ -90,10 +90,12 @@ class AgentSession {
     usage = AgentUsageTotals()
   }
 
-  /** Puts back a saved conversation. */
+  /** Puts back a saved conversation. The context use is an estimate until the next answer of the service. */
   fun restore(messages: List<AgentMessage>) = synchronized(history) {
     history.clear()
     history.addAll(messages)
+    usedTokens = scaled(history.sumOf(::estimate))
+    countedTokens = false
   }
 
   /**

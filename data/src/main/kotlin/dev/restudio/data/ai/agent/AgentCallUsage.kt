@@ -91,6 +91,11 @@ data class AgentUsageTotals(
                             serviceCost + (usage.cost ?: 0.0))
   }
 
+  /** The sum of this usage and [other], for example of two days. */
+  fun add(other: AgentUsageTotals) = AgentUsageTotals(requests + other.requests, input + other.input, output + other.output,
+                                                      cachedInput + other.cachedInput, reasoning + other.reasoning, cost + other.cost,
+                                                      unpriced + other.unpriced, cacheWrite + other.cacheWrite, serviceCost + other.serviceCost)
+
   /** The usage from [start] to this one, for example the usage of one task. */
   fun minus(start: AgentUsageTotals) = AgentUsageTotals(requests - start.requests, input - start.input, output - start.output,
                                                         cachedInput - start.cachedInput, reasoning - start.reasoning, cost - start.cost,

@@ -85,7 +85,8 @@ class AgentPanelTest : BasePlatformTestCase() {
       // Without prices in the settings, the panel shows the cost of the service.
       panel.sendForTest("Do it.")
       waitUntil(panel) { !panel.isRunning }
-      assertEquals("Context 13.0k / 100.0k (13%) · in 12.4k · out 600 (cached 8.0k) · $0.0031", panel.statusText)
+      // The side panel shows the tokens, so the status line has the context and the cost.
+      assertEquals("Context 13.0k / 100.0k (13%) · $0.0031", panel.statusText)
       assertTrue(panel.transcriptText, panel.transcriptText.contains("This task: 1 model calls · in 12.4k · out 600 (cached 8.0k) · $0.0031"))
       assertTrue(panel.statusTooltip.orEmpty(), panel.statusTooltip.orEmpty().contains("Cost of the service: $0.0031"))
 
@@ -95,7 +96,16 @@ class AgentPanelTest : BasePlatformTestCase() {
       properties.setValue("restudio.data.ai.price.output", "4")
       panel.sendForTest("Again.")
       waitUntil(panel) { !panel.isRunning }
-      assertTrue(panel.statusText, panel.statusText.endsWith("in 24.8k · out 1.2k (cached 16.0k) · $0.0107"))
+      assertTrue(panel.statusText, panel.statusText.endsWith("(13%) · $0.0107"))
+
+      // The side panel shows the session, its context, its cost and the cost of today from the ledger.
+      waitUntil(panel) { panel.sidebarTexts.any { "This chat: <b>$0.0107</b>" in it } }
+      val texts = panel.sidebarTexts
+      // The panel opens the last saved chat of the project, so the title can come from another test.
+      assertTrue(texts.toString(), texts[0].isNotEmpty() && texts[0] in texts.drop(4))
+      assertEquals("test", texts[1])
+      assertEquals("Context 13.0k / 100.0k (13%)", texts[2])
+      assertTrue(texts[3], "in 24.8k · out 1.2k · cached 16.0k · 2 calls" in texts[3] && "Today: <b>$" in texts[3])
     }
     finally {
       Disposer.dispose(panel)

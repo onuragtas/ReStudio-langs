@@ -52,10 +52,12 @@ class AgentUiTest {
         """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"edit_file","arguments":""}}]}}]}""",
         """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"path\":\"README.txt\",\"old_text\":\"data UI test project.\",\"new_text\":\"agent test project.\"}"}}]}}]}""",
         """{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}""",
+        """{"choices":[],"usage":{"prompt_tokens":5200,"completion_tokens":120,"prompt_tokens_details":{"cached_tokens":3000},"cost":0.0021}}""",
       )
       else listOf(
         """{"choices":[{"index":0,"delta":{"content":"Done: README.txt has the new text."}}]}""",
         """{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}""",
+        """{"choices":[],"usage":{"prompt_tokens":5600,"completion_tokens":40,"prompt_tokens_details":{"cached_tokens":5100},"cost":0.0008}}""",
       )
       exchange.responseHeaders.add("Content-Type", "text/event-stream")
       exchange.sendResponseHeaders(200, 0)
@@ -94,8 +96,15 @@ class AgentUiTest {
         check("\"tool_call_id\":\"call_1\"" in requests[1] && "Changed README.txt." in requests[1]) { requests[1] }
         waitFor("The changed files show", 10.seconds, getter = { transcript.text }) { "Changed files:" in it && "Revert These Changes" in it }
         check("README.txt" in transcript.text.substringAfter("Changed files:")) { transcript.text }
+        // The side panel shows the cost of the chat and the changed file with its line counts.
+        val files = ui.x("//div[@class='JBList' and @accessiblename='Modified files']")
+        waitFor("The side panel shows the changed file", 20.seconds) { files.present() && files.getAllTexts().any { "README.txt" in it.text } }
+        waitFor("The status line shows the cost", 20.seconds) { ui.xx("//div[@class='JBLabel']").list().any { label -> label.getAllTexts().any { "$0.0029" in it.text } } }
         Thread.sleep(1000)
         ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-window.png"))
+        files.getAllTexts().first { "README.txt" in it.text }.click()
+        Thread.sleep(3000)
+        ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-file-diff.png"))
 
         // The chat is saved. A new chat clears the panel, and the history opens the saved chat again.
         // The toolbar enables "New Chat" a moment after the task ends, so the test clicks again until the panel is empty.

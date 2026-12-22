@@ -26,6 +26,8 @@ data class AgentSavedChat(
   val attached: List<String> = emptyList(),
   /** The model calls, the tokens and the cost of the chat. */
   val usage: AgentUsageTotals = AgentUsageTotals(),
+  /** The files that the agent changed in the chat. */
+  val files: List<AgentFileChange> = emptyList(),
 )
 
 /** The chats of one project, one JSON file for each chat in [folder]. */
@@ -99,6 +101,16 @@ class AgentChatStore(private val folder: Path) {
       })
       add("attached", JsonArray().apply { chat.attached.forEach(::add) })
       add("usage", chat.usage.toJson())
+      add("files", JsonArray().apply {
+        chat.files.forEach { change ->
+          add(JsonObject().apply {
+            addProperty("path", change.path)
+            addProperty("added", change.added)
+            addProperty("removed", change.removed)
+            addProperty("created", change.created)
+          })
+        }
+      })
     }
 
     fun fromJson(json: JsonObject): AgentSavedChat {
@@ -129,6 +141,11 @@ class AgentChatStore(private val folder: Path) {
         transcript,
         json.getAsJsonArray("attached")?.map { it.asString } ?: emptyList(),
         AgentUsageTotals.fromJson(json.get("usage")?.takeIf { it.isJsonObject }?.asJsonObject),
+        json.getAsJsonArray("files")?.mapNotNull { element ->
+          val change = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
+          AgentFileChange(change.text("path") ?: return@mapNotNull null, change.get("added")?.asInt ?: 0, change.get("removed")?.asInt ?: 0,
+                          change.get("created")?.asBoolean == true)
+        } ?: emptyList(),
       )
     }
   }

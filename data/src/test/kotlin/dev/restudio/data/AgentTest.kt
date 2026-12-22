@@ -241,7 +241,8 @@ class AgentTest : TestCase() {
         dev.restudio.data.ai.agent.AgentTranscriptPart("FILE", "a.txt", "/project/a.txt"),
       )
       val first = dev.restudio.data.ai.agent.AgentSavedChat("one", "First", 1, 10, messages, transcript, listOf("/tmp/trace.pcap"),
-                                                            dev.restudio.data.ai.agent.AgentUsageTotals(3, 45_000, 900, 20_000, 100, 0.0123, 1, 500, 0.011))
+                                                            dev.restudio.data.ai.agent.AgentUsageTotals(3, 45_000, 900, 20_000, 100, 0.0123, 1, 500, 0.011),
+                                                            listOf(dev.restudio.data.ai.agent.AgentFileChange("a.txt", 3, 1, false)))
       store.save(first)
       store.save(first.copy(id = "two", title = "Second", updated = 20, messages = emptyList()))
       assertEquals(listOf("two", "one"), store.list().map { it.id })
@@ -883,6 +884,45 @@ class AgentTest : TestCase() {
     finally {
       server.stop(0)
     }
+  }
+
+  fun `test the ledger adds the usage of each day`() {
+    val folder = Files.createTempDirectory("ledger")
+    try {
+      val ledger = dev.restudio.data.ai.agent.AgentLedger(folder.resolve("usage.json"))
+      val today = java.time.LocalDate.of(2026, 12, 22)
+      val call = dev.restudio.data.ai.agent.AgentUsageTotals(1, 1000, 100, 200, 0, 0.01, 0)
+      ledger.add(call, today)
+      ledger.add(call, today)
+      ledger.add(call, today.minusDays(1))
+      ledger.add(call, java.time.LocalDate.of(2026, 11, 30))
+      // A delta without calls changes nothing.
+      ledger.add(dev.restudio.data.ai.agent.AgentUsageTotals(), today)
+      assertEquals(2, ledger.day(today).requests)
+      assertEquals(0.02, ledger.day(today).cost, 1e-9)
+      assertEquals(3, ledger.month(today).requests)
+      assertEquals(4, ledger.total().requests)
+      assertEquals(4000L, dev.restudio.data.ai.agent.AgentLedger(folder.resolve("usage.json")).total().input)
+    }
+    finally {
+      folder.toFile().deleteRecursively()
+    }
+  }
+
+  fun `test the line counts of a changed file`() {
+    val change = dev.restudio.data.ai.agent.AgentFileChange.of("src/a.kt", "one\ntwo\nthree\n", "one\nTWO\nthree\nfour\n")
+    assertEquals(dev.restudio.data.ai.agent.AgentFileChange("src/a.kt", 2, 1, false), change)
+    assertEquals(dev.restudio.data.ai.agent.AgentFileChange("b.kt", 2, 0, true), dev.restudio.data.ai.agent.AgentFileChange.of("b.kt", null, "x\ny"))
+    assertEquals(dev.restudio.data.ai.agent.AgentFileChange("c.kt", 0, 0, false), dev.restudio.data.ai.agent.AgentFileChange.of("c.kt", "same\r\n", "same\n"))
+    assertEquals("5m", dev.restudio.data.ai.agent.AgentSidebar.ago(0, 5 * 60_000))
+    assertEquals("2d", dev.restudio.data.ai.agent.AgentSidebar.ago(0, 2 * 24 * 3_600_000L + 1))
+  }
+
+  fun `test a restored chat estimates its context`() {
+    val session = AgentSession()
+    session.restore(listOf(AgentMessage(AgentRole.USER, "x".repeat(4000)), AgentMessage(AgentRole.ASSISTANT, "y".repeat(400))))
+    assertFalse(session.countedTokens)
+    assertTrue(session.usedTokens.toString(), session.usedTokens in 1_000..1_200)
   }
 
   fun `test the usage texts and the typed prices`() {
