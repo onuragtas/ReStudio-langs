@@ -15,12 +15,6 @@ import java.time.Instant
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
-@Remote("javax.swing.JTabbedPane")
-interface RemoteTabbedPane {
-  fun indexOfTab(title: String): Int
-  fun setSelectedIndex(index: Int)
-}
-
 /**
  * The log view on a Kibana data view: the table, the histogram, the field list, a query and a filter. The test runs
  * only with `-Prestudio.data.docker=true`.

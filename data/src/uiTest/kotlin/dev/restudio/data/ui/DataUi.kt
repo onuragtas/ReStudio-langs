@@ -206,6 +206,12 @@ fun Driver.openConnectionDialog() {
   }
 }
 
+@com.intellij.driver.client.Remote("javax.swing.JTabbedPane")
+interface RemoteTabbedPane {
+  fun indexOfTab(title: String): Int
+  fun setSelectedIndex(index: Int)
+}
+
 /** Selects the tab [title] of the tabbed panes of the editors that have it. */
 fun com.intellij.driver.client.Driver.selectTab(title: String) {
   val panes = ui.xx("//div[@class='EditorsSplitters']//div[@class='JBTabbedPane']").list()
