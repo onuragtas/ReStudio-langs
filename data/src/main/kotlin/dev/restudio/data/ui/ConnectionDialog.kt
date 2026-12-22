@@ -150,12 +150,13 @@ class ConnectionDialog(
         kindBox.addItemListener { listener(invoke()) }
       }
     }
-    // Graylog has no database or space.
-    row(databaseLabel) { textField().bindText(config::database).align(AlignX.FILL) }.visibleIf(server and kindIs(DataKind.GRAYLOG).not()).enabledIf(noUrl)
+    // Graylog and Grafana have no database or space.
+    row(databaseLabel) { textField().bindText(config::database).align(AlignX.FILL) }.visibleIf(server and kindIs(DataKind.GRAYLOG, DataKind.GRAFANA).not()).enabledIf(noUrl)
     row("") { comment(DataBundle.message("dialog.kibana.space.comment")) }.visibleIf(kindIs(DataKind.KIBANA))
     row(DataBundle.message("dialog.user")) { textField().bindText(config::user).align(AlignX.FILL) }.visibleIf(server)
     row("") { comment(DataBundle.message("dialog.elastic.key.comment")) }.visibleIf(server and kindIs(DataKind.ELASTICSEARCH, DataKind.KIBANA))
     row("") { comment(DataBundle.message("dialog.graylog.token.comment")) }.visibleIf(server and kindIs(DataKind.GRAYLOG))
+    row("") { comment(DataBundle.message("dialog.grafana.token.comment")) }.visibleIf(server and kindIs(DataKind.GRAFANA))
     row(DataBundle.message("dialog.login")) {
       // The list has the sources that fit the type. Another type can remove the selected one.
       fun sources(kind: DataKind) = LoginSource.entries.filter { it.fits(kind) || it == LoginSource.PASSWORD }

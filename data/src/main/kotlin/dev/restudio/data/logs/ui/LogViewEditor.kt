@@ -155,6 +155,7 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
     }
     language.addActionListener {
       val selected = language.selectedItem as? QueryLanguage ?: return@addActionListener
+      queryField.setLanguage(selected)
       if (selected != layout.language) saveLayout { it.copy(language = selected) }
     }
     object : DumbAwareAction() {
@@ -251,6 +252,7 @@ class LogViewEditor(project: Project, file: SourceFile) : SourceEditor(project, 
       language.model = javax.swing.DefaultComboBoxModel(languagesOf.toTypedArray())
       val preferred = layout.language?.takeIf { it in languagesOf } ?: stream.savedLanguage?.takeIf { it in languagesOf } ?: languagesOf.first()
       language.selectedItem = preferred
+      queryField.setLanguage(preferred)
       if (layout.columns.isEmpty()) layout = layout.copy(columns = defaultColumns(names))
       if (layout.query.isEmpty() && layout.filters.isEmpty()) layout = layout.copy(query = stream.savedQuery, filters = savedFilters)
       queryField.text = layout.query

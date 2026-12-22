@@ -106,6 +106,7 @@ class McpTools(
     ))
     McpLogTools.definitions { name, description, properties, required -> tool(name, description, properties, *required) }.forEach(::add)
     McpStoreTools.definitions { name, description, properties, required -> tool(name, description, properties, *required) }.forEach(::add)
+    McpGrafanaTools.definitions { name, description, properties, required -> tool(name, description, properties, *required) }.forEach(::add)
     providers().forEach { provider -> provider.definitions().forEach(::add) }
   }
 
@@ -119,6 +120,7 @@ class McpTools(
     "read_key" -> readKey(find(arguments.text("connection")), arguments.text("key"))
     in McpLogTools.ALL -> logs(find(arguments.text("connection")), name, arguments)
     in McpStoreTools.ALL -> stores(find(arguments.text("connection")), name, arguments)
+    in McpGrafanaTools.ALL -> grafana(find(arguments.text("connection")), name, arguments)
     else -> providers().firstOrNull { name in it.names }?.call(name, arguments) ?: throw McpToolError("Unknown tool: $name")
   }
 
@@ -258,7 +260,7 @@ class McpTools(
 
   /** Runs the log tool [name]. The streams and the fields need the names, the records and the counts need the row values. */
   private fun logs(config: ConnectionConfig, name: String, arguments: JsonObject): JsonElement {
-    if (!config.kind.hasLogs) throw McpToolError("${config.kind.displayName} has no log search. Use a Kibana, Graylog, Elasticsearch or OpenSearch connection.")
+    if (!config.kind.hasLogs) throw McpToolError("${config.kind.displayName} has no log search. Use a Kibana, Graylog, Elasticsearch, OpenSearch or Grafana (Loki) connection.")
     if (name !in McpLogTools.NAME_TOOLS) checkValues(config)
     return withSession(config) { session ->
       val logs = (session as? LogSession)?.logs ?: throw McpToolError("${config.kind.displayName} has no log search.")
@@ -280,6 +282,17 @@ class McpTools(
     }
     if (name !in McpStoreTools.NAME_TOOLS) checkValues(config)
     return withSession(config) { session -> McpStoreTools.call(name, session, arguments) }
+  }
+
+  /** Runs the Grafana tool [name]. The data sources and the metric names need the names access, a query the row values. */
+  private fun grafana(config: ConnectionConfig, name: String, arguments: JsonObject): JsonElement {
+    if (config.kind != DataKind.GRAFANA) {
+      throw McpToolError("$name needs a Grafana connection, and \"${config.name}\" is ${config.kind.displayName}.")
+    }
+    if (name !in McpGrafanaTools.NAME_TOOLS) checkValues(config)
+    return withSession(config) { session ->
+      McpGrafanaTools.call(name, session as? dev.restudio.data.grafana.GrafanaSession ?: throw McpToolError("$name needs a Grafana connection."), arguments)
+    }
   }
 
   private fun checkValues(config: ConnectionConfig) {

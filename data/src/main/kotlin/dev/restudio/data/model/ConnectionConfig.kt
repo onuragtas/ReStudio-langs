@@ -48,10 +48,11 @@ enum class DataKind(
   CONSUL("Consul", 8500, hasConsole = false),
   KIBANA("Kibana / OpenSearch Dashboards", 5601, multiHost = true),
   GRAYLOG("Graylog", 9000, multiHost = true, hasConsole = false),
-  RABBITMQ("RabbitMQ", 15672, multiHost = true);
+  RABBITMQ("RabbitMQ", 15672, multiHost = true),
+  GRAFANA("Grafana", 3000, hasConsole = false);
 
   /** True for a source that holds log records and opens them in the log view. */
-  val hasLogs: Boolean get() = this == ELASTICSEARCH || this == KIBANA || this == GRAYLOG
+  val hasLogs: Boolean get() = this == ELASTICSEARCH || this == KIBANA || this == GRAYLOG || this == GRAFANA
 
   fun adapter(): DataAdapter = when (this) {
     POSTGRESQL -> JdbcAdapter(JdbcDialect.POSTGRESQL)
@@ -68,6 +69,7 @@ enum class DataKind(
     KIBANA -> KibanaAdapter()
     GRAYLOG -> GraylogAdapter()
     RABBITMQ -> dev.restudio.data.rabbitmq.RabbitAdapter()
+    GRAFANA -> dev.restudio.data.grafana.GrafanaAdapter()
   }
 
   override fun toString(): String = displayName

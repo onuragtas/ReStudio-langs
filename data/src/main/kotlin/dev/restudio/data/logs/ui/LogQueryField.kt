@@ -53,6 +53,11 @@ class LogQueryField(project: Project, private val fields: () -> Collection<Strin
   /** True while the completion popup is open. Then Enter picks a value and does not start the search. */
   val completing: Boolean get() = component.editor?.let { LookupManager.getActiveLookup(it) } != null
 
+  /** Shows the example of [language] in the empty field. */
+  fun setLanguage(language: QueryLanguage) {
+    component.setPlaceholder(DataBundle.message(if (language == QueryLanguage.LOGQL) "logs.query.placeholder.logql" else "logs.query.placeholder"))
+  }
+
   /** Forgets the cached values, for example after a change of the stream. */
   fun clearCache() = cache.clear()
 
@@ -76,6 +81,10 @@ class LogQueryField(project: Project, private val fields: () -> Collection<Strin
      * parentheses.
      */
     fun withTerm(query: String, field: String, value: String, negate: Boolean, language: QueryLanguage): String {
+      // LogQL has no AND: a condition is one more step of the pipeline.
+      if (language == QueryLanguage.LOGQL) {
+        return (query.trim() + " | " + field + (if (negate) "!=" else "=") + "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"").trim()
+      }
       val kql = language == QueryLanguage.KQL
       val term = field + ":" + "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
       val condition = if (negate) (if (kql) "not " else "NOT ") + term else term

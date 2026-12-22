@@ -56,7 +56,11 @@ internal object KindWords {
     return words(name).asReversed().firstNotNullOfOrNull { WORDS[it] }
   }
 
-  fun ofPort(port: Int?): DataKind? = DataKind.entries.firstOrNull { it.defaultPort == port && port != 0 }
+  /**
+   * The kind whose default port is [port]. Grafana is not in the guess: its port 3000 is also the usual port of a web
+   * application, so a port alone does not name it.
+   */
+  fun ofPort(port: Int?): DataKind? = DataKind.entries.firstOrNull { it.defaultPort == port && port != 0 && it != DataKind.GRAFANA }
 
   /** The only kind that [text] names, or null when it names none or more than one. */
   fun onlyOne(text: String): DataKind? = Regex("[A-Za-z0-9]+").findAll(text).mapNotNullTo(HashSet()) { WORDS[it.value.lowercase()] }.singleOrNull()

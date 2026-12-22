@@ -40,7 +40,10 @@ enum class QueryLanguage(val displayName: String) {
   LUCENE("Lucene"),
 
   /** The search syntax of Graylog. It is near to Lucene. */
-  GRAYLOG("Graylog");
+  GRAYLOG("Graylog"),
+
+  /** The query language of Loki. A text without a stream selector is a line filter. */
+  LOGQL("LogQL");
 
   override fun toString() = displayName
 }
@@ -212,7 +215,7 @@ interface LogSession {
 /** The level fields and the trace fields that the view looks for, in this order. */
 object LogFields {
   val LEVEL = listOf("level", "log.level", "severity", "loglevel", "log_level", "levelname", "level_name", "lvl")
-  val MESSAGE = listOf("message", "msg", "log", "full_message", "event.original")
+  val MESSAGE = listOf("message", "msg", "log", "full_message", "event.original", "line")
   val TRACE = listOf("trace_id", "traceId", "trace.id", "traceID", "trace", "otelTraceID", "dd.trace_id", "x_request_id", "request_id", "requestId", "correlation_id", "correlationId")
   val CONTEXT = listOf("kubernetes.pod.name", "kubernetes.pod_name", "pod", "host.name", "hostname", "host", "source", "service.name", "service", "container.name", "container_name", "app", "application")
 

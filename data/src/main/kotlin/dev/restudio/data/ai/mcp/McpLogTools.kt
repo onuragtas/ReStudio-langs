@@ -39,7 +39,7 @@ object McpLogTools {
   val ALL = NAME_TOOLS + setOf("search_logs", "log_histogram", "log_field_values", "log_context")
 
   fun definitions(tool: (String, String, JsonObject, Array<String>) -> JsonObject): List<JsonObject> {
-    val connection = string("The id or the name of a Kibana, Graylog, Elasticsearch or OpenSearch connection.")
+    val connection = string("The id or the name of a Kibana, Graylog, Elasticsearch, OpenSearch or Grafana (Loki) connection.")
     val stream = string("The id or the title of the stream from list_log_streams. For Elasticsearch, an index pattern such as logs-* works too. " +
                         "Without it, Graylog searches all messages. Another source needs it when it has more than one stream.")
     val range = arrayOf(
@@ -48,7 +48,7 @@ object McpLogTools {
       "to" to string("The end, in the same forms as from. The default is now."),
     )
     val query = arrayOf(
-      "query" to string("The search text in the language of the stream: KQL or Lucene for Kibana and Elasticsearch, the Graylog syntax for Graylog. Empty means all records. " +
+      "query" to string("The search text in the language of the stream: KQL or Lucene for Kibana and Elasticsearch, the Graylog syntax for Graylog, LogQL for Grafana Loki. Empty means all records. " +
                           "Graylog and Elasticsearch refuse a leading wildcard (field:*text*) by default. Search an exact quoted value " +
                           "(field:\"text\") or a word of the message field instead."),
       "language" to string("kql, lucene or graylog. The default is the first language of the source."),
