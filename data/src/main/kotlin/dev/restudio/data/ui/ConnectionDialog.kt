@@ -487,7 +487,8 @@ class ConnectionDialog(
       return ValidationInfo(DataBundle.message("dialog.error.url", config.kind.urlSchemes.joinToString()), urlField)
     }
     if (config.usesTunnel && (config.usesUrl || config.endpoints().size > 1)) return ValidationInfo(DataBundle.message("ssh.error.cluster"))
-    if (!config.kind.usesFile && portText.toIntOrNull() !in 1..65535) return ValidationInfo(DataBundle.message("dialog.error.port"))
+    // SQLite and Kubernetes have no port: their default port is 0 and the dialog hides the field.
+    if (config.kind.defaultPort > 0 && portText.toIntOrNull() !in 1..65535) return ValidationInfo(DataBundle.message("dialog.error.port"))
     if (config.kind.usesFile && config.file.isBlank()) return ValidationInfo(DataBundle.message("dialog.error.file"))
     if (config.usesSsh && sshPortField.text.trim().toIntOrNull() !in 1..65535) return ValidationInfo(DataBundle.message("dialog.error.port"))
     if (config.sshEnabled && config.sshHost.isBlank() && !config.kind.usesFile) return ValidationInfo(DataBundle.message("dialog.error.ssh.host"))
