@@ -23,6 +23,7 @@ import dev.restudio.data.logs.ui.LogViewEditor
 import dev.restudio.data.model.ConnectionConfig
 import dev.restudio.data.model.DataKind
 import dev.restudio.data.model.DataSessions
+import dev.restudio.data.rabbitmq.RabbitSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,9 +49,15 @@ internal fun openSourceNode(project: Project, config: ConnectionConfig, node: Da
     config.kind == DataKind.KUBERNETES && node.path.containsKey(dev.restudio.data.k8s.KubernetesSession.NAME) -> SourceTab.K8S_RESOURCE
     config.kind == DataKind.KUBERNETES && node.path.containsKey(dev.restudio.data.k8s.KubernetesSession.KIND) -> SourceTab.K8S_LIST
     config.kind == DataKind.KUBERNETES && node.path.containsKey(dev.restudio.data.k8s.KubernetesSession.FORWARDS) -> SourceTab.K8S_FORWARDS
+    config.kind == DataKind.RABBITMQ && node.path.containsKey(RabbitSession.QUEUE) -> SourceTab.RABBIT_QUEUE
+    config.kind == DataKind.RABBITMQ && node.path.containsKey(RabbitSession.EXCHANGE) -> SourceTab.RABBIT_EXCHANGE
+    config.kind == DataKind.RABBITMQ && node.path[RabbitSession.FOLDER] == RabbitSession.OVERVIEW -> SourceTab.RABBIT_OVERVIEW
+    config.kind == DataKind.RABBITMQ && node.path.containsKey(RabbitSession.FOLDER) -> SourceTab.RABBIT_LIST
     else -> return false
   }
-  SourceFile.open(project, tab, config.id, config.name, node, node.name)
+  // A list of a virtual host shows the virtual host in its title, because each virtual host has the same lists.
+  val vhost = node.path[RabbitSession.VHOST]?.takeIf { tab == SourceTab.RABBIT_LIST }
+  SourceFile.open(project, tab, config.id, config.name, node, if (vhost != null) "${node.name} ($vhost)" else node.name)
   return true
 }
 

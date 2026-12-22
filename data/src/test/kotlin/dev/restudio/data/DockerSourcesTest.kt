@@ -159,6 +159,34 @@ class DockerSourcesTest : BasePlatformTestCase() {
         assertEquals("order.paid", message.get("routing_key").asString)
         assertEquals("test", message.getAsJsonObject("properties").getAsJsonObject("headers").get("source").asString)
 
+        // The views of the management UI.
+        val roots = session.children(null)
+        assertEquals(listOf("Overview", "Connections", "Channels"), roots.take(3).map { it.name })
+        assertEquals(dev.restudio.data.api.NodeKind.VIEW, folders[0].kind)
+        assertEquals(dev.restudio.data.api.NodeKind.VIEW, session.children(folders[1]).single { it.name == "shop" }.kind)
+        val management = rabbit.management
+        val overview = retry(30) { management.overview().also { check(it.total == 2L) } }
+        assertEquals(1L, overview.objects["queues"])
+        assertTrue(overview.version.startsWith("4."))
+        assertTrue(management.nodes().single().running)
+        val row = management.queues("/", "ord").single()
+        assertEquals(listOf("D"), row.features)
+        assertEquals(2L, row.ready)
+        val detail = management.queue("/", "orders")
+        assertEquals(listOf("amq.default", "shop"), detail.bindings.map { it.source })
+        assertEquals("order.*", detail.bindings[1].routingKey)
+        assertTrue(detail.lengths.isNotEmpty())
+        val shop = management.exchange("/", "shop")
+        assertEquals("topic", shop.row.type)
+        assertEquals(listOf("orders"), shop.from.map { it.destination })
+        assertTrue(management.exchanges("/").any { it.name == "amq.topic" && "D" in it.features })
+        assertTrue(management.publish("/", "", "orders", "third"))
+        assertTrue(management.connections().isEmpty())
+        assertEquals("topic", mcp("rabbitmq_exchanges", """{"exchange":"shop"}""").get("type").asString)
+        assertEquals("orders", mcp("rabbitmq_queue", """{"queue":"orders"}""").getAsJsonArray("bindings")[1].asJsonObject.get("destination").asString)
+        assertEquals(1L, mcp("rabbitmq_overview", "{}").getAsJsonObject("objects").get("queues").asLong)
+        assertEquals(0, mcp("rabbitmq_connections", """{"channels":true}""").getAsJsonArray("channels").size())
+
         assertEquals("The queue \"orders\" is empty.", (session.execute("purge orders") as QueryResult.Message).text)
         assertTrue(rabbit.queues("/").single { it.name == "orders" }.messages == 0L || retry(10) { check(rabbit.queues("/").single { it.name == "orders" }.messages == 0L) } == Unit)
       }

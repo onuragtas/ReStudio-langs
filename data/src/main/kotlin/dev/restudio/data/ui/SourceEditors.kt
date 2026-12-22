@@ -47,7 +47,7 @@ import javax.swing.JComponent
 import javax.swing.JPanel
 
 /** The editor tabs of MongoDB, Kafka and Elasticsearch. */
-enum class SourceTab { MONGO_COLLECTION, MONGO_SERVER, KAFKA_TOPIC, KAFKA_GROUP, ELASTIC_INDEX, LOGS, GRAYLOG_DASHBOARD, GRAFANA_QUERY, GRAFANA_DASHBOARD, GRAFANA_ALERTS, K8S_LIST, K8S_RESOURCE, K8S_FORWARDS }
+enum class SourceTab { MONGO_COLLECTION, MONGO_SERVER, KAFKA_TOPIC, KAFKA_GROUP, ELASTIC_INDEX, LOGS, GRAYLOG_DASHBOARD, GRAFANA_QUERY, GRAFANA_DASHBOARD, GRAFANA_ALERTS, K8S_LIST, K8S_RESOURCE, K8S_FORWARDS, RABBIT_OVERVIEW, RABBIT_LIST, RABBIT_QUEUE, RABBIT_EXCHANGE }
 
 /** One editor tab of a MongoDB, Kafka or Elasticsearch object. It is not a file on disk. */
 class SourceFile(val tab: SourceTab, val connectionId: String, val connectionName: String, val node: DataNode?, title: String) :
@@ -87,6 +87,10 @@ class SourceEditorProvider : FileEditorProvider, DumbAware {
       SourceTab.K8S_LIST -> KubeListEditor(project, source)
       SourceTab.K8S_RESOURCE -> KubeResourceEditor(project, source)
       SourceTab.K8S_FORWARDS -> KubeForwardsEditor(project, source)
+      SourceTab.RABBIT_OVERVIEW -> RabbitOverviewEditor(project, source)
+      SourceTab.RABBIT_LIST -> RabbitListEditor(project, source)
+      SourceTab.RABBIT_QUEUE -> RabbitQueueEditor(project, source)
+      SourceTab.RABBIT_EXCHANGE -> RabbitExchangeEditor(project, source)
     }
   }
 

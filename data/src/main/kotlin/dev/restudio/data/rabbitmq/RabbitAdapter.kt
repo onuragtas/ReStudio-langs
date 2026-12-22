@@ -46,20 +46,28 @@ class RabbitSession(private val client: ElasticClient, val version: String, priv
   /** The virtual host of the console. */
   val consoleVhost: String get() = defaultVhost
 
+  /** The reads and the changes of the views, as the management UI makes them. */
+  val management = RabbitManagement(client)
+
   override val consoleExtension: String = "rabbitmq"
 
   override fun children(parent: DataNode?): List<DataNode> = when {
-    parent == null -> vhosts().map { DataNode(NodeKind.DATABASE, it, mapOf(VHOST to it), detail = if (it == defaultVhost) DataBundle.message("rabbit.console.vhost") else null) }
+    parent == null -> listOf(
+      DataNode(NodeKind.VIEW, DataBundle.message("rabbit.node.overview"), mapOf(FOLDER to OVERVIEW), detail = version, leaf = true),
+      DataNode(NodeKind.VIEW, DataBundle.message("rabbit.node.connections"), mapOf(FOLDER to CONNECTIONS), leaf = true),
+      DataNode(NodeKind.VIEW, DataBundle.message("rabbit.node.channels"), mapOf(FOLDER to CHANNELS), leaf = true),
+    ) + vhosts().map { DataNode(NodeKind.DATABASE, it, mapOf(VHOST to it), detail = if (it == defaultVhost) DataBundle.message("rabbit.console.vhost") else null) }
+    // The folders of a virtual host are views too: a double-click opens the list of the management UI.
     parent.kind == NodeKind.DATABASE -> listOf(
-      DataNode(NodeKind.FOLDER, DataBundle.message("rabbit.node.queues"), parent.path + (FOLDER to QUEUES)),
-      DataNode(NodeKind.FOLDER, DataBundle.message("rabbit.node.exchanges"), parent.path + (FOLDER to EXCHANGES)),
+      DataNode(NodeKind.VIEW, DataBundle.message("rabbit.node.queues"), parent.path + (FOLDER to QUEUES)),
+      DataNode(NodeKind.VIEW, DataBundle.message("rabbit.node.exchanges"), parent.path + (FOLDER to EXCHANGES)),
     )
     parent.path[FOLDER] == QUEUES -> queues(parent.path.getValue(VHOST)).map { queue ->
       DataNode(NodeKind.COLLECTION, queue.name, parent.path - FOLDER + (QUEUE to queue.name),
                detail = DataBundle.message("rabbit.queue.detail", queue.messages, queue.consumers), leaf = true)
     }
     parent.path[FOLDER] == EXCHANGES -> exchanges(parent.path.getValue(VHOST)).map { (name, type) ->
-      DataNode(NodeKind.OTHER, name.ifEmpty { DEFAULT_EXCHANGE }, parent.path - FOLDER + (EXCHANGE to name), detail = type, leaf = true)
+      DataNode(NodeKind.VIEW, name.ifEmpty { DEFAULT_EXCHANGE }, parent.path - FOLDER + (EXCHANGE to name), detail = type, leaf = true)
     }
     else -> emptyList()
   }
@@ -178,9 +186,13 @@ class RabbitSession(private val client: ElasticClient, val version: String, priv
     const val VHOST = "vhost"
     const val QUEUE = "queue"
     const val EXCHANGE = "exchange"
-    private const val FOLDER = "rabbitFolder"
-    private const val QUEUES = "queues"
-    private const val EXCHANGES = "exchanges"
+    /** The path key of the views: [OVERVIEW], [CONNECTIONS], [CHANNELS], [QUEUES] or [EXCHANGES]. */
+    const val FOLDER = "rabbitFolder"
+    const val OVERVIEW = "overview"
+    const val CONNECTIONS = "connections"
+    const val CHANNELS = "channels"
+    const val QUEUES = "queues"
+    const val EXCHANGES = "exchanges"
     const val DEFAULT_EXCHANGE = "amq.default"
     private const val PREVIEW_COUNT = 10
     const val MAX_PEEK = 100

@@ -40,14 +40,15 @@ object McpStoreTools {
   val REDIS = setOf("redis_scan_keys", "redis_read_key")
   val KAFKA = setOf("kafka_topics", "kafka_consume", "kafka_groups", "kafka_group")
   val ELASTIC = setOf("es_indices", "es_mapping", "rabbitmq_queues", "graylog_dashboards")
-  val RABBIT = setOf("rabbitmq_queues", "rabbitmq_peek")
+  val RABBIT = setOf("rabbitmq_queues", "rabbitmq_peek", "rabbitmq_overview", "rabbitmq_queue", "rabbitmq_exchanges", "rabbitmq_connections")
   val GRAYLOG = setOf("graylog_dashboards", "graylog_dashboard")
   val ALL = REDIS + KAFKA + ELASTIC + RABBIT + GRAYLOG
   private const val MAX_INDICES = 500
   private const val MAX_FIELDS = 2000
 
   /** The tools that give only names and counts, not stored values. */
-  val NAME_TOOLS = setOf("redis_scan_keys", "kafka_topics", "kafka_groups", "kafka_group", "es_indices", "es_mapping")
+  val NAME_TOOLS = setOf("redis_scan_keys", "kafka_topics", "kafka_groups", "kafka_group", "es_indices", "es_mapping", "rabbitmq_queues", "rabbitmq_overview",
+                         "rabbitmq_queue", "rabbitmq_exchanges", "rabbitmq_connections")
 
   fun definitions(tool: (String, String, JsonObject, Array<String>) -> JsonObject): List<JsonObject> {
     val redis = string("The id or the name of a Redis connection.")
@@ -121,6 +122,26 @@ object McpStoreTools {
                  "count" to integer("The number of messages. The default is 10, the maximum ${dev.restudio.data.rabbitmq.RabbitSession.MAX_PEEK}."),
                  "full_values" to full),
            arrayOf("connection", "queue")),
+      tool("rabbitmq_overview", "Gives the overview of a RabbitMQ broker as the management UI shows it: the queued messages (ready, unacknowledged, " +
+           "total), the message rates per second, the counts of connections, channels, exchanges, queues and consumers, the alarms, and the " +
+           "nodes with their memory, disk, file descriptors, sockets and processes.",
+           props("connection" to rabbit), arrayOf("connection")),
+      tool("rabbitmq_queue", "Describes one RabbitMQ queue: its type, state, features (such as durable, TTL or dead-letter exchange), arguments " +
+           "and policy, its messages, the rates of the last ten minutes (incoming, deliver/get, ack), its consumers with their prefetch, and " +
+           "its bindings. It reads no message.",
+           props("connection" to rabbit, "queue" to string("The queue."), "vhost" to string("The virtual host.")),
+           arrayOf("connection", "queue")),
+      tool("rabbitmq_exchanges", "Lists the RabbitMQ exchanges of a virtual host with their types and rates. With exchange, it gives the bindings " +
+           "from that exchange and to it.",
+           props("connection" to rabbit, "vhost" to string("The virtual host."), "exchange" to string("One exchange, for its bindings.")),
+           arrayOf("connection")),
+      tool("rabbitmq_connections", "Lists the client connections of a RabbitMQ broker (user, virtual host, state, client, channels, traffic), " +
+           "or with channels true the channels (mode, prefetch, unacknowledged and unconfirmed messages, rates).",
+           props("connection" to rabbit, "channels" to JsonObject().apply {
+             addProperty("type", "boolean")
+             addProperty("description", "Lists the channels instead of the connections.")
+           }),
+           arrayOf("connection")),
     )
   }
 
@@ -427,6 +448,94 @@ object McpStoreTools {
           })
         }
       }
+      "rabbitmq_overview" -> {
+        val overview = session.management.overview()
+        JsonObject().apply {
+          addProperty("version", overview.version)
+          addProperty("erlang", overview.erlang)
+          addProperty("cluster", overview.cluster)
+          addProperty("ready", overview.ready)
+          addProperty("unacknowledged", overview.unacked)
+          addProperty("total", overview.total)
+          add("rates_per_second", JsonObject().apply { overview.rates.forEach { (key, value) -> addProperty(key, value) } })
+          add("objects", JsonObject().apply { overview.objects.forEach { (key, value) -> addProperty(key, value) } })
+          add("alarms", JsonArray().apply { overview.alarms.forEach { add(it) } })
+          add("nodes", JsonArray().apply {
+            session.management.nodes().forEach { node ->
+              add(JsonObject().apply {
+                addProperty("name", node.name)
+                addProperty("running", node.running)
+                addProperty("memory_used", node.memoryUsed)
+                addProperty("memory_limit", node.memoryLimit)
+                addProperty("memory_alarm", node.memoryAlarm)
+                addProperty("disk_free", node.diskFree)
+                addProperty("disk_free_limit", node.diskLimit)
+                addProperty("disk_alarm", node.diskAlarm)
+                addProperty("file_descriptors", "${node.fdUsed}/${node.fdTotal}")
+                addProperty("sockets", "${node.socketsUsed}/${node.socketsTotal}")
+                addProperty("processes", "${node.processesUsed}/${node.processesTotal}")
+                addProperty("uptime_ms", node.uptimeMillis)
+              })
+            }
+          })
+        }
+      }
+      "rabbitmq_queue" -> {
+        val queue = text(arguments, "queue") ?: throw McpToolError("queue is required.")
+        val detail = session.management.queue(vhost ?: session.consoleVhost, queue)
+        JsonObject().apply {
+          detail.fields.forEach { (key, value) -> addProperty(key.lowercase().replace(' ', '_'), value) }
+          add("consumers", JsonArray().apply {
+            detail.consumers.forEach { consumer ->
+              add(JsonObject().apply {
+                addProperty("tag", consumer.tag)
+                addProperty("channel", consumer.channel)
+                addProperty("ack_required", consumer.ackRequired)
+                addProperty("prefetch", consumer.prefetch)
+                addProperty("active", consumer.active)
+              })
+            }
+          })
+          add("bindings", bindings(detail.bindings))
+        }
+      }
+      "rabbitmq_exchanges" -> {
+        val host = vhost ?: session.consoleVhost
+        val exchange = text(arguments, "exchange")
+        if (exchange != null) {
+          val detail = session.management.exchange(host, exchange.takeIf { it != dev.restudio.data.rabbitmq.RabbitSession.DEFAULT_EXCHANGE }.orEmpty())
+          JsonObject().apply {
+            detail.fields.forEach { (key, value) -> addProperty(key.lowercase().replace(' ', '_'), value) }
+            add("bindings_from", bindings(detail.from))
+            add("bindings_to", bindings(detail.to))
+          }
+        }
+        else JsonObject().apply {
+          add("exchanges", JsonArray().apply {
+            session.management.exchanges(host).forEach { row ->
+              add(JsonObject().apply {
+                addProperty("exchange", row.name.ifEmpty { dev.restudio.data.rabbitmq.RabbitSession.DEFAULT_EXCHANGE })
+                addProperty("type", row.type)
+                addProperty("features", row.features.joinToString(" "))
+                addProperty("rate_in", row.rateIn)
+                addProperty("rate_out", row.rateOut)
+              })
+            }
+          })
+        }
+      }
+      "rabbitmq_connections" -> {
+        val channels = arguments.get("channels")?.asBoolean == true
+        val columns = if (channels) dev.restudio.data.rabbitmq.RabbitManagement.CHANNEL_COLUMNS else dev.restudio.data.rabbitmq.RabbitManagement.CONNECTION_COLUMNS
+        val rows = if (channels) session.management.channels() else session.management.connections()
+        JsonObject().apply {
+          add(if (channels) "channels" else "connections", JsonArray().apply {
+            rows.forEach { row ->
+              add(JsonObject().apply { columns.zip(row).forEach { (key, value) -> addProperty(key.replace(' ', '_').replace('/', '_'), value) } })
+            }
+          })
+        }
+      }
       else -> {
         val queue = text(arguments, "queue") ?: throw McpToolError("queue is required.")
         val full = arguments.get("full_values")?.asBoolean == true
@@ -446,6 +555,18 @@ object McpStoreTools {
           })
         }
       }
+    }
+  }
+
+  private fun bindings(list: List<dev.restudio.data.rabbitmq.RabbitBinding>) = JsonArray().apply {
+    list.forEach { binding ->
+      add(JsonObject().apply {
+        addProperty("source", binding.source)
+        addProperty("destination", binding.destination)
+        addProperty("destination_type", binding.destinationType)
+        addProperty("routing_key", binding.routingKey)
+        if (binding.arguments != "{}") addProperty("arguments", binding.arguments)
+      })
     }
   }
 
