@@ -53,9 +53,10 @@ class KubernetesUiTest {
         val databases = openDatabases()
         databases.open("k3s", "Namespaces", "shop", "Deployments", "logger")
         databases.doubleClickPath("k3s", "Namespaces", "shop", "Deployments", "logger", fullMatch = false)
+        // The "Databases" tool window on the right leaves a narrow editor, so the test closes it.
+        hideDatabases()
         val overview = ui.dataTable("//div[@class='EditorsSplitters']//div[@class='JBTable' and @accessiblename='Overview']")
         waitFor("The deployment shows its overview", 60.seconds, getter = { overview.rowCount() }, checker = { it >= 5 })
-        hideDatabases()
         Thread.sleep(1000)
         ScreenReference.paint(ui.x(window), UiTestIde.screenshotDir.resolve("k8s-deployment.png"))
         selectTab("Logs")

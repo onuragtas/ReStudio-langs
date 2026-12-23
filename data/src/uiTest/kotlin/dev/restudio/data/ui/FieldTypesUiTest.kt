@@ -125,6 +125,8 @@ class FieldTypesUiTest {
         val tree = openDatabases()
         tree.open("search", "typed")
         tree.doubleClickPath("search", "typed", fullMatch = false)
+        // The "Databases" tool window on the right leaves a narrow editor, so the test closes it.
+        hideDatabases()
         val table = ui.editorTable()
         waitRows(table, 1)
 

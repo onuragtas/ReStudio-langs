@@ -63,6 +63,8 @@ class ServerToolsUiTest {
         tree.open("cache")
         tree.rightClickPath("cache", fullMatch = false)
         ui.popupMenu().select("Redis Server…")
+        // The "Databases" tool window on the right leaves a narrow editor, so the test closes it.
+        hideDatabases()
         val tabs = ui.x("//div[@class='EditorsSplitters']//div[@class='JBTabbedPane']")
         fun texts() = tabs.getAllTexts().map { it.text }
         fun openTab(title: String) = tabs.getAllTexts().first { it.text == title }.click()
