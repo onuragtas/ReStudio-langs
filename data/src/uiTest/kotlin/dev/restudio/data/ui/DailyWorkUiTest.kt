@@ -144,6 +144,8 @@ class DailyWorkUiTest {
         tree.open("pg", "public", "tables", "stock")
         tree.rightClickPath("pg", fullMatch = false)
         ui.popupMenu().select("Database Server…")
+        // The "Databases" tool window on the right leaves a narrow editor, so the test closes it.
+        hideDatabases()
         val table = ui.dataTable("(//div[@class='EditorsSplitters']//div[@class='JBTabbedPane']//div[contains(@class, 'Table') and not(contains(@class, 'Header'))])[1]")
         fun sleeping() = table.content().toSortedMap().entries.firstOrNull { row -> row.value.values.any { "pg_sleep" in it } }?.key
         waitFor("The sessions have the long statement", 60.seconds) { runCatching { sleeping() }.getOrNull() != null }
