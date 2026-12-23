@@ -23,9 +23,9 @@ class DailyWorkUiTest {
     val db = ShopDatabase(project)
     UiTestIde.run("changesRowsInTheTable", project, listOf(db.connection())) {
       val tree = openDatabases()
-      // A new project has the "Databases" tool window on the left.
+      // A new project has the "Databases" tool window on the right, as in the JetBrains IDEs.
       val editors = ui.editors().screenBounds
-      check(tree.screenBounds.x < editors.x) { "The Databases tool window is not on the left: ${tree.screenBounds}, $editors" }
+      check(tree.screenBounds.x > editors.x) { "The Databases tool window is not on the right: ${tree.screenBounds}, $editors" }
 
       tree.open("shop", "tables", "orders")
       tree.doubleClickPath("shop", "tables", "orders", fullMatch = false)
