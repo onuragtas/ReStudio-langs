@@ -170,7 +170,8 @@ class ConnectionDialog(
       urlComment = cell(urlField).bindText(config::url).align(AlignX.FILL).comment(" ").comment!!
     }.visibleIf(hasUrl)
     row(DataBundle.message("dialog.host")) {
-      cell(hostField).bindText(config::host).align(AlignX.FILL)
+      // The host takes the free width, as in DataGrip. Without a resizable column, the grid gives it only its smallest width.
+      cell(hostField).bindText(config::host).align(AlignX.FILL).resizableColumn()
       label(DataBundle.message("dialog.port"))
       cell(portField)
     }.visibleIf(server).enabledIf(noUrl)
