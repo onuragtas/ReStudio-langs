@@ -27,7 +27,12 @@ class LayoutUiTest {
     val db = ShopDatabase(project, rows = 250)
     val shop = SeedConnection("ui-shop", "shop", "SQLITE", file = db.file.toString())
     UiTestIde.run("tableEditorLayout", project, listOf(shop)) {
+      // The window is narrow before "Databases" opens. A side window keeps its width when the IDE window becomes smaller.
+      resizeIde(800, 700)
       val tree = openDatabases()
+      // The "Databases" tool window is on the right side, as in the JetBrains IDEs.
+      val frame = ui.x("//div[@class='IdeFrameImpl']").screenBounds
+      check(tree.screenBounds.x > frame.x + frame.width / 2) { "The Databases tree is not on the right: ${tree.screenBounds} in $frame" }
       tree.open("shop", "tables", "orders")
       tree.doubleClickPath("shop", "tables", "orders", fullMatch = false)
       waitRows(ui.editorTable(), 100)
@@ -36,7 +41,6 @@ class LayoutUiTest {
       ui.label("101–200 of 250")
 
       // The "Databases" tool window stays open, so the editor has only a part of the 800 px.
-      resizeIde(800, 700)
       checkVisible(tableParts())
       val fields = listOf(ui.whereField(), ui.orderByField()).map { it.component.width }
       check(fields.all { it >= 60 }) { "The filter fields are too narrow: $fields" }

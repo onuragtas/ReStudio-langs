@@ -27,7 +27,7 @@
 
   <extensions defaultExtensionNs="com.intellij">
     <inline.completion.provider implementation="dev.restudio.data.ai.AiInlineCompletionProvider"/>
-    <toolWindow id="Databases" anchor="left" icon="AllIcons.Nodes.DataTables"
+    <toolWindow id="Databases" anchor="right" icon="AllIcons.Nodes.DataTables"
                 factoryClass="dev.restudio.data.ui.DataToolWindowFactory"/>
     <toolWindow id="AI Agent" anchor="right" icon="AllIcons.Actions.Lightning" doNotActivateOnStart="true"
                 factoryClass="dev.restudio.data.ai.agent.AgentToolWindowFactory"/>
@@ -55,6 +55,7 @@
     <externalAnnotator language="" implementationClass="dev.restudio.data.discover.ConnectionAnnotator"/>
     <editorNotificationProvider implementation="dev.restudio.data.discover.ConnectionBanner"/>
     <postStartupActivity implementation="dev.restudio.data.ai.mcp.McpStartup"/>
+    <postStartupActivity implementation="dev.restudio.data.ui.DatabasesPlacement"/>
   </extensions>
 
   <actions>
