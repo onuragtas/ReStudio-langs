@@ -104,13 +104,14 @@ class LayoutUiTest {
       Docker.retry { Docker.run("exec", name, "redis-cli", "HSET", key, "a", "1") }
       val redis = SeedConnection("ui-redis", "cache", "REDIS", host = "127.0.0.1", port = port)
       UiTestIde.run("redisKeyEditorLayout", UiTestIde.newProject("redis-layout"), listOf(redis)) {
+        // The window is narrow before "Databases" opens. A side window keeps its width when the IDE window becomes smaller.
+        resizeIde(800, 700)
         val tree = openDatabases()
         val path = arrayOf("cache", "app", "production", "customer", "session", "0123456789abcdef0123456789abcdef", "details")
         tree.open(*path)
         tree.doubleClickPath(*path, fullMatch = false)
         waitRows(ui.editorTable(), 1)
 
-        resizeIde(800, 700)
         checkVisible(redisActions())
 
         hideDatabases()
