@@ -129,6 +129,12 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   /** The truncated tool outputs of the chat that the user can still open. */
   private val collapses = mutableListOf<Collapsed>()
 
+  /** A message that the user typed while a task was running. It starts after the task. */
+  private class Queued(val text: String, val files: List<Path>, val snippets: List<AgentSnippet>)
+
+  /** The messages that wait for the running task to end. */
+  private val queued = java.util.ArrayDeque<Queued>()
+
   /** All files that the user attached in this chat. The tools can read them. */
   private val attached = java.util.concurrent.CopyOnWriteArraySet<Path>()
   private val chips = JPanel(java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 4, 2)).apply { isVisible = false }
@@ -161,7 +167,11 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
         override fun getActionUpdateThread() = ActionUpdateThread.EDT
       },
       object : DumbAwareAction(DataBundle.message("agent.stop"), null, AllIcons.Actions.Suspend) {
-        override fun actionPerformed(e: AnActionEvent) = cancelled.set(true)
+        override fun actionPerformed(e: AnActionEvent) {
+          // The stop also drops the messages that waited, so they do not start after the stop.
+          cancelled.set(true)
+          queued.clear()
+        }
         override fun update(e: AnActionEvent) {
           e.presentation.isEnabled = running != null
         }
@@ -341,6 +351,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     session.clear()
     ledgerMark = AgentUsageTotals()
     collapses.clear()
+    queued.clear()
     parts.clear()
     transcript.text = ""
     status.text = DataBundle.message("agent.status.ready")
@@ -537,6 +548,8 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   @get:org.jetbrains.annotations.VisibleForTesting
   val isRunning: Boolean get() = running != null
 
+  val queuedCount: Int get() = queued.size
+
   @org.jetbrains.annotations.VisibleForTesting
   fun sendForTest(text: String) {
     input.text = text
@@ -636,12 +649,13 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
 
   private fun submit() {
     val task = input.text.trim()
-    if (task.isEmpty() || running != null) return
+    if (task.isEmpty()) return
     if (AiSettings.provider !in AgentChat.SUPPORTED) {
       append(DataBundle.message("agent.provider.unsupported") + "\n\n", Style.ERROR)
       return
     }
     if (task == COMPACT_COMMAND) {
+      if (running != null) return
       input.text = ""
       compact()
       return
@@ -652,6 +666,16 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     pending.clear()
     snippets.clear()
     showChips()
+    // A message that the user types while a task runs waits for it. It starts when the task ends.
+    if (running != null) {
+      queued.add(Queued(task, files, selected))
+      append("⏳ " + DataBundle.message("agent.queued", task) + "\n\n", Style.TOOL)
+      return
+    }
+    startTask(task, files, selected)
+  }
+
+  private fun startTask(task: String, files: List<Path>, selected: List<AgentSnippet>) {
     attached.addAll(files)
     if (chatTitle.isEmpty()) chatTitle = AgentChatStore.title(task)
     append(task + "\n", Style.USER)
@@ -659,11 +683,17 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     selected.forEach { append("✂ ${it.file}:${it.from}-${it.to}\n", Style.TOOL, it.file.toString()) }
     append("\n", Style.USER)
     cancelled.set(false)
-    send.isEnabled = false
     status.text = DataBundle.message("agent.status.working")
     val message = AgentAttachments.message(AgentSnippet.message(task, selected), files, AiSettings.agentContextTokens)
     val label = runCatching { com.intellij.history.LocalHistory.getInstance().putSystemLabel(project, DataBundle.message("agent.label", chatTitle)) }.getOrNull()
     running = ApplicationManager.getApplication().executeOnPooledThread { runTask(message, label, AgentAttachments.images(files)) }
+  }
+
+  /** Starts the next message that waited for the task, if the user did not stop. Call it on the EDT. */
+  private fun startQueued() {
+    if (running != null) return
+    val next = queued.pollFirst() ?: return
+    startTask(next.text, next.files, next.snippets)
   }
 
   /** Puts the conversation into a summary with the model, so the next tasks use less context. */
@@ -823,6 +853,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
         running = null
         send.isEnabled = true
         if (status.text == DataBundle.message("agent.status.working")) status.text = DataBundle.message("agent.status.ready")
+        startQueued()
       }
     }
   }

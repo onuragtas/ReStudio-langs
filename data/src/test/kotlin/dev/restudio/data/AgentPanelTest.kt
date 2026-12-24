@@ -136,6 +136,50 @@ class AgentPanelTest : BasePlatformTestCase() {
     }
   }
 
+  fun `test a message typed while a task runs waits for the task`() {
+    val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
+    val release = java.util.concurrent.CountDownLatch(1)
+    val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      requests.add(exchange.requestBody.readAllBytes().decodeToString())
+      // Hold the first task open until the test queues the second message.
+      if (requests.size == 1) release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+      val text = if (requests.size == 1) "First done." else "Second done."
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { it.write("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"$text\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".toByteArray()) }
+    }
+    server.start()
+    val properties = com.intellij.ide.util.PropertiesComponent.getInstance()
+    val keys = mapOf(
+      "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+      "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
+      "restudio.data.ai.model" to "test",
+    )
+    keys.forEach { (key, value) -> properties.setValue(key, value) }
+    val panel = AgentPanel(project)
+    try {
+      panel.sendForTest("first")
+      // Wait until the first task is in the model call, so it is truly running.
+      waitUntil(panel) { requests.size == 1 && panel.isRunning }
+      // The second message waits; it does not start a second request yet.
+      panel.sendForTest("second")
+      assertEquals(1, panel.queuedCount)
+      assertTrue(panel.transcriptText, panel.transcriptText.contains("queued: second"))
+      assertEquals(1, requests.size)
+      release.countDown()
+      waitUntil(panel) { !panel.isRunning && panel.queuedCount == 0 }
+      // The queued message ran after the first task, in the same chat.
+      assertEquals(2, requests.size)
+      assertTrue(panel.transcriptText, panel.transcriptText.contains("First done.") && panel.transcriptText.contains("Second done."))
+    }
+    finally {
+      release.countDown()
+      Disposer.dispose(panel)
+      keys.keys.forEach(properties::unsetValue)
+      server.stop(0)
+    }
+  }
+
   fun `test a code block of the answer can go into the editor`() {
     val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
     server.createContext("/v1/chat/completions") { exchange ->
