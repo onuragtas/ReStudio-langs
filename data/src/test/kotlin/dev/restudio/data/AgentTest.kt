@@ -944,6 +944,62 @@ class AgentTest : TestCase() {
     assertEquals(dev.restudio.data.ai.agent.AgentUsageTotals(2, 300, 20, 50, 5, 0.25, 1, 20, 0.5), end.minus(start))
   }
 
+  private fun readRequest(socket: java.net.Socket) {
+    val input = socket.getInputStream()
+    val header = StringBuilder()
+    while (true) {
+      val b = input.read()
+      if (b == -1) return
+      header.append(b.toChar())
+      if (header.endsWith("\r\n\r\n")) break
+    }
+    val length = Regex("(?i)content-length:\\s*(\\d+)").find(header)?.groupValues?.get(1)?.toInt() ?: 0
+    var read = 0
+    val buffer = ByteArray(4096)
+    while (read < length) {
+      val n = input.read(buffer, 0, minOf(buffer.size, length - read))
+      if (n == -1) break
+      read += n
+    }
+  }
+
+  fun `test a model call retries after the connection closes`() {
+    val attempts = java.util.concurrent.atomic.AtomicInteger(0)
+    val server = java.net.ServerSocket(0, 0, java.net.InetAddress.getLoopbackAddress())
+    Thread {
+      while (!server.isClosed) {
+        val socket = try { server.accept() } catch (e: Exception) { break }
+        try {
+          readRequest(socket)
+          // The first connection closes before any answer. A retry must open a new one.
+          if (attempts.incrementAndGet() == 1) {
+            socket.close()
+          }
+          else {
+            val payload = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Recovered.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".toByteArray()
+            val head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nContent-Length: ${payload.size}\r\n\r\n"
+            socket.getOutputStream().apply { write(head.toByteArray()); write(payload); flush() }
+            socket.close()
+          }
+        }
+        catch (e: Exception) {
+          runCatching { socket.close() }
+        }
+      }
+    }.apply { isDaemon = true; start() }
+    try {
+      val http = java.net.http.HttpClient.newBuilder().version(java.net.http.HttpClient.Version.HTTP_1_1)
+        .connectTimeout(java.time.Duration.ofSeconds(5)).build()
+      val endpoint = AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://127.0.0.1:${server.localPort}/v1", "m", null, 500)
+      val reply = AgentChat(endpoint, http).send("sys", listOf(AgentMessage(AgentRole.USER, "hi")), emptyList())
+      assertEquals("Recovered.", reply.text)
+      assertEquals(2, attempts.get())
+    }
+    finally {
+      server.close()
+    }
+  }
+
   fun `test the Anthropic token counts are read`() {
     val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
     server.createContext("/v1/messages") { exchange ->

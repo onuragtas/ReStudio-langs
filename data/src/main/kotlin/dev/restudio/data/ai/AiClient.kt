@@ -25,6 +25,9 @@ data class AiEndpoint(
 /** An error of the AI service. The message comes from the service; it never contains the API key. */
 class AiException(message: String) : IOException(message)
 
+/** The service could not be reached, or the connection closed before the answer. A retry can open a new connection. */
+class AiConnectionError(message: String, cause: Throwable? = null) : IOException(message, cause)
+
 /**
  * Sends a request to the AI service and streams the answer. It uses the JDK HTTP client and server-sent events.
  *
@@ -41,7 +44,7 @@ class AiClient(private val endpoint: AiEndpoint, private val http: HttpClient = 
       http.send(httpRequest(body), HttpResponse.BodyHandlers.ofLines())
     }
     catch (e: IOException) {
-      throw AiException("Cannot reach the AI service at ${endpoint.baseUrl}: ${e.message ?: e.javaClass.simpleName}")
+      throw AiConnectionError("Cannot reach the AI service at ${endpoint.baseUrl}: ${e.message ?: e.javaClass.simpleName}", e)
     }
     if (response.statusCode() !in 200..299) {
       val text = response.body().use { lines -> lines.iterator().asSequence().joinToString("\n") }

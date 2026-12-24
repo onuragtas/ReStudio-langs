@@ -9,6 +9,7 @@ import dev.restudio.data.ai.AiEndpoint
 import dev.restudio.data.ai.AiException
 import dev.restudio.data.ai.AiProvider
 import java.net.http.HttpClient
+import java.io.IOException
 import java.util.concurrent.CancellationException
 
 enum class AgentRole { USER, ASSISTANT, TOOL }
@@ -81,20 +82,45 @@ class AgentChat(
     /** Gets the reasoning of the model while it arrives. It does not go back into the conversation. */
     onThinking: (String) -> Unit = {},
   ): AgentReply {
-    val parser = if (endpoint.provider == AiProvider.ANTHROPIC) AnthropicReader(onText, onThinking) else OpenAiReader(onText, onThinking)
-    client.stream(body(system, messages, tools)).use { lines ->
-      for (line in lines.iterator()) {
+    val body = body(system, messages, tools)
+    var attempt = 0
+    while (true) {
+      // A new connection and parser for each attempt. The retry only runs before any text reaches the user.
+      var emitted = false
+      val text: (String) -> Unit = { emitted = true; onText(it) }
+      val thinking: (String) -> Unit = { emitted = true; onThinking(it) }
+      val parser = if (endpoint.provider == AiProvider.ANTHROPIC) AnthropicReader(text, thinking) else OpenAiReader(text, thinking)
+      try {
+        client.stream(body).use { lines ->
+          for (line in lines.iterator()) {
+            if (cancelled()) throw CancellationException()
+            if (!line.startsWith("data:")) continue
+            val data = line.removePrefix("data:").trim()
+            if (data.isEmpty()) continue
+            if (data == "[DONE]") break
+            parser.accept(JsonParser.parseString(data).asJsonObject)
+            if (parser.done) break
+          }
+        }
+        val reply = parser.reply()
+        return if (reply.calls.isEmpty()) textCalls(reply) else reply
+      }
+      catch (e: AiException) {
+        // A service error with a status and a body. It is not a lost connection, so do not retry it.
+        throw e
+      }
+      catch (e: IOException) {
         if (cancelled()) throw CancellationException()
-        if (!line.startsWith("data:")) continue
-        val data = line.removePrefix("data:").trim()
-        if (data.isEmpty()) continue
-        if (data == "[DONE]") break
-        parser.accept(JsonParser.parseString(data).asJsonObject)
-        if (parser.done) break
+        // The connection closed before the answer. A pooled connection that the server already closed fails on the
+        // first read. A retry opens a new connection. Retry only when the user saw no text yet, so no text repeats.
+        if (emitted || attempt >= MAX_RETRIES) {
+          throw AiException("The connection to the AI service closed before the answer was complete " +
+                            "(${e.message ?: e.javaClass.simpleName}). The server may limit the time or the size of a request. Press Retry.")
+        }
+        attempt++
+        Thread.sleep(RETRY_BACKOFF_MS * attempt)
       }
     }
-    val reply = parser.reply()
-    return if (reply.calls.isEmpty()) textCalls(reply) else reply
   }
 
   /** The JSON body of one request. */
@@ -376,6 +402,10 @@ class AgentChat(
 
   companion object {
     val SUPPORTED = setOf(AiProvider.ANTHROPIC, AiProvider.OPENAI_COMPATIBLE)
+
+    /** The retries of a model call when the connection closes before any text arrives. */
+    private const val MAX_RETRIES = 2
+    private const val RETRY_BACKOFF_MS = 500L
 
     private val TAGGED_CALL = Regex("<tool_call>\\s*(\\{.*?})\\s*</tool_call>", RegexOption.DOT_MATCHES_ALL)
 
