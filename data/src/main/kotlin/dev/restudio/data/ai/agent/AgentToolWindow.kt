@@ -884,7 +884,9 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       if (plan) AgentSession.PLAN_RULES else "",
     ).filter { it.isNotBlank() }.joinToString("\n\n")
     val system = AgentSession.systemPrompt(root.toString(), System.getProperty("os.name"), extra, endpoint.model)
-    val setup = AgentSetup(AgentChat(endpoint, reasoningEffort = AiSettings.agentReasoningEffort), tools, system, AiSettings.agentMaxSteps.coerceAtLeast(1), context, answer,
+    val setup = AgentSetup(AgentChat(endpoint, reasoningEffort = AiSettings.agentReasoningEffort,
+                                     frequencyPenalty = AiSettings.agentFrequencyPenaltyValue, presencePenalty = AiSettings.agentPresencePenaltyValue),
+                           tools, system, AiSettings.agentMaxSteps.coerceAtLeast(1), context, answer,
                            AiSettings.agentPrices)
     return PanelSetup(setup, ideHost)
   }

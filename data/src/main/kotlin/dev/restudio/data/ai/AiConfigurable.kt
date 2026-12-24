@@ -97,6 +97,16 @@ class AiConfigurable : BoundConfigurable(DataBundle.message("ai.settings.title")
           textField().bindText(AiSettings::agentReasoningEffort).columns(8)
             .comment(DataBundle.message("ai.settings.agent.reasoning.comment"), COMMENT_WIDTH)
         }.visibleIf(provider.component.selectedValueMatches { it == AiProvider.OPENAI_COMPATIBLE })
+        row(DataBundle.message("ai.settings.agent.penalty")) {
+          textField().bindText(AiSettings::agentFrequencyPenalty).columns(6).applyToComponent {
+            emptyText.text = DataBundle.message("ai.settings.agent.penalty.frequency")
+            getAccessibleContext().accessibleName = DataBundle.message("ai.settings.agent.penalty.frequency")
+          }
+          textField().bindText(AiSettings::agentPresencePenalty).columns(6).applyToComponent {
+            emptyText.text = DataBundle.message("ai.settings.agent.penalty.presence")
+            getAccessibleContext().accessibleName = DataBundle.message("ai.settings.agent.penalty.presence")
+          }.comment(DataBundle.message("ai.settings.agent.penalty.comment"), COMMENT_WIDTH)
+        }.visibleIf(provider.component.selectedValueMatches { it == AiProvider.OPENAI_COMPATIBLE })
         row(DataBundle.message("ai.settings.agent.instructions")) {
           textArea().rows(4).bindText(AiSettings::agentInstructions).align(AlignX.FILL)
             .comment(DataBundle.message("ai.settings.agent.instructions.comment"), COMMENT_WIDTH)

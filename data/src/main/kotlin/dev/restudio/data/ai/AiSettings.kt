@@ -136,6 +136,22 @@ object AiSettings {
     get() = properties.getValue(PREFIX + "agent.reasoningEffort").orEmpty()
     set(value) = properties.setValue(PREFIX + "agent.reasoningEffort", value.trim(), "")
 
+  /** The `frequency_penalty` of the agent requests, as the user typed it. Empty or 0 sends none. */
+  var agentFrequencyPenalty: String
+    get() = properties.getValue(PREFIX + "agent.frequencyPenalty").orEmpty()
+    set(value) = properties.setValue(PREFIX + "agent.frequencyPenalty", value.trim(), "")
+
+  /** The `presence_penalty` of the agent requests, as the user typed it. Empty or 0 sends none. */
+  var agentPresencePenalty: String
+    get() = properties.getValue(PREFIX + "agent.presencePenalty").orEmpty()
+    set(value) = properties.setValue(PREFIX + "agent.presencePenalty", value.trim(), "")
+
+  /** Reads a penalty the user typed. A comma is a decimal point. An empty or wrong value is 0. */
+  private fun penalty(text: String): Double = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() } ?: 0.0
+
+  val agentFrequencyPenaltyValue: Double get() = penalty(agentFrequencyPenalty)
+  val agentPresencePenaltyValue: Double get() = penalty(agentPresencePenalty)
+
   /** The search service of the agent tools web_search and web_fetch. OFF removes both tools. */
   var agentSearch: dev.restudio.data.ai.agent.AgentSearchProvider
     get() = properties.getValue(PREFIX + "agent.search")?.let { name -> dev.restudio.data.ai.agent.AgentSearchProvider.entries.firstOrNull { it.name == name } }

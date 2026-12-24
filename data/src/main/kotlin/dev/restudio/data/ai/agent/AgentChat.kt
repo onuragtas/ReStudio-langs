@@ -62,6 +62,10 @@ class AgentChat(
   http: HttpClient? = null,
   /** The `reasoning_effort` of the OpenAI-compatible request. Empty sends none: some chat templates accept only some values. */
   private val reasoningEffort: String = "",
+  /** The `frequency_penalty` of the OpenAI-compatible request. 0 sends none. A value above 0 makes a loop less likely. */
+  private val frequencyPenalty: Double = 0.0,
+  /** The `presence_penalty` of the OpenAI-compatible request. 0 sends none. */
+  private val presencePenalty: Double = 0.0,
 ) {
   private val client = if (http == null) AiClient(endpoint) else AiClient(endpoint, http)
 
@@ -87,8 +91,10 @@ class AgentChat(
     while (true) {
       // A new connection and parser for each attempt. The retry only runs before any text reaches the user.
       var emitted = false
-      val text: (String) -> Unit = { emitted = true; onText(it) }
-      val thinking: (String) -> Unit = { emitted = true; onThinking(it) }
+      val repetition = RepetitionDetector()
+      var looped = false
+      val text: (String) -> Unit = { emitted = true; if (repetition.accept(it)) looped = true; onText(it) }
+      val thinking: (String) -> Unit = { emitted = true; if (repetition.accept(it)) looped = true; onThinking(it) }
       val parser = if (endpoint.provider == AiProvider.ANTHROPIC) AnthropicReader(text, thinking) else OpenAiReader(text, thinking)
       try {
         client.stream(body).use { lines ->
@@ -99,10 +105,16 @@ class AgentChat(
             if (data.isEmpty()) continue
             if (data == "[DONE]") break
             parser.accept(JsonParser.parseString(data).asJsonObject)
-            if (parser.done) break
+            if (looped || parser.done) break
           }
         }
         val reply = parser.reply()
+        // The model fell into a loop and wrote the same lines again and again. Stop, so it does not burn the whole
+        // token limit. A tool call or real text from before the loop is still used; a loop with no result is an error.
+        if (looped && reply.calls.isEmpty() && reply.text.isBlank()) {
+          throw AiException("The model repeated itself and was stopped. Press Retry, or change the model, the task, or " +
+                            "the penalty settings.")
+        }
         return if (reply.calls.isEmpty()) textCalls(reply) else reply
       }
       catch (e: AiException) {
@@ -143,6 +155,8 @@ class AgentChat(
     }
     else {
       if (reasoningEffort.isNotBlank()) addProperty("reasoning_effort", reasoningEffort.trim())
+      if (frequencyPenalty != 0.0) addProperty("frequency_penalty", frequencyPenalty)
+      if (presencePenalty != 0.0) addProperty("presence_penalty", presencePenalty)
       // The last event then has the token counts. llama-server, Ollama, LM Studio and vLLM know this option.
       add("stream_options", JsonObject().apply { addProperty("include_usage", true) })
       add("messages", openAiMessages(system, messages))

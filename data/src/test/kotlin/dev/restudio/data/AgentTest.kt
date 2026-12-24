@@ -929,6 +929,67 @@ class AgentTest : TestCase() {
     assertTrue(dev.restudio.data.ai.agent.atBottom(0, 120, 120, 24))
   }
 
+  fun `test the repetition detector finds a loop`() {
+    val detector = dev.restudio.data.ai.agent.RepetitionDetector()
+    val line = "the same long dead-end option again and again here now\n"
+    var looped = false
+    repeat(120) { if (detector.accept(line)) looped = true }
+    assertTrue(looped)
+    // Varied long lines do not trip it.
+    val varied = dev.restudio.data.ai.agent.RepetitionDetector()
+    var variedLooped = false
+    for (i in 0 until 400) if (varied.accept("a distinct long line number $i with enough length to count\n")) variedLooped = true
+    assertFalse(variedLooped)
+    // A short refrain is ignored.
+    val short = dev.restudio.data.ai.agent.RepetitionDetector()
+    var shortLooped = false
+    repeat(400) { if (short.accept("ok\n")) shortLooped = true }
+    assertFalse(shortLooped)
+  }
+
+  fun `test the penalties go into the request`() {
+    val endpoint = AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://x/v1", "m", null, 100)
+    val body = AgentChat(endpoint, frequencyPenalty = 0.5, presencePenalty = 0.2).body("sys", listOf(AgentMessage(AgentRole.USER, "hi")), emptyList())
+    assertEquals(0.5, body.get("frequency_penalty").asDouble)
+    assertEquals(0.2, body.get("presence_penalty").asDouble)
+    // Zero sends none.
+    val none = AgentChat(endpoint).body("sys", listOf(AgentMessage(AgentRole.USER, "hi")), emptyList())
+    assertFalse(none.has("frequency_penalty"))
+    assertFalse(none.has("presence_penalty"))
+  }
+
+  fun `test send stops a repetition loop`() {
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      exchange.sendResponseHeaders(200, 0)
+      runCatching {
+        exchange.responseBody.use { out ->
+          repeat(200) {
+            out.write("data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"the same dead-end option again and again here now\\n\"}}]}\n\n".toByteArray())
+            out.flush()
+          }
+          out.write("data: [DONE]\n\n".toByteArray())
+        }
+      }
+    }
+    server.start()
+    try {
+      val endpoint = AiEndpoint(AiProvider.OPENAI_COMPATIBLE, "http://127.0.0.1:${server.address.port}/v1", "m", null, 500)
+      val error = try {
+        AgentChat(endpoint).send("sys", listOf(AgentMessage(AgentRole.USER, "hi")), emptyList())
+        null
+      }
+      catch (e: dev.restudio.data.ai.AiException) {
+        e
+      }
+      assertNotNull(error)
+      assertTrue(error!!.message, error.message!!.contains("repeated itself"))
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
   fun `test a restored chat estimates its context`() {
     val session = AgentSession()
     session.restore(listOf(AgentMessage(AgentRole.USER, "x".repeat(4000)), AgentMessage(AgentRole.ASSISTANT, "y".repeat(400))))
