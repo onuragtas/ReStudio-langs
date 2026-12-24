@@ -918,6 +918,17 @@ class AgentTest : TestCase() {
     assertEquals("2d", dev.restudio.data.ai.agent.AgentSidebar.ago(0, 2 * 24 * 3_600_000L + 1))
   }
 
+  fun `test the transcript follows the output only at the bottom`() {
+    // At the bottom (value + visible reaches the maximum): follow.
+    assertTrue(dev.restudio.data.ai.agent.atBottom(880, 120, 1000, 24))
+    // Within the slack: still follow.
+    assertTrue(dev.restudio.data.ai.agent.atBottom(860, 120, 1000, 24))
+    // Scrolled up to read: do not follow.
+    assertFalse(dev.restudio.data.ai.agent.atBottom(400, 120, 1000, 24))
+    // An empty or short transcript (maximum == visible) is at the bottom.
+    assertTrue(dev.restudio.data.ai.agent.atBottom(0, 120, 120, 24))
+  }
+
   fun `test a restored chat estimates its context`() {
     val session = AgentSession()
     session.restore(listOf(AgentMessage(AgentRole.USER, "x".repeat(4000)), AgentMessage(AgentRole.ASSISTANT, "y".repeat(400))))

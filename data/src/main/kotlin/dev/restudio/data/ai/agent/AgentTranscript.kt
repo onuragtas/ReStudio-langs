@@ -33,6 +33,12 @@ private class WrapColumnFactory : ViewFactory {
   }
 }
 
+/**
+ * True when a vertical scroll position is at the bottom, within [slack] pixels. The transcript follows the output only
+ * then, so a user who scrolls up to read is not pulled back down.
+ */
+internal fun atBottom(value: Int, visible: Int, maximum: Int, slack: Int): Boolean = value + visible >= maximum - slack
+
 /** A text run whose smallest width is zero, so the paragraph can break it at any character. */
 private class WrapLabelView(element: Element) : LabelView(element) {
   override fun getMinimumSpan(axis: Int): Float = when (axis) {

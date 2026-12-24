@@ -83,6 +83,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     border = JBUI.Borders.empty(8)
     getAccessibleContext().accessibleName = DataBundle.message("agent.transcript")
   }
+  private val transcriptScroll = JBScrollPane(transcript)
   private val input = JBTextArea(3, 40).apply {
     lineWrap = true
     wrapStyleWord = true
@@ -208,7 +209,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     toolbar.targetComponent = this
     add(toolbar.component, BorderLayout.NORTH)
     val split = com.intellij.ui.OnePixelSplitter(false, "restudio.data.ai.agent.split", 0.72f).apply {
-      firstComponent = JBScrollPane(transcript)
+      firstComponent = transcriptScroll
       secondComponent = sidebar
     }
     sidebar.isVisible = com.intellij.ide.util.PropertiesComponent.getInstance().getBoolean(SIDEBAR_KEY, true)
@@ -1103,8 +1104,11 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
       Style.ERROR -> StyleConstants.setForeground(attributes, JBColor.RED)
     }
     val document = transcript.styledDocument
+    // Follow the output only when the view is at the bottom. A user who scrolls up to read stays there.
+    val bar = transcriptScroll.verticalScrollBar
+    val atBottom = atBottom(bar.value, bar.visibleAmount, bar.maximum, JBUI.scale(AUTOSCROLL_SLACK))
     document.insertString(document.length, text, attributes)
-    transcript.caretPosition = document.length
+    if (atBottom) transcript.caretPosition = document.length
   }
 
   private fun later(block: () -> Unit) = ApplicationManager.getApplication().invokeLater(block, ModalityState.any())
@@ -1120,6 +1124,9 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     const val SIDEBAR_KEY = "restudio.data.ai.agent.sidebar"
     const val RESULT_LINES = 4
     const val RESULT_CHARS = 200
+
+    /** The view counts as "at the bottom" within this many pixels, so autoscroll follows the output. */
+    const val AUTOSCROLL_SLACK = 24
     val THINKING_COLOR = JBColor(java.awt.Color(0x8A, 0x5C, 0xC0), java.awt.Color(0xB0, 0x8C, 0xE0))
     val CODE_BACKGROUND = JBColor(java.awt.Color(0xF2, 0xF3, 0xF5), java.awt.Color(0x2B, 0x2D, 0x30))
 
