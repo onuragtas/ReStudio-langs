@@ -127,6 +127,57 @@ class AgentUiTest {
   }
 
   @Test
+  fun agentOpensALongOutput() {
+    val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    server.createContext("/v1/chat/completions") { exchange ->
+      val request = exchange.requestBody.readAllBytes().decodeToString()
+      // The command prints 20 long lines without a space, so the test sees the wrapping and the "show more" link.
+      val events = if ("\"role\":\"tool\"" !in request) listOf(
+        """{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"run_command","arguments":"{\"command\":\"seq 1 20 | sed 's#.*#p/&/very/long/no/space/path/segment/that/keeps/going#'\"}"}}]},"finish_reason":"tool_calls"}]}""",
+      )
+      else listOf(
+        """{"choices":[{"index":0,"delta":{"content":"The command printed 20 lines."},"finish_reason":"stop"}]}""",
+      )
+      exchange.sendResponseHeaders(200, 0)
+      exchange.responseBody.use { out -> out.write((events.joinToString("") { "data: $it\n\n" } + "data: [DONE]\n\n").toByteArray()) }
+    }
+    server.start()
+    try {
+      val properties = mapOf(
+        "restudio.data.ai.provider" to "OPENAI_COMPATIBLE",
+        "restudio.data.ai.baseUrl" to "http://127.0.0.1:${server.address.port}/v1",
+        "restudio.data.ai.agent.mode" to "FULL_AUTO",
+      )
+      UiTestIde.run("agentOpensALongOutput", UiTestIde.newProject("agent-long"), properties = properties) {
+        waitForProjectOpen(3.minutes)
+        resizeIde(1440, 860)
+        waitFor("The AI Agent tool window opens", 2.minutes, interval = 2.seconds) {
+          runCatching { openToolWindow("AI Agent") }
+          ui.xx("//div[@accessiblename='Agent task']").list().isNotEmpty()
+        }
+        ui.textComponent("//div[@accessiblename='Agent task']").text = "Print the long list."
+        val send = ui.x("//div[@class='JButton' and @visible_text='Send']")
+        withContext(OnDispatcher.EDT) { cast(send.component, RemoteButton::class).doClick() }
+        val transcript = ui.textComponent("//div[@accessiblename='Agent conversation']")
+        waitFor("The long output is cut with a link", 60.seconds, getter = { transcript.text }) {
+          "p/1/very/long" in it && "more lines" in it && "p/20/very/long" !in it
+        }
+        Thread.sleep(1000)
+        ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-collapsed.png"))
+
+        // A click on the link opens the rest of the output.
+        transcript.getAllTexts().first { "more lines" in it.text }.click()
+        waitFor("The full output opens", 30.seconds, getter = { transcript.text }) { "p/20/very/long" in it && "more lines" !in it }
+        Thread.sleep(1000)
+        ScreenReference.paint(ui.x("//div[@class='IdeFrameImpl']//div[@class='IdeRootPane']"), UiTestIde.screenshotDir.resolve("agent-expanded.png"))
+      }
+    }
+    finally {
+      server.stop(0)
+    }
+  }
+
+  @Test
   fun agentFullAutoRunsCommands() {
     val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
     server.createContext("/v1/chat/completions") { exchange ->

@@ -114,6 +114,28 @@ class AgentPanelTest : BasePlatformTestCase() {
     }
   }
 
+  fun `test a long tool output opens on click`() {
+    val panel = AgentPanel(project)
+    try {
+      val text = (1..20).joinToString("\n") { "line $it" }
+      panel.appendToolResultForTest(false, text)
+      // Only the first lines show, with a link for the rest.
+      assertTrue(panel.transcriptText, "line 1" in panel.transcriptText)
+      assertFalse(panel.transcriptText, "line 20" in panel.transcriptText)
+      assertTrue(panel.transcriptText, "show 16 more lines" in panel.transcriptText)
+      // The click opens the full output and removes the link.
+      assertTrue(panel.expandFirstForTest())
+      assertTrue(panel.transcriptText, "line 20" in panel.transcriptText)
+      assertFalse(panel.transcriptText, "more lines" in panel.transcriptText)
+      // A short output comes in full, with no link.
+      panel.appendToolResultForTest(false, "only one line")
+      assertFalse(panel.expandFirstForTest())
+    }
+    finally {
+      Disposer.dispose(panel)
+    }
+  }
+
   fun `test a code block of the answer can go into the editor`() {
     val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0)
     server.createContext("/v1/chat/completions") { exchange ->

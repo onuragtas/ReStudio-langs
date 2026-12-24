@@ -78,6 +78,8 @@ class AgentToolWindowFactory : ToolWindowFactory, DumbAware {
 class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposable, com.intellij.openapi.actionSystem.UiDataProvider {
   private val transcript = JTextPane().apply {
     isEditable = false
+    // Wrap a long path or command at any character, so a line never runs off the panel.
+    editorKit = WrapEditorKit()
     border = JBUI.Borders.empty(8)
     getAccessibleContext().accessibleName = DataBundle.message("agent.transcript")
   }
@@ -123,6 +125,9 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
 
   /** The transcript as parts, so the chat can be saved and shown again. Changed only on the EDT. */
   private val parts = mutableListOf<AgentTranscriptPart>()
+
+  /** The truncated tool outputs of the chat that the user can still open. */
+  private val collapses = mutableListOf<Collapsed>()
 
   /** All files that the user attached in this chat. The tools can read them. */
   private val attached = java.util.concurrent.CopyOnWriteArraySet<Path>()
@@ -335,6 +340,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     showChips()
     session.clear()
     ledgerMark = AgentUsageTotals()
+    collapses.clear()
     parts.clear()
     transcript.text = ""
     status.text = DataBundle.message("agent.status.ready")
@@ -517,6 +523,16 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
   val statusText: String get() = status.text
   val statusTooltip: String? get() = status.toolTipText
   internal val sidebarTexts: List<String> get() = sidebar.texts
+
+  internal fun appendToolResultForTest(error: Boolean, text: String) =
+    ApplicationManager.getApplication().invokeAndWait { appendToolResult(error, text) }
+
+  /** Opens the first truncated tool output, as a click does. Gives false when there is none. */
+  internal fun expandFirstForTest(): Boolean {
+    var done = false
+    ApplicationManager.getApplication().invokeAndWait { collapses.firstOrNull()?.let { expand(it); done = true } }
+    return done
+  }
 
   @get:org.jetbrains.annotations.VisibleForTesting
   val isRunning: Boolean get() = running != null
@@ -755,14 +771,13 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
         }
       }
 
-      override fun onToolCall(call: AgentToolCall) = later { append("▸ ${call.name} ${summary(call.arguments)}\n", Style.TOOL) }
-
-      override fun onToolResult(call: AgentToolCall, result: AgentToolResult) = later {
-        val lines = result.text.lines()
-        val shown = lines.take(RESULT_LINES).joinToString("\n") { "   " + it.take(200) }
-        val more = if (lines.size > RESULT_LINES) "\n   " + DataBundle.message("agent.more.lines", lines.size - RESULT_LINES) else ""
-        append(shown + more + "\n\n", if (result.isError) Style.ERROR else Style.RESULT)
+      override fun onToolCall(call: AgentToolCall) = later {
+        append("▸ ", Style.TOOL)
+        append(call.name, Style.TOOL_NAME)
+        append(" " + summary(call.arguments) + "\n", Style.RESULT)
       }
+
+      override fun onToolResult(call: AgentToolCall, result: AgentToolResult) = later { appendToolResult(result.isError, result.text) }
 
       override fun onContextTrimmed(tokens: Int) = later { append(DataBundle.message("agent.context.trimmed") + "\n", Style.TOOL) }
 
@@ -951,7 +966,58 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     return text.take(300)
   }
 
-  private enum class Style { USER, ANSWER, CODE, FILE, THINKING_TITLE, THINKING, TOOL, RESULT, ERROR }
+  private enum class Style { USER, ANSWER, CODE, FILE, THINKING_TITLE, THINKING, TOOL, TOOL_NAME, RESULT, ERROR }
+
+  /** A truncated tool output: its place in the document, the shown length and the full text. A click opens the full text. */
+  private class Collapsed(var start: Int, val length: Int, val full: String, val error: Boolean)
+
+  /**
+   * Shows a tool output. A short output comes in full. A long output shows the first lines and a link that opens the
+   * rest in place.
+   */
+  private fun appendToolResult(error: Boolean, text: String) {
+    val lines = text.lines()
+    val style = if (error) Style.ERROR else Style.RESULT
+    if (lines.size <= RESULT_LINES) {
+      append(lines.joinToString("\n") { "   $it" } + "\n\n", style)
+      return
+    }
+    val start = transcript.styledDocument.length
+    val shown = lines.take(RESULT_LINES).joinToString("\n") { "   " + it.take(RESULT_CHARS) }
+    append(shown + "\n", style)
+    val markerText = "   " + DataBundle.message("agent.more.lines", lines.size - RESULT_LINES)
+    val full = lines.joinToString("\n") { "   $it" }
+    val collapsed = Collapsed(start, shown.length + 1 + markerText.length, full, error)
+    collapses.add(collapsed)
+    val markerAttributes = SimpleAttributeSet().apply {
+      StyleConstants.setForeground(this, JBUI.CurrentTheme.Link.Foreground.ENABLED)
+      StyleConstants.setUnderline(this, true)
+      addAttribute(ACTION, Runnable { expand(collapsed) })
+    }
+    val document = transcript.styledDocument
+    document.insertString(document.length, markerText, markerAttributes)
+    // The saved chat keeps the marker as plain text, so a reopened chat shows the short output without a dead link.
+    record(markerText, Style.RESULT, null)
+    append("\n\n", style)
+  }
+
+  /** Replaces the short output of [collapsed] with its full text, and moves the markers that come after it. */
+  private fun expand(collapsed: Collapsed) {
+    if (!collapses.remove(collapsed)) return
+    val document = transcript.styledDocument
+    document.remove(collapsed.start, collapsed.length)
+    val attributes = SimpleAttributeSet()
+    if (collapsed.error) {
+      StyleConstants.setForeground(attributes, JBColor.RED)
+    }
+    else {
+      StyleConstants.setForeground(attributes, UIUtil.getContextHelpForeground())
+      StyleConstants.setFontFamily(attributes, Font.MONOSPACED)
+    }
+    document.insertString(collapsed.start, collapsed.full, attributes)
+    val delta = collapsed.full.length - collapsed.length
+    collapses.forEach { if (it.start > collapsed.start) it.start += delta }
+  }
 
   /** Adds a link that runs [action]. The saved chat keeps it as plain text. */
   private fun appendAction(text: String, action: () -> Unit) {
@@ -995,6 +1061,10 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
         StyleConstants.setLeftIndent(attributes, JBUI.scale(12).toFloat())
       }
       Style.TOOL -> StyleConstants.setForeground(attributes, JBColor.BLUE)
+      Style.TOOL_NAME -> {
+        StyleConstants.setBold(attributes, true)
+        StyleConstants.setForeground(attributes, JBColor.BLUE)
+      }
       Style.RESULT -> {
         StyleConstants.setForeground(attributes, UIUtil.getContextHelpForeground())
         StyleConstants.setFontFamily(attributes, Font.MONOSPACED)
@@ -1018,6 +1088,7 @@ class AgentPanel(private val project: Project) : JPanel(BorderLayout()), Disposa
     const val COMPACT_COMMAND = "/compact"
     const val SIDEBAR_KEY = "restudio.data.ai.agent.sidebar"
     const val RESULT_LINES = 4
+    const val RESULT_CHARS = 200
     val THINKING_COLOR = JBColor(java.awt.Color(0x8A, 0x5C, 0xC0), java.awt.Color(0xB0, 0x8C, 0xE0))
     val CODE_BACKGROUND = JBColor(java.awt.Color(0xF2, 0xF3, 0xF5), java.awt.Color(0x2B, 0x2D, 0x30))
 
