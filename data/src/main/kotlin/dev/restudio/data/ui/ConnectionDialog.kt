@@ -488,8 +488,13 @@ class ConnectionDialog(
       return ValidationInfo(DataBundle.message("dialog.error.url", config.kind.urlSchemes.joinToString()), urlField)
     }
     if (config.usesTunnel && (config.usesUrl || config.endpoints().size > 1)) return ValidationInfo(DataBundle.message("ssh.error.cluster"))
-    // SQLite and Kubernetes have no port: their default port is 0 and the dialog hides the field.
-    if (config.kind.defaultPort > 0 && portText.toIntOrNull() !in 1..65535) return ValidationInfo(DataBundle.message("dialog.error.port"))
+    // The port field is checked only when the user types one. An empty field falls back to the default port of the
+    // kind (see apply). SQLite and Kubernetes have no port. A URL or a host list ("host:port,...") carries the port, so
+    // the separate field is not needed then.
+    val port = portText.toIntOrNull()
+    if (config.kind.defaultPort > 0 && !config.usesUrl && portText.isNotBlank() && (port == null || port !in 1..65535)) {
+      return ValidationInfo(DataBundle.message("dialog.error.port"), portField)
+    }
     if (config.kind.usesFile && config.file.isBlank()) return ValidationInfo(DataBundle.message("dialog.error.file"))
     if (config.usesSsh && sshPortField.text.trim().toIntOrNull() !in 1..65535) return ValidationInfo(DataBundle.message("dialog.error.port"))
     if (config.sshEnabled && config.sshHost.isBlank() && !config.kind.usesFile) return ValidationInfo(DataBundle.message("dialog.error.ssh.host"))

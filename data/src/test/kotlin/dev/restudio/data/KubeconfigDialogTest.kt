@@ -56,6 +56,34 @@ class KubeconfigDialogTest : BasePlatformTestCase() {
     }
   }
 
+  fun `test the port field is optional and only a typed port is checked`() {
+    val config = ConnectionConfig().apply { kind = DataKind.REDIS; name = "r" }
+    val dialog = ConnectionDialog(project, config, null)
+    try {
+      setText(dialog, "hostField", "127.0.0.1")
+      // An empty port is valid: it falls back to the default port of the kind.
+      portField(dialog).text = ""
+      assertFalse(isPortError(dialog))
+      // A typed, out-of-range port is an error.
+      portField(dialog).text = "99999"
+      assertTrue(isPortError(dialog))
+      // A URL carries the port, so the separate field is not checked.
+      setText(dialog, "urlField", "redis://127.0.0.1:6379/0")
+      portField(dialog).text = "abc"
+      assertFalse(isPortError(dialog))
+    }
+    finally {
+      Disposer.dispose(dialog.disposable)
+    }
+  }
+
+  private fun isPortError(dialog: ConnectionDialog): Boolean =
+    (validate(dialog) as? com.intellij.openapi.ui.ValidationInfo)?.message == DataBundle.message("dialog.error.port")
+
+  private fun setText(dialog: ConnectionDialog, field: String, value: String) {
+    (ConnectionDialog::class.java.getDeclaredField(field).apply { isAccessible = true }.get(dialog) as javax.swing.JTextField).text = value
+  }
+
   private fun validate(dialog: ConnectionDialog): Any? =
     ConnectionDialog::class.java.getDeclaredMethod("doValidate").apply { isAccessible = true }.invoke(dialog)
 
